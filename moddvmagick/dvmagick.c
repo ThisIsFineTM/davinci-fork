@@ -5,9 +5,16 @@
   Copyright 2002, Mars Space Flight Facility,
   Department of Geological Sciences, Arizona State University
 
-  Written January 8-23, 2002 by Randy Kaelber
+  Written January 8-24, 2002 by Randy Kaelber
 
-  Current Bug List:
+  Notes:
+
+  This code can provide access to a good chunk of the ImageMagick Library
+  as a module, but it has been hacked to also provide built-in ReadImage and
+  WriteImage support for the base DaVinci package's read() and write()
+  functions.
+  
+  Bugs:
  
   1. Any manipulation routine that uses convolve, plus a few mathematically
   intensive ones that don't, produce a bunch of unwanted noise in the 
@@ -34,6 +41,7 @@
 
 /* DaVinci Includes */
 #include "parser.h"
+#include "help.h"
 
 /* ImageMagick Includes */
 #include <magick/api.h>
@@ -47,10 +55,19 @@
 #include <unistd.h>
 #include <errno.h>
 
+#ifdef DAVINCI_MODULE
+#define MODULE_TYPE static
+#else
+#define MODULE_TYPE
+#endif
+
 /* Local Function prototypes */
 
-static Var *dvWriteImage(vfuncptr f, Var *args);
-static Var *dvReadImage(vfuncptr f, Var *args);
+MODULE_TYPE Var *dvWriteImage(vfuncptr f, Var *args);
+MODULE_TYPE  Var *dvReadImage(vfuncptr f, Var *args);
+
+#ifdef DAVINCI_MODULE
+
 static Var *dvAddNoiseImage(vfuncptr f, Var *args);
 static Var *dvAppendImages(vfuncptr f, Var *args);
 static Var *dvAverageImages(vfuncptr f, Var *args);
@@ -218,6 +235,8 @@ DV_MOD_EXPORT void dv_module_fini(const char *modname)
 /* End of preliminaries.  Let's get to work. */
 
 /* strictly internal routines used by the module */
+
+#endif /* DAVINCI_MODULE */
 
 static inline StorageType dv_to_im_storage_type(Var * img)
 {
@@ -605,7 +624,7 @@ static Image * dv_to_im(Var * obj, int type)
 }
 
 
-static Var * dvReadImage(vfuncptr f, Var *args)
+MODULE_TYPE Var * dvReadImage(vfuncptr f, Var *args)
 {
   Var * rtn = NULL;
   Image * img = NULL;
@@ -645,45 +664,15 @@ static Var * dvReadImage(vfuncptr f, Var *args)
   return(rtn);
 }  
 
-static Var * dvWriteImage(vfuncptr f, Var *args)
-{
-  /* Converts the image specified in arg1 to the type specified in arg2 */
 
-  /* Validate our arguments */
-  Var *image = NULL, *forceobj = NULL;
-  Image * imimg;
+MODULE_TYPE int paramdvWriteImage(Var * image, char * fname, char *itype, int force) {
   struct stat sbuf;
-  char *itype = NULL, *fname = NULL;
-  int z = 0, org = BSQ, force = 0, rtncode = 0, fd = -1, i = 0, movietype = 0;
-  Alist alist[5];
-  
-  InitializeMagick("davinci");
-  alist[0] = make_alist("object", ID_VAL, NULL, &image);
-  alist[1] = make_alist("filename", ID_STRING, NULL, &fname);
-  alist[2] = make_alist("type", ID_ENUM, NULL, &itype);
-  alist[3] = make_alist("force", ID_VAL, NULL, &forceobj);
-  alist[4].name = NULL;
+  Image * imimg;
+  int rtncode = 0, fd = -1, z = 0, org = BSQ, i = 0, movietype = 0;
 
-  if (parse_args(f, args, alist) == 0) goto error_exit;
-  if (image == NULL) {
-    parse_error("Object argument is required.");
-    goto error_exit;
-  }
-  if (fname == NULL) {
-    parse_error("Filename argument is required.");
-    goto error_exit;
-  }
-
-  if (forceobj == NULL) force = 0; else force = V_INT(forceobj);
-  if (force != 0 && force != 1) {
-    parse_error("force value must be 0 or 1.");
-    goto error_exit;
-  }
-
-  if (V_FORMAT(image) != BYTE) {
-    parse_error("Only byte data is currently supported.");
-    goto error_exit;
-  }
+  /* Parametric write function, to divorce argument parsing from the
+     actual file writing tasks
+  */
   
   /* check file existence. */
   if (stat(fname, &sbuf) == -1) {
@@ -711,11 +700,7 @@ static Var * dvWriteImage(vfuncptr f, Var *args)
       close(fd);
     }
   }
-
-
-
   z = GetZ(image);
-
   org = V_ORG(image);
   
   /* z rules:
@@ -745,8 +730,62 @@ static Var * dvWriteImage(vfuncptr f, Var *args)
   if (imimg != NULL) rtncode = write_im_image(imimg, fname, itype);
  error_exit:
   DestroyMagick();
-  return newInt(rtncode);  /* try to return a value */
+  return (rtncode);
 }
+
+
+
+MODULE_TYPE Var * dvWriteImage(vfuncptr f, Var *args)
+{
+  /* Converts the image specified in arg1 to the type specified in arg2 */
+
+  /* Validate our arguments */
+  Var *image = NULL;
+  char *itype = NULL, *fname = NULL;
+  int  force = 0, rtncode = 0;
+  char *valid_types[]={"avs","bmp","cmyk","gif","gifc","gifg",
+		     "hist","jbig","jpeg","jpg","map","matte",
+		     "miff","mpeg","mpgg","mpgc","mtv","pcd",
+		     "pcx","pict","pm","pbm","pgm","ppm",
+		     "pnm","ras","rgb","rgba","rle","sgi",
+		     "sun","tga","tif","tiff","tile","vid",
+		     "viff","xc","xbm","xpm","xv","xwd","yuv"};
+  Alist alist[5];
+  
+  InitializeMagick("davinci");
+  alist[0] = make_alist("object", ID_UNK, NULL, &image);
+  alist[1] = make_alist("filename", ID_STRING, NULL, &fname);
+  alist[2] = make_alist("type", ID_ENUM, valid_types, &itype);
+  alist[3] = make_alist("force", INT, NULL, &force);
+  alist[4].name = NULL;
+
+  if (parse_args(f, args, alist) == 0) goto error_exit;
+  if (image == NULL) {
+    parse_error("Object argument is required.");
+    goto error_exit;
+  }
+  if (fname == NULL) {
+    parse_error("Filename argument is required.");
+    goto error_exit;
+  }
+
+  if (force != 0 && force != 1) {
+    parse_error("force value must be 0 or 1.");
+    goto error_exit;
+  }
+
+  if (V_FORMAT(image) != BYTE) {
+    parse_error("Only byte data is currently supported.");
+    goto error_exit;
+  }
+  
+  rtncode = paramdvWriteImage(image, fname, itype, force);
+ error_exit:
+  return newInt(rtncode);
+}
+
+
+#ifdef DAVINCI_MODULE
 
 static Var * dvAddNoiseImage(vfuncptr f, Var *args) {
   /*
@@ -2895,3 +2934,39 @@ static Var * dvWaveImage(vfuncptr f, Var *args) {
   DestroyMagick();
   return(dvoutput);
 }
+
+static Var *dvhelp(vfuncptr f, Var *args)
+{
+  /* Method to call help for ImageMagick functions, shamelessly plundered
+     from Gary Rigg's code in the pnm module.
+  */
+	int   subtopics = 0;
+	int   retval    = 0;
+
+	char  keyword[BUFSIZ] = "modules dvmagick\0"; // Leave space for return
+	char* filenme = "docs/dvmagick.gih\0";
+	char* input_line = NULL;
+	Alist alist[1];
+
+	alist[0].name = NULL;
+	if (0==parse_args(f,args,alist))
+		printf("\n\nNo arguments should be passed to help.\n\n");
+
+	retval = help(keyword, filenme, &subtopics);
+
+	if (retval == H_FOUND) // Ok, bad me, using subtopics as retval
+	{
+		input_line = cleanup_input(readline("Subtopic: "));
+		
+	        if (strlen(input_line))
+		{	
+			subtopics = 0;
+			sprintf(keyword, "%s %s\0",keyword,input_line);
+			retval = help(keyword, filenme, &subtopics);
+			if (retval == H_FOUND) return(dvhelp(f,args));
+		}
+	}
+        return(NULL);
+}
+
+#endif /* DAVINCI_MODULE */
