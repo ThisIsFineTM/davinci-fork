@@ -632,7 +632,13 @@ read_pvl_line(FILE *fp, char *line, long file_limit){
 				line[i++] = c;
 			}
 			else {
-				line[i++] = ' ';
+				int j=i;
+				while(j>=0 && isspace(line[j])){
+					j--;
+				}
+				if (j<0 || line[j] != '-'){
+					line[i++] = ' ';
+				}
 			}
 
 			cc = fgetc(fp);
@@ -822,26 +828,46 @@ parseAndAddKeyVal(Var *root, const char *key_str, const char *val_str, int add_u
 		add_struct(root,strdup(key),v=parse1dArrayVal(str));
 	}
 	else {
-		split_str(str, " \t", &npcs, &pcs);
+		char *right = strrchr(str, '>');
+		char *left = strrchr(str, '<');
 
-		switch(npcs){
-		case 1:
-			/* we have: value */
-			add_struct(root,strdup(key),v=parseAtomicVal(str));
-			break;
-		case 2:
+		if (left != NULL && right != NULL && left < right){
 			/* we have: value <unit> */
-			add_struct(root,strdup(key),v=parseAtomicVal(pcs[0]));
+			*left = '\0';
+			left++;
+
+			add_struct(root,strdup(key),v=parseAtomicVal(str));
 			if (add_units){
 				key_units = (char *)calloc(strlen(key)+strlen("_units")+1, sizeof(char));
 				sprintf(key_units,"%s_units", key);
-				add_struct(root,strdup(key_units),newString(strdup(trim(pcs[1],"<> "))));
+				add_struct(root,strdup(key_units),newString(strdup(trim(left,"<> "))));
 			}
-			break;
-		default:
-			fprintf(stderr, "UNHANDLED: %s = %s\n", key_str, val_str);
-			break;
 		}
+		else {
+			/* we have: value */
+			add_struct(root,strdup(key),v=parseAtomicVal(str));
+		}
+
+//		split_str(str, " \t", &npcs, &pcs);
+//
+//		switch(npcs){
+//		case 1:
+//			/* we have: value */
+//			add_struct(root,strdup(key),v=parseAtomicVal(str));
+//			break;
+//		case 2:
+//			/* we have: value <unit> */
+//			add_struct(root,strdup(key),v=parseAtomicVal(pcs[0]));
+//			if (add_units){
+//				key_units = (char *)calloc(strlen(key)+strlen("_units")+1, sizeof(char));
+//				sprintf(key_units,"%s_units", key);
+//				add_struct(root,strdup(key_units),newString(strdup(trim(pcs[1],"<> "))));
+//			}
+//			break;
+//		default:
+//			fprintf(stderr, "UNHANDLED: %s = %s\n", key_str, val_str);
+//			break;
+//		}
 	}
 	
 	//add_struct(root,strdup(key_str),v=newString(strdup(val_str)));
@@ -1050,7 +1076,7 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 
 	find_struct(coreObj,"Dimensions",&eDims);
 	if (eDims == NULL){
-		fprintf(stderr, "Cannot find \"Dimensions\" group in \"Core\"\n");
+		fprintf(stderr, "readIsis3Core(): Cannot find \"Dimensions\" group in \"Core\"\n");
 		return 0;
 	}
 	samples = getIntKeyValFromStruct(eDims,"Samples",0);
@@ -1088,17 +1114,23 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 			if (strcmp(fmtStr,"Tile") == 0){
 				rc = readTiledData(dfp, iom_NBYTES(eFmt), samples, lines, bands, tSamples, tLines, &data);
 				if (rc == 0){
-					fprintf(stderr, "Unable to read data from \"%s\"\n", dataFileName);
+					fprintf(stderr, "readIsis3Core(): Unable to read Core data from \"%s\"\n", dataFileName);
 				}
 				else if (rc < 0){
-					fprintf(stderr, "Partially read data from \"%s\"\n", dataFileName);
+					fprintf(stderr, "readIsis3Core(): Partially read Core data from \"%s\"\n", dataFileName);
 				}
 			}
 			else {
 				size_t readSize;
-				if ((readSize = fread(data, iom_NBYTES(eFmt), dataSize, dfp)) != dataSize){
-					fprintf(stderr, "Partially read data from \"%s\" (requested: %ld items, read: %ld items)\n",
-						dataFileName, dataSize, readSize);
+				if ((data = (char *)calloc(dataSize, iom_NBYTES(eFmt))) == NULL){
+					fprintf(stderr, "readIsis3Core(): ERROR! Unable to allocate %ld bytes.\n", dataSize*iom_NBYTES(eFmt));
+					rc = 0;
+				}
+				else {
+					if ((readSize = fread(data, iom_NBYTES(eFmt), dataSize, dfp)) != dataSize){
+						fprintf(stderr, "readIsis3Core(): Partially read Core data from \"%s\" (requested: %ld items, read: %ld items)\n",
+							dataFileName, dataSize, readSize);
+					}
 				}
 			}
 		}
@@ -1117,7 +1149,7 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 			if (iom_NBYTESI(iFmt) < iom_NBYTESI(oiFmt)){
 				data = realloc(data, dataSize * iom_NBYTESI(oiFmt));
 				if (data == NULL){
-					fprintf(stderr, "Unable to realloc %ld bytes to %ld bytes\n", dataSize*iom_NBYTESI(iFmt), dataSize*iom_NBYTESI(oiFmt));
+					fprintf(stderr, "readIsis3Core(): Unable to realloc %ld bytes to %ld bytes\n", dataSize*iom_NBYTESI(iFmt), dataSize*iom_NBYTESI(oiFmt));
 				}
 				else {
 					int inputWordSize = iom_NBYTESI(iFmt);
