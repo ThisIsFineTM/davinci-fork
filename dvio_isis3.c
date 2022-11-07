@@ -1075,7 +1075,8 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 	/* data file could be detached - determine the file we need to read the data */
 	dataFileName = buildDataFileName(coreObj, "Core", lblFileName);
 
-	fprintf(stderr, "Reading \"Core\" from \"%s\" at start byte %d\n", dataFileName, startByte);
+	if (VERBOSE > 2)
+		fprintf(stderr, "Reading Core from \"%s\" at start byte %d\n", dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
 		perror(dataFileName);
 	}
@@ -1241,7 +1242,8 @@ readIsis3Tbl(Var *coreObj, const char *lblFileName){
 
 	dataFileName = buildDataFileName(coreObj, "Table", lblFileName);
 
-	fprintf(stderr, "Reading Table [%s] from \"%s\" at start byte %d\n", tblName, dataFileName, startByte);
+	if (VERBOSE > 2)
+		fprintf(stderr, "Reading Table [%s] from \"%s\" at start byte %d\n", tblName, dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
 		perror(dataFileName);
 	}
@@ -1306,7 +1308,8 @@ readIsis3OrgLbl(Var *coreObj, const char *lblFileName){
 
 	data = (char *)calloc(byteSize, sizeof(char));
 
-	fprintf(stderr, "Reading OriginalLabel from \"%s\" at start byte %d\n", dataFileName, startByte);
+	if (VERBOSE > 2)
+		fprintf(stderr, "Reading OriginalLabel from \"%s\" at start byte %d\n", dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
 		perror(dataFileName);
 	}
@@ -1355,7 +1358,9 @@ readIsis3Hist(Var *coreObj, const char *lblFileName, int useNames, int useUnits)
 
 	dataFileName = buildDataFileName(coreObj, "History", lblFileName);
 
-	fprintf(stderr, "Reading History from \"%s\" at start byte %d\n", dataFileName, startByte);
+	if (VERBOSE > 2)
+		fprintf(stderr, "Reading History from \"%s\" at start byte %d\n", dataFileName, startByte);
+
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
 		perror(dataFileName);
 	}
@@ -1441,7 +1446,8 @@ traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, 
 				find_struct(e,"Name",&e_name);
 				name = buildName(root, use_names && e_name != NULL? V_STRING(e_name): pcs[1]);
 				add_struct(root,name,e);
-				fprintf(stderr, "%s %s [%s] (%p) added to %s (%p)\n", pcs[0], pcs[1], name, e, path, root);
+				if (VERBOSE > 3)
+					fprintf(stderr, "%s %s [%s] (%p) added to %s (%p)\n", pcs[0], pcs[1], name, e, path, root);
 				if (read_data && strcmp(pcs[0],"Object") == 0){
 					data_var = NULL;
 					if (strcmp(pcs[1],"Core") == 0){
