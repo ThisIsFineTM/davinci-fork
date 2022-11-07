@@ -1,0 +1,80 @@
+Object = IsisCube
+  Object = Core
+    StartByte   = 65537
+    Format      = Tile
+    TileSamples = 320
+    TileLines   = 492
+
+    Group = Dimensions
+      Samples = 320
+      Lines   = 5904
+      Bands   = 10
+    End_Group
+
+    Group = Pixels
+      Type       = Real
+      ByteOrder  = Lsb
+      Base       = 0.0
+      Multiplier = 1.0
+    End_Group
+  End_Object
+
+  Group = Instrument
+    SpacecraftName        = MARS_ODYSSEY
+    InstrumentId          = THEMIS_IR
+    TargetName            = MARS
+    MissionPhaseName      = EXTENDED-8
+    StartTime             = 2022-06-17T17:55:28.711
+    StopTime              = 2022-06-17T17:58:45.515
+    SpacecraftClockCount  = 1339956499.204
+    GainNumber            = 16
+    OffsetNumber          = 4
+    MissingScanLines      = 0
+    TimeDelayIntegration  = ENABLED
+    SpatialSumming        = 1
+    SpacecraftClockOffset = 0.0 <seconds>
+  End_Group
+
+  Group = Archive
+    DataSetId               = ODY-M-THM-2-IREDR-V1.0
+    ProducerId              = ODY_THM_TEAM
+    ProductId               = I90970006EDR
+    ProductCreationTime     = 2022-06-19T22:31:55
+    ProductVersionId        = 1.0
+    OrbitNumber             = 90970
+    FlightSoftwareVersionId = 1.00
+    CommandSequenceNumber   = 90970
+    Description             = "No Description Given"
+  End_Group
+
+  Group = BandBin
+    OriginalBand = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    Center       = (6.78, 6.78, 7.93, 8.56, 9.35, 10.21, 11.04, 11.79, 12.57,
+                    14.88)
+    Width        = (1.01, 1.01, 1.09, 1.16, 1.20, 1.10, 1.19, 1.07, 0.81,
+                    0.87)
+    FilterNumber = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    BandNumber   = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+  End_Group
+
+  Group = Kernels
+    NaifFrameCode = -53031
+  End_Group
+End_Object
+
+Object = Label
+  Bytes = 65536
+End_Object
+
+Object = History
+  Name      = IsisCube
+  StartByte = 75636737
+  Bytes     = 461
+End_Object
+
+Object = OriginalLabel
+  Name      = IsisCube
+  StartByte = 75637198
+  Bytes     = 3462
+End_Object
+End

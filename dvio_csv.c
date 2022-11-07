@@ -1175,7 +1175,7 @@ load_csv(
 
     //fix names for davinci
     for(i=0; i<numcols; i++) {
-        columns[i].name = fix_name(columns[i].name);
+        columns[i].name = fix_name(columns[i].name,1);
     }
 
 

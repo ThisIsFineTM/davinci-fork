@@ -700,10 +700,12 @@ Read_FITS_Table(fitsfile *fptr) {
 	char colname[1024];
 	int colnum = 0, fmt;
 	char *ptr, **pptr, **qqptr;
-	Var *data = NULL, *element;
+	Var *data = NULL, *element, *e4d = NULL;
 	int coltype, datatype;
-	int x, y, z, i, j, k;
+	int x, y, z, w, i, j, k, r;
 	char msg[1024];
+	int naxis;
+	long naxes[4];
 
 	fits_get_num_rows(fptr, &nrows, &status);  // drd get number of rows, nrows
 	QUERY_FITS_ERROR(status, " getting table rows", NULL);
@@ -719,6 +721,7 @@ Read_FITS_Table(fitsfile *fptr) {
 		x = 0;
 		y = 0;
 		z = 0;
+		w = 0;
 		pptr = NULL;
 		ptr = NULL;
 
@@ -751,6 +754,24 @@ Read_FITS_Table(fitsfile *fptr) {
 		case TSHORT:
 			datatype = TSHORT;
 			fmt = SHORT;
+			x = repeat;
+			y = nrows;
+			z = 1;
+			ptr = calloc(x * y * z, NBYTES(fmt));
+			break;
+
+		case TUSHORT:
+			datatype = TINT;
+			fmt = INT;
+			x = repeat;
+			y = nrows;
+			z = 1;
+			ptr = calloc(x * y * z, NBYTES(fmt));
+			break;
+
+		case TULONG:
+			datatype = TDOUBLE;
+			fmt = DOUBLE;
 			x = repeat;
 			y = nrows;
 			z = 1;
@@ -795,6 +816,7 @@ Read_FITS_Table(fitsfile *fptr) {
 			ptr = calloc(x * y * z, NBYTES(fmt));
 			break;
 
+		// TODO handle COMPLEX case for 3 and 4d
 		case TCOMPLEX:
 			datatype = TFLOAT;
 			fmt = FLOAT;
@@ -822,6 +844,16 @@ Read_FITS_Table(fitsfile *fptr) {
 			break;
 		}
 
+		// decode TDIM keyword, see: https://fits.gsfc.nasa.gov/users_guide/users_guide/node69.html
+		naxes[0]=naxes[1]=naxes[2]=naxes[3]=1;
+		fits_read_tdim(fptr, colnum, 4, &naxis, naxes, &status);
+		sprintf(msg, " getting column %d tdim", colnum);
+		QUERY_FITS_ERROR(status, msg, NULL);
+
+		if (naxis > 3){
+			parse_error("WARNING! tdim for column %d has more %d dimensions which is more than we can handle (4)\n", colnum, naxis);
+		}
+
 		if (ptr != NULL) {
 			//parse_error("Reading col %d (\"%s\") of coltype \"%s\" (datatype \"%s\") of dim %dx%dx%d\n",
 			//    colnum, colname, get_col_type_name(coltype), get_col_type_name(datatype), x, y, z);
@@ -834,11 +866,35 @@ Read_FITS_Table(fitsfile *fptr) {
 				element = newText(nrows, pptr);
 				free(qqptr);
 			} else {
-				fits_read_col(fptr, datatype, colnum, 1, 1, x * y * z, NULL,
-						ptr, NULL, &status);
-				sprintf(msg, " reading column %d data", colnum);
-				QUERY_FITS_ERROR(status, msg, NULL);
-				element = newVal(BSQ, x, y, z, fmt, ptr);
+				if (naxis <= 2){
+					x = naxes[0];
+					if (naxis == 2){
+						z = y;
+						y = naxes[1];
+					}
+					fits_read_col(fptr, datatype, colnum, 1, 1, x * y * z, NULL,
+							ptr, NULL, &status);
+					sprintf(msg, " reading column %d data", colnum);
+					QUERY_FITS_ERROR(status, msg, NULL);
+					element = newVal(BSQ, x, y, z, fmt, ptr);
+				}
+				else {
+					// TODO do we need fits_read_subset()?
+					w = y; x = naxes[0]; y = naxes[1]; z = naxes[2];
+					element = new_struct(w);
+					for(r=0; r<w; r++){
+						fits_read_col(fptr, datatype, colnum, r+1, 1, x * y * z, NULL,
+								ptr, NULL, &status);
+						sprintf(msg, " reading column %d data (4th dim = %d)", colnum, w);
+						QUERY_FITS_ERROR(status, msg, NULL);
+						e4d = newVal(BSQ, x, y, z, fmt, ptr);
+						insert_struct(element, r, NULL, e4d);
+						if (r<(w-1)){
+							// allocate space for (w+1)th element
+							ptr = calloc(x * y * z, NBYTES(fmt));
+						}
+					}
+				}
 			}
 			add_struct(data, colname, element);
 		}

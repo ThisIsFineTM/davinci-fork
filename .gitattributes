@@ -1,0 +1,4 @@
+/dv_tests/data/isis3/I90970006EDR_thm2isis.cub filter=lfs diff=lfs merge=lfs -text
+/dv_tests/data/isis3/U03_072293_2565_XN_76N016W.cub filter=lfs diff=lfs merge=lfs -text
+/dv_tests/data/isis3/images/I90970006EDR_thm2isis.tiff filter=lfs diff=lfs merge=lfs -text
+/dv_tests/data/isis3/images/U03_072293_2565_XN_76N016W.tiff filter=lfs diff=lfs merge=lfs -text

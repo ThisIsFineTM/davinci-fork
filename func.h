@@ -269,7 +269,10 @@ char *uppercase(char *s);
 char *lowercase(char *s);
 char *ltrim(char *s, char *trim_chars);
 char *rtrim(char *s, char *trim_chars);
-char *fix_name(const char *input_name);
+char *trim(char *str, const char *opt_chars); // pass opt_chars = NULL to use isspace()
+char *fix_name(const char *input_name, int locase); // locase=1 lowercases the name
+
+char *gen_next_unused_name_instance(char *keyname, Var *s, int first_instance_special); // generate unused key name from keyname in structure "s"
 
 int dv_getline(char **ptr, FILE *fp, int maxlinecount);
 

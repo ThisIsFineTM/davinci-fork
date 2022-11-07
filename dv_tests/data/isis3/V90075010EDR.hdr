@@ -1,0 +1,57 @@
+Object = IsisCube
+  Object = Core
+    StartByte   = 65537
+    Format      = Tile
+    TileSamples = 256
+    TileLines   = 1908
+
+    Group = Dimensions
+      Samples = 256
+      Lines   = 7632
+      Bands   = 2
+    End_Group
+
+    Group = Pixels
+      Type       = UnsignedByte
+      ByteOrder  = Lsb
+      Base       = 0.0
+      Multiplier = 1.0
+    End_Group
+  End_Object
+
+  Group = Archive
+    DataSetId          = ODY-M-THM-2-VISEDR-V1.0
+    ProducerId         = ODY_THM_TEAM
+    ProductId          = V90075010EDR
+    ProductVersionId   = 1.0
+    InstrumentHostName = "2001 MARS ODYSSEY"
+    InstrumentName     = "THERMAL EMISSION IMAGING SYSTEM"
+    InstrumentId       = THEMIS
+    TargetName         = MARS
+    MissionPhaseName   = EXTENDED-8
+    OrbitNumber        = 90075
+  End_Group
+
+  Group = BandBin
+    Center       = (0.425, 0.749)
+    Width        = (0.049, 0.053)
+    FilterNumber = (2, 4)
+  End_Group
+End_Object
+
+Object = Label
+  Bytes = 65536
+End_Object
+
+Object = History
+  Name      = IsisCube
+  StartByte = 3973121
+  Bytes     = 560
+End_Object
+
+Object = OriginalLabel
+  Name      = IsisCube
+  StartByte = 3973681
+  Bytes     = 3040
+End_Object
+End

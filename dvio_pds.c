@@ -347,35 +347,6 @@ mod_name_if_necessary(char *name)
   return (new_name);
 }
 
-static char *
-gen_next_unused_name_instance(
-    char *keyname,
-    Var  *s
-                              )
-{
-  char *ser_key_name;
-  int   i;
-  int   max_ser_no = 1000;
-  Var  *v;
-
-  /* alloc a ridiculously large key name buffer */
-  ser_key_name = (char *)calloc(strlen(keyname)+64, sizeof(char));
-
-  for(i = 1; i < max_ser_no; i++){
-    /* generate a key with the next free serial number */
-    sprintf(ser_key_name, "%s_%d", keyname, i);
-
-    if (find_struct(s, ser_key_name, &v) < 0){
-      /* if this serial number is unused, return this key */
-      return ser_key_name;
-    }
-  }
-
-  free(ser_key_name);
-
-  return NULL; /* no such instance found */
-}
-
 static Var *
 decodePtr(KEYWORD *kw){
 	char *fname;
@@ -406,20 +377,20 @@ traverseGroup(KEYWORD *kw, Var *v){
 			break;
 		}
 		else if (strcasecmp(kwName, KW_GROUP) == 0){
-			char *groupName = fix_name(OdlGetKwdValue(kw));
+			char *groupName = fix_name(OdlGetKwdValue(kw),1);
 
 			Var *sub = new_struct(0);
 			kw = traverseGroup(kw, sub);
 
 			if (find_struct(v, groupName, &tmpVar) >= 0){
 				char *oldGroupName = groupName;
-				groupName = gen_next_unused_name_instance(oldGroupName, v);
+				groupName = gen_next_unused_name_instance(oldGroupName, v, 0);
 				free(oldGroupName);
 			}
 			add_struct(v, groupName, sub);
 		}
 		else {
-			add_struct(v, fix_name(kwName), do_key(kw));
+			add_struct(v, fix_name(kwName,1), do_key(kw));
 		}
 	}
     return kw;
@@ -597,23 +568,23 @@ traverseObj(OBJDESC *top, Var *v, dataKey objSizeMap[], int *nObj, OBJDESC *pFil
 		kwName = OdlGetKwdName(kw);
 
 		if (kw->is_a_pointer){
-			kwName = fix_name(mod_name_if_necessary(kwName));
+			kwName = fix_name(mod_name_if_necessary(kwName),1);
 			add_struct(v, kwName, decodePtr(kw));
 		}
 		else if (strcasecmp(kwName, KW_GROUP) == 0){
-			groupName = fix_name(OdlGetKwdValue(kw));
+			groupName = fix_name(OdlGetKwdValue(kw),1);
 
 			Var *sub = new_struct(0);
 			kw = traverseGroup(kw, sub);
 			if (find_struct(v, groupName, &tmpVar) >= 0){
 				char *oldGroupName = groupName;
-				groupName = gen_next_unused_name_instance(oldGroupName, v);
+				groupName = gen_next_unused_name_instance(oldGroupName, v, 0);
 				free(oldGroupName);
 			}
 			add_struct(v, groupName, sub);
 		}
 		else {
-			add_struct(v, fix_name(kwName), do_key(kw));
+			add_struct(v, fix_name(kwName,1), do_key(kw));
 		}
 	}
 
@@ -636,19 +607,19 @@ traverseObj(OBJDESC *top, Var *v, dataKey objSizeMap[], int *nObj, OBJDESC *pFil
 			(objName = find_obj_name(sub)) == NULL){
 			objName = objClass;
 		}
-		objName = fix_name(objName);
+		objName = fix_name(objName,1);
 
 		if (find_struct(v, objName, &tmpVar) >= 0){
 			char *oldObjName = objName;
-			objName = gen_next_unused_name_instance(oldObjName, v);
+			objName = gen_next_unused_name_instance(oldObjName, v, 0);
 			free(oldObjName);
 		}
 		add_struct(v, objName, sub);
 
 		if (bsearch(&genObjClass, handledObjTypes, nHandledObjTypes, sizeof(char *), genObjClassCmpr)){
 			/* obj-class is one that we handle reading data for - add it to the list for data read */
-			objSizeMap[*nObj].Name = strdup(fix_name(objName)); /* holds objName - for readData  */
-			objSizeMap[*nObj].ObjClass = strdup(fix_name(objClass)); /* holds objClass - for resolvePointers */
+			objSizeMap[*nObj].Name = strdup(fix_name(objName,1)); /* holds objName - for readData  */
+			objSizeMap[*nObj].ObjClass = strdup(fix_name(objClass,1)); /* holds objClass - for resolvePointers */
 			objSizeMap[*nObj].size = getObjSize(sub);
 			objSizeMap[*nObj].objDesc = op;
 			objSizeMap[*nObj].Obj = v;
@@ -1929,7 +1900,7 @@ rfQube(const dataKey *objSize, Var *vQube, int load_suffix_data){
 		return 0;
 	}
 
-	add_struct(vQube, fix_name("DATA"), data);
+	add_struct(vQube, fix_name("DATA",1), data);
 
 	if (load_suffix_data){
 		suffix_data = dv_LoadISISSuffixesFromPDS_New(fp, fileName, objSize->dptr, objSize->objDesc);
@@ -1941,7 +1912,7 @@ rfQube(const dataKey *objSize, Var *vQube, int load_suffix_data){
 		/* create a suffix part only when there are suffixes, i.e.
 		   avoid blank suffix structure */
 		if (get_struct_count(suffix_data) > 0){
-			add_struct(vQube, fix_name("SUFFIX_DATA"), suffix_data);
+			add_struct(vQube, fix_name("SUFFIX_DATA",1), suffix_data);
 		}
 		else {
 			mem_claim(suffix_data);
@@ -2070,7 +2041,7 @@ rfTable(dataKey *objSize, Var * ob, LABEL *label){
 	if (rc){
 		/*Set each field Var's data and parameter information */
 		Set_Col_Var(&data, f, label, size, bufs);
-		add_struct(ob, fix_name("DATA"), data);
+		add_struct(ob, fix_name("DATA",1), data);
 	}
 
 	free(tmpbuf);
@@ -2362,7 +2333,7 @@ Set_Col_Var(Var ** Data, FIELD ** f, LABEL * label, int *size, char **Bufs)
 		parse_error("Column data conversion failed for %s.", f[j]->name);
 	}
 	else {
-		add_struct(*Data, fix_name(f[j]->name), v);
+		add_struct(*Data, fix_name(f[j]->name,1), v);
 	}
   }
 }
@@ -2389,7 +2360,7 @@ rfImage(dataKey *objSize, Var * ob){
 
 	data = dv_LoadImage_New(fp, fileName, objSize->dptr, objSize->objDesc);
 	if (data != NULL) {
-		add_struct(ob, fix_name("DATA"), data);
+		add_struct(ob, fix_name("DATA",1), data);
 		rc=1;
 	}
 
@@ -2420,7 +2391,7 @@ rfHistogram(dataKey *objSize, Var * ob){
 
 	data = dv_LoadHistogram_New(fp, fileName, objSize->dptr, objSize->objDesc);
 	if (data != NULL) {
-		add_struct(ob, fix_name("DATA"), data);
+		add_struct(ob, fix_name("DATA",1), data);
 		rc=1;
 	}
 
@@ -2563,7 +2534,7 @@ rfHistory(dataKey *objSize, Var *ob) {
 	traverseObj(top, data, NULL, 0, top, data);
 
 	if (get_struct_count(data))
-		add_struct(ob, fix_name("DATA"), data);
+		add_struct(ob, fix_name("DATA",1), data);
 
 	return 1;
 }

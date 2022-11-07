@@ -339,6 +339,8 @@ group_iter(hid_t parent, const char *name, void *iter_data)
                 type = USHORT;
             else if (H5Tequal(datatype , H5T_STD_I32BE) || H5Tequal(datatype , H5T_STD_I32LE) || H5Tequal(datatype, H5T_NATIVE_INT))   
                 type = INT;
+            else if (H5Tequal(datatype , H5T_STD_I64BE) || H5Tequal(datatype , H5T_STD_I64LE) || H5Tequal(datatype, H5T_NATIVE_LLONG))   
+                type = INT64;
         }
         else if (classtype==H5T_FLOAT){
             if (H5Tequal(datatype , H5T_IEEE_F32BE) || H5Tequal(datatype , H5T_IEEE_F32LE) || H5Tequal(datatype, H5T_NATIVE_FLOAT)) 
@@ -423,6 +425,14 @@ group_iter(hid_t parent, const char *name, void *iter_data)
             	}
             	type = INT;
             }
+			else if (type == INT64) {
+            	int i;
+				databuf = (char *)realloc(databuf, dsize*NBYTES(DOUBLE));
+            	for(i = dsize-1; i >= 0; i--) {
+            		((double*)databuf)[i] = (long long)((unsigned short *)databuf)[i];
+            	}
+            	type = DOUBLE;
+			}
 
 			if (((dv_h5_group_iter_data *)iter_data)->dim_handling == DV_H5_DIM_OLD_HANDLING){
 				/* user forced old size / dim handling */

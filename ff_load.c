@@ -31,7 +31,7 @@ ff_load_many(Var * list, struct iom_iheader *h, dvio_params extra_params)
 	for (i = 0 ; i < V_TEXT(list).Row ; i++) {
 		filename = strdup(V_TEXT(list).text[i]);
 		t = do_load(filename, h, extra_params);
-		if (t) add_struct(s, fix_name(filename), t);
+		if (t) add_struct(s, fix_name(filename,1), t);
 	}
 	if (get_struct_count(s)) {
 		return(s);

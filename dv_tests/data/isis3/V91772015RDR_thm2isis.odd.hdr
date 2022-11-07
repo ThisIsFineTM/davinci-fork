@@ -1,0 +1,78 @@
+Object = IsisCube
+  Object = Core
+    StartByte   = 65537
+    Format      = Tile
+    TileSamples = 512
+    TileLines   = 456
+
+    Group = Dimensions
+      Samples = 512
+      Lines   = 1824
+      Bands   = 4
+    End_Group
+
+    Group = Pixels
+      Type       = Real
+      ByteOrder  = Lsb
+      Base       = 0.0
+      Multiplier = 1.0
+    End_Group
+  End_Object
+
+  Group = Instrument
+    SpacecraftName        = MARS_ODYSSEY
+    InstrumentId          = THEMIS_VIS
+    TargetName            = MARS
+    MissionPhaseName      = EXTENDED-8
+    StartTime             = 2022-08-22T19:21:47.990
+    StopTime              = 2022-08-22T19:22:05.595
+    SpacecraftClockCount  = 1345664083.127
+    ExposureDuration      = 2.800
+    InterframeDelay       = 0.800
+    SpatialSumming        = 2
+    SpacecraftClockOffset = 0.0 <seconds>
+    NumFramelets          = 19
+    Framelets             = Odd
+  End_Group
+
+  Group = Archive
+    DataSetId               = ODY-M-THM-3-VISRDR-V1.0
+    ProducerId              = ODY_THM_TEAM
+    ProductId               = V91772015RDR
+    ProductCreationTime     = 2022-10-18T17:28:39
+    ProductVersionId        = 1.0
+    OrbitNumber             = 91772
+    FlightSoftwareVersionId = 1.00
+    CommandSequenceNumber   = 91772
+    Description             = "No Description Given"
+  End_Group
+
+  Group = BandBin
+    OriginalBand = (1, 2, 3, 4)
+    Center       = (0.42, 0.54, 0.65, 0.75)
+    Width        = (0.05, 0.05, 0.05, 0.05)
+    FilterNumber = (2, 5, 3, 4)
+    BandNumber   = (1, 2, 3, 4)
+  End_Group
+
+  Group = Kernels
+    NaifFrameCode = -53032
+  End_Group
+End_Object
+
+Object = Label
+  Bytes = 65536
+End_Object
+
+Object = History
+  Name      = IsisCube
+  StartByte = 15007745
+  Bytes     = 461
+End_Object
+
+Object = OriginalLabel
+  Name      = IsisCube
+  StartByte = 15008206
+  Bytes     = 3343
+End_Object
+End

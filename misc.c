@@ -70,8 +70,36 @@ rtrim(char *s, char *trim_chars)
 	return s;
 }
 
+/*
+ * @param str [in/out] string to be trimmed of characters on both ends
+ * @param opt_chars [in] characters to trim, pass as NULL to use isspace()
+ * @return str
+ */
 char *
-fix_name(const char *input_name)
+trim(char *str, const char *opt_chars){
+	int n = strlen(str)-1;
+	int i;
+
+	// trim white space on the right
+	while(n>=0 && (opt_chars == NULL? isspace(str[n]): strchr(opt_chars,str[n]) != NULL)){
+		str[n--] = '\0';
+	}
+	n++;
+
+	// trim white space on the left
+	for(i=0; i<n; i++){
+		if (!(opt_chars == NULL? isspace(str[i]): strchr(opt_chars, str[i]) != NULL)){
+			break;
+		}
+	}
+	memmove(&str[0], &str[i], n-i+1);
+
+	return str;
+}
+
+
+char *
+fix_name(const char *input_name, int locase)
 {
   const char invalid_pfx[] = "__invalid";
   static int invalid_id = 0;
@@ -81,7 +109,7 @@ fix_name(const char *input_name)
   int val;
   const char *trim_chars = "\"\t ";
 
-  name = (char *)calloc(1, strlen(input_name)+2);
+  name = (char *)calloc(1, strlen(input_name)+strlen(invalid_pfx)+5);
   strcpy(name, input_name);
 
   ltrim(name, trim_chars);
@@ -94,7 +122,7 @@ fix_name(const char *input_name)
   }
 
   for(i=0; i<len; i++){
-	name[i] = isalnum(name[i])? tolower(name[i]): '_';
+	name[i] = isalnum(name[i])? (locase?tolower(name[i]):name[i]): '_';
   }
 
   if (isdigit(name[0])){
@@ -105,5 +133,51 @@ fix_name(const char *input_name)
   }
 
   return (name);
+}
+
+/**
+ * Generates unused key name from specified "keyname" so that
+ * it does not clash with a key in structure "s".
+ * The returned key has the form keyname_#.
+ * If first_instance_special is non-zero, the keyname will be
+ * returned as is if it does not exist in "s", otherwise, it
+ * 2ill follow the keyname_# structure.
+ */
+char *
+gen_next_unused_name_instance(
+    char *keyname,
+    Var  *s,
+	int first_instance_special
+                              )
+{
+  char *ser_key_name;
+  int   i;
+  int   max_ser_no = 1000;
+  Var  *v;
+
+  /* alloc a ridiculously large key name buffer */
+  ser_key_name = (char *)calloc(strlen(keyname)+64, sizeof(char));
+  strcpy(ser_key_name, keyname);
+
+  if (first_instance_special){
+  	/* if special handling is requested, return the key as is if not found in s */
+  	if (find_struct(s, ser_key_name, &v) < 0){
+		return ser_key_name;
+	}
+  }
+
+  for(i = 1; i < max_ser_no; i++){
+    /* generate a key with the next free serial number */
+    sprintf(ser_key_name, "%s_%d", keyname, i);
+
+    if (find_struct(s, ser_key_name, &v) < 0){
+      /* if this serial number is unused, return this key */
+      return ser_key_name;
+    }
+  }
+
+  free(ser_key_name);
+
+  return NULL; /* no such instance found */
 }
 

@@ -642,7 +642,7 @@ static unpack_digest* parse_template(char* template, column_attributes* input, V
 	}
 
 	for(i=0; i<name_count; i++)
-		names[i] = fix_name(names[i]);
+		names[i] = fix_name(names[i],1);
 
 
 
@@ -1686,7 +1686,7 @@ parse_struct(Var* toPack, Var* column_names, int* numData, int* greatestNumRows)
 
 	// TODO -- probably not needed
 	for(i = 0; i < name_count; i++) {
-		names[i] = fix_name(names[i]);
+		names[i] = fix_name(names[i],1);
 	}
 
 	// use toPack to find num_items

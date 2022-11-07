@@ -1,8 +1,15 @@
-char *version = "@(#) daVinci Version #2.28";
+char *version = "@(#) daVinci Version #2.29";
 
 #include "build.h"
 
 /*
+  Version 2.29: Mon Nov  7 12:40:56 MST 2022
+  * FITS reader now supports TDIM keyword
+  * FITS reader now handles unsigned data
+  * HDF reader now supports reading 64-bit integers as doubles
+  * Initial version of recoded ISIS3 reader checked in
+  * Refactored some code and added some utility function
+
   Version 2.28: Thu Feb 24 14:39:00 MST 2022
   * load_fits() did not handle scaled image data (BSCALE)
     correctly.

@@ -154,51 +154,6 @@ static char *get_name(xmlNodePtr nptr)
 }
 
 /**
- * This function searches the input davinci struct for the existence of a
- * node with name <keyname>. If one is found an integer is appended to
- * keyname and the search repeated. This will continue until no match is
- * found or max_ser_no is reached. If successful, the unique keyname is
- * returned otherwise a NULL is returned.
- */
-static char *gen_next_unused_name_instance(char *keyname, Var *s)
-{
-    char *ser_key_name;
-    char *org_key_name;
-    int i;
-    int max_ser_no = 1000;
-    Var *v;
-
-    org_key_name = strdup(keyname);
-
-    if (find_struct(s, org_key_name, &v) < 0)
-    {
-        // the name is currently unused so lets use it as is
-        return org_key_name;
-    }
-
-    free(org_key_name);
-
-    /* alloc a ridiculously large key name buffer */
-    ser_key_name = (char *) calloc(strlen(keyname) + 64, sizeof(char));
-
-    for (i = 1; i < max_ser_no; i++)
-    {
-        /* generate a key with the next free serial number */
-        sprintf(ser_key_name, "%s_%d", keyname, i);
-
-        if (find_struct(s, ser_key_name, &v) < 0)
-        {
-            /* if this serial number is unused, return this key */
-            return ser_key_name;
-        }
-    }
-
-    free(ser_key_name);
-
-    return NULL; /* no such instance found */
-}
-
-/**
  * This function loads a PDS4 XML element node into a davinci struct.
  */
 static int load_node(xmlNodePtr nptr, Var *v, int use_names)
@@ -237,13 +192,13 @@ static int load_node(xmlNodePtr nptr, Var *v, int use_names)
             }
             else
             {
-                node_name = gen_next_unused_name_instance(node_name, v);
+                node_name = gen_next_unused_name_instance(node_name, v, 1);
             }
             is_field_bin = 1;
         }
         else if (!strcmp(node_name, GROUP_FIELD_BINARY))
         {
-            node_name = gen_next_unused_name_instance(node_name, v);
+            node_name = gen_next_unused_name_instance(node_name, v, 1);
             if (node_name == NULL)
             {
                 return 0;
@@ -259,18 +214,18 @@ static int load_node(xmlNodePtr nptr, Var *v, int use_names)
                 node_name = get_name(nptr);
                 if (node_name == NULL)
                 {
-					node_name = gen_next_unused_name_instance(TABLE_BINARY, v);
+					node_name = gen_next_unused_name_instance(TABLE_BINARY, v, 1);
                 }
                 is_table_bin = 1;
             }
             else
             {
-                node_name = gen_next_unused_name_instance(node_name, v);
+                node_name = gen_next_unused_name_instance(node_name, v, 1);
             }
         }
         else if (!strcmp(node_name, FILE_AREA_OBSERVATIONAL))
         {
-            node_name = gen_next_unused_name_instance(node_name, v);
+            node_name = gen_next_unused_name_instance(node_name, v, 1);
 
             if (node_name == NULL)
             {
@@ -363,7 +318,7 @@ static int load_node(xmlNodePtr nptr, Var *v, int use_names)
                 if (elem == NULL)
                 {
                     elem = new_struct(0);
-                    node_name = gen_next_unused_name_instance(node_name, v);
+                    node_name = gen_next_unused_name_instance(node_name, v, 1);
                     add_struct(v, node_name, elem);
                 }
 
