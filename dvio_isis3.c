@@ -55,9 +55,14 @@
 #define MIN(x,y) ((x)<(y)? (x): (y))
 #define MAX(x,y) ((x)>(y)? (x): (y))
 
-static Var *do_loadISIS3(vfuncptr func, char *filename, int data, int use_names,
-		int use_units); // drd static so only visible in this file
-static Var *do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl); // drd static so only visible in this file
+#define ISIS3_OBJ_TYPE_KEY "__obj_type"
+
+// duplicate string in an (automatic) stack variable
+#define strdupa(s) strcpy((char *)alloca(strlen(s)+1),(s))
+
+static Var *do_loadISIS3(vfuncptr func, char *filename, int read_data, int use_names,
+		int use_units, int include_tables, int include_original_label, int mimic_io_module);
+static Var *do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl);
 
 static Var *traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, int use_units, int read_data, const char *path, int *line_num, long file_limit);
 
@@ -539,8 +544,11 @@ ReadISIS3(vfuncptr func, Var * arg)   // drd proto for this is in func.h
 	Var *fn = NULL;
 	char *filename = NULL;
 	int data = 1;  // parse the cube
-	int use_names = 1; // reverse name and info if 1
+	int use_names = 0; // reverse name and info if 1
 	int use_units = 0; // use the units field if 1
+	int include_tables = 0;
+	int include_original_label = 0;
+	int mimic_io_module = 0;
 	int i;
 
 	/*
@@ -554,12 +562,15 @@ ReadISIS3(vfuncptr func, Var * arg)   // drd proto for this is in func.h
 		return (NULL);
 	}
 
-	Alist alist[5];
+	Alist alist[8];
 	alist[0] = make_alist("filename", ID_UNK, NULL, &fn);
 	alist[1] = make_alist("data", INT, NULL, &data);
 	alist[2] = make_alist("use_names", INT, NULL, &use_names);
 	alist[3] = make_alist("use_units", INT, NULL, &use_units);
-	alist[4].name = NULL;
+	alist[4] = make_alist("incl_tables", INT, NULL, &include_tables);
+	alist[5] = make_alist("incl_orglbl", INT, NULL, &include_original_label);
+	alist[6] = make_alist("mimic_io_module", INT, NULL, &mimic_io_module);
+	alist[7].name = NULL;
 
 	if (parse_args(func, arg, alist) == 0) {
 		return (NULL);
@@ -570,7 +581,7 @@ ReadISIS3(vfuncptr func, Var * arg)   // drd proto for this is in func.h
 		Var *s = new_struct(V_TEXT(fn).Row);
 		for (i = 0; i < V_TEXT(fn).Row; i++) {
 			filename = strdup(V_TEXT(fn).text[i]);
-			Var *t = do_loadISIS3(func, filename, data, use_names, use_units);
+			Var *t = do_loadISIS3(func, filename, data, use_names, use_units, include_tables, include_original_label, mimic_io_module);
 			if (t) {
 				(s, filename, t);
 			}
@@ -583,7 +594,7 @@ ReadISIS3(vfuncptr func, Var * arg)   // drd proto for this is in func.h
 		}
 	} else if (V_TYPE(fn) == ID_STRING) {
 		filename = V_STRING(fn);
-		return (do_loadISIS3(func, filename, data, use_names, use_units));
+		return (do_loadISIS3(func, filename, data, use_names, use_units, include_tables, include_original_label, mimic_io_module));
 	} else {
 		parse_error("Illegal argument to function %s(%s), expected STRING",
 				func->name, "filename");
@@ -1042,7 +1053,7 @@ buildDataFileName(Var *coreObj, const char *objType, const char *lblFileName){
 
 // TODO check existance of needed keywords before jumping into using them
 
-static int
+static Var *
 readIsis3Core(Var *coreObj, const char *lblFileName){
 	int samples = 0, lines = 0, bands = 0;
 	int isTiled = 0, tLines = 0, tSamples = 0;
@@ -1441,6 +1452,70 @@ getIsis3StructType(const char *key, const char *val){
 	return isis3StructType;
 }
 
+static void
+findIsis3ObjsByType0(Var *objRoot, const char *objRootName, Var *objParent, const char *objType, Var ***found, char ***foundNames, Var ***foundParents, int *nFound){
+	int count, j;
+	Var *e;
+	char *name;
+
+	if (V_TYPE(objRoot) == ID_STRUCT){
+    	count = get_struct_count(objRoot);
+    	for (j = 0; j < count; j++) {
+			get_struct_element(objRoot, j, &name, &e);
+			if (name != NULL && strcmp(name, ISIS3_OBJ_TYPE_KEY) == 0){
+				if (strcmp(V_STRING(e),objType) == 0){
+					*found = (Var **)realloc(*found, (*nFound) * sizeof(Var *));
+					*foundNames = (char **)realloc(*foundNames, (*nFound) * sizeof(char *));
+					*foundParents = (Var **)realloc(*foundParents, (*nFound) * sizeof(Var *));
+					(*found)[*nFound] = objRoot;
+					(*foundNames)[*nFound] = objRootName;
+					(*foundParents)[*nFound] = objParent;
+					(*nFound)++;
+					if (VERBOSE > 4){
+						fprintf(stderr,"findIsis3ObjsByType0(): Found %d \"%s\" (%p) named \"%s\" with parent %p\n",
+							*nFound, objType, objRoot, objRootName, objParent);
+					}
+				}
+			}
+			else if (V_TYPE(e) == ID_STRUCT){
+				findIsis3ObjsByType0(e,name,objRoot,objType,found,foundNames,foundParents,nFound);
+			}
+		}
+	}
+}
+
+static void
+findIsis3ObjsByType(Var *objRoot, const char *objType, Var ***found, char ***foundNames, Var ***foundParents, int *nFound){
+	*found = NULL;
+	*foundNames = NULL;
+	*foundParents = NULL;
+	*nFound = 0;
+	findIsis3ObjsByType0(objRoot,NULL,NULL,objType,found,foundNames,foundParents,nFound);
+}
+
+static int
+findFirstIsis3ObjByType(Var *objRoot, const char *objType, Var **found, char **foundName, Var **foundParent){
+	Var **_found = NULL;
+	Var **_foundParent = NULL;
+	char **_foundName = NULL;
+	int nFound = 0;
+
+	findIsis3ObjsByType(objRoot, objType, &_found, &_foundName, &_foundParent, &nFound);
+
+	if (nFound > 0){
+		*found = _found[0];
+		*foundName = _foundName[0];
+		*foundParent = _foundParent[0];
+
+		free(_found);
+		free(_foundName);
+		free(_foundParent);
+	}
+
+	return nFound;
+}
+
+
 
 static Var *
 traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, int use_units, int read_data, const char *path, int *line_num, long file_limit){
@@ -1473,7 +1548,7 @@ traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, 
 				sprintf(sub_path = malloc(strlen(path)+strlen(".")+strlen(pcs[1])+1), "%s.%s", path, pcs[1]);
 				e = new_struct(0);
 				traverseIsis3Lbl(lbl_file_name, fp, e, use_names, use_units, read_data, sub_path, line_num, file_limit);
-				add_struct(e,strdup("__obj_type"), newString(strdup(pcs[1])));
+				add_struct(e,strdup(ISIS3_OBJ_TYPE_KEY), newString(strdup(pcs[1])));
 				add_struct(e,strdup("isis_struct_type"), newString(strdup(getIsis3StructType(pcs[0],pcs[1]))));
 				find_struct(e,"Name",&e_name);
 				name = buildName(root, use_names && e_name != NULL? V_STRING(e_name): pcs[1]);
@@ -1521,13 +1596,215 @@ traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, 
 	return(root);
 }
 
+static void
+removeIsis3ObjsFromStruct(Var *root, const char *objType){
+	Var **found_objs = NULL;
+	char **found_names = NULL;
+	Var **found_obj_parents = NULL;
+	int n_found = 0;
+	int i = 0;
+	Var *e = NULL;
+
+	findIsis3ObjsByType(root,objType,&found_objs,&found_names,&found_obj_parents,&n_found);
+	if (VERBOSE > 3){
+		fprintf(stderr, "Found %d %s objects.\n", n_found, objType);
+	}
+
+	for(i=0; i<n_found; i++){
+		if (found_obj_parents[i] != NULL && found_names[i] != NULL){
+			if (VERBOSE > 3){
+				fprintf(stderr, "Removing %s object named %s\n", objType, found_names[i]);
+			}
+			e = remove_struct_by_key(found_obj_parents[i], found_names[i]);
+			if (e != NULL){
+				mem_claim(e);
+				free_var(e);
+			}
+		}
+	}
+
+	if (n_found > 0){
+		free(found_objs);
+		free(found_names);
+		free(found_obj_parents);
+	}
+}
+
+static int
+moveIsis3CoreDataToTopLevel(Var *root){
+	Var **found_objs = NULL;
+	char **found_names = NULL;
+	Var **found_obj_parents = NULL;
+	int n_found = 0;
+	int i = 0;
+	Var *e = NULL;
+	char *objType = "Core";
+	char *eName = "data";
+	int rc = 0;
+
+	findIsis3ObjsByType(root,objType,&found_objs,&found_names,&found_obj_parents,&n_found);
+	if (VERBOSE > 3){
+		fprintf(stderr, "Found %d %s objects.\n", n_found, objType);
+	}
+
+	if (n_found > 0){
+		if (find_struct(found_objs[0], eName, NULL) >= 0){
+			e = remove_struct_by_key(found_objs[0], eName);
+			if (e != NULL){
+				mem_claim(e);
+				add_struct(root, strdup("core"), e);
+
+				rc = 1;
+			}
+			else {
+				if (VERBOSE > 2){
+					fprintf(stderr, "moveIsis3CoreDataToTopLevel(): \"%s\" element could not be removed from \"%s\" (%p)\n",
+						eName, objType, e);
+				}
+			}
+		}
+		else {
+			if (VERBOSE > 2){
+				fprintf(stderr, "moveIsis3CoreDataToTopLevel(): object type \"%s\" not found\n", objType);
+			}
+		}
+
+		free(found_objs);
+		free(found_names);
+		free(found_obj_parents);
+	}
+
+	return 0;
+}
+
+static int
+reorgIsis3HistoryObj(Var *root){
+	const char *historyObjType = "History";
+	const char *dataObjName = "data";
+	Var *e = NULL;
+	Var *historyObj = NULL, *historyObjParent = NULL;
+	char *historyObjName = NULL;
+	Var *dataObj = NULL;
+	char *eName = NULL;
+	char *saveName = NULL;
+	int rc = 1;
+	int j, n = 0;
+
+	if (findFirstIsis3ObjByType(root,historyObjType,&historyObj,&historyObjName,&historyObjParent)){
+
+		find_struct(historyObj, dataObjName, &dataObj);
+		if (dataObj != NULL){
+			n = get_struct_count(dataObj);
+			for(j=0; j<n; j++){
+				get_struct_element(dataObj, j, &eName, &e);
+				saveName = strdup(eName);
+				e = remove_struct_by_key(dataObj, eName);
+				if (e != NULL){
+					mem_claim(e);
+					add_struct(historyObj, saveName, e);
+				}
+				else {
+					if (VERBOSE > 2){
+						fprintf(stderr, "reorgIsis3HistoryObj(): \"%s\" element could not be removed from \"%s\" object (%p)\n",
+							saveName, historyObjName, historyObj);
+					}
+					rc=0;
+				}
+			}
+
+			e = remove_struct_by_key(historyObj, dataObjName);
+			if (e != NULL){
+				mem_claim(e);
+				free_var(e);
+			}
+			else {
+				if (VERBOSE > 2){
+					fprintf(stderr, "reorgIsis3HistoryObj(): \"%s\" element could not be removed from \"%s\" object (%p)\n",
+						dataObjName, strdup(historyObjName), historyObj);
+				}
+				rc=0;
+			}
+		}
+		else {
+			if (VERBOSE > 2){
+				fprintf(stderr, "reorgisis3HistoryObj(): object \"%s\" not found in \"%s\" object (%p)\n",	
+					dataObjName, historyObjName, historyObj);
+			}
+			rc=0;
+		}
+	}
+	else {
+		if (VERBOSE > 2){
+			fprintf(stderr, "reorgIsis3HistoryObj(): \"%s\" object not found\n", historyObjType);
+		}
+		rc = 0;
+	}
+
+	return rc;
+}
+
+static int
+moveIsis3HistoryToCore(Var *root){
+	const char *historyObjType = "History";
+	const char *coreObjType = "Core";
+	Var *e = NULL;
+	Var *historyObj = NULL, *historyObjParent = NULL;
+	char *historyObjName = NULL;
+	Var *coreObj = NULL, *coreObjParent = NULL;
+	char *coreObjName = NULL;
+	char *saveHistoryObjName = NULL;
+	int rc = 0;
+
+	if (findFirstIsis3ObjByType(root,coreObjType,&coreObj,&coreObjName,&coreObjParent)){
+	    if (findFirstIsis3ObjByType(root,historyObjType,&historyObj,&historyObjName,&historyObjParent)){
+
+			saveHistoryObjName = strdup(historyObjName);
+			e = remove_struct_by_key(historyObjParent, historyObjName);
+			if (e != NULL){
+				mem_claim(e);
+				add_struct(coreObjParent, saveHistoryObjName, e);
+				rc = 1;
+			}
+			else {
+				if (VERBOSE > 2){
+					fprintf(stderr, "moveIsis3IsisHistoryToCore(): \"%s\" element could not be removed from \"%s\" object (%p)\n",
+						saveHistoryObjName, historyObjType, e);
+				}
+				rc = 0;
+			}
+		}
+		else {
+			if (VERBOSE > 2){
+				fprintf(stderr, "moveIsis3IsisHistoryToCore(): \"%s\" object not found\n", historyObjType);
+			}
+			rc = 0;
+		}
+	}
+	else {
+		if (VERBOSE > 2){
+			fprintf(stderr, "moveIsis3IsisHistoryToCore(): \"%s\" object not found\n", coreObjType);
+		}
+		rc = 0;
+	}
+
+	return rc;
+}
+
+
 static Var *
 do_loadISIS3(vfuncptr func, char *filename, int read_data, int use_names,
-		int use_units) {
+		int use_units, int include_tables, int include_original_label,
+		int mimic_io_module) {
 
 	char *fname = NULL;
 	FILE *fp = NULL;
 	int line_num = 0;
+	Var **found_objs = NULL;
+	char **found_names = NULL;
+	Var **found_obj_parents = NULL;
+	int n_found = 0;
+	int i = 0;
+	Var *e = NULL;
 
 	Var *v = new_struct(0);
 
@@ -1550,7 +1827,47 @@ do_loadISIS3(vfuncptr func, char *filename, int read_data, int use_names,
 		}
 	}
 
+	// read label
 	traverseIsis3Lbl(fname, fp, v, use_names, use_units, read_data, "root", &line_num, -1);
+
+	// remove unwanted objects
+	if (!include_tables){
+		removeIsis3ObjsFromStruct(v,"Table");
+	}
+
+	if (!include_original_label){
+		removeIsis3ObjsFromStruct(v,"OriginalLabel");
+	}
+
+	// TODO read data separately from label
+
+	if (mimic_io_module){
+		// move IsisCub.Core.data to IsisCub.core
+		moveIsis3CoreDataToTopLevel(v);
+
+		// move Core.History.data.* to Core.History and delete Core.History.data
+		reorgIsis3HistoryObj(v);
+
+		// move IsisCub.History to IsisCub.Core.History
+		moveIsis3HistoryToCore(v);
+
+		// move IsisCub.OriginalLabel to IsisCub.Core.OriginalLabel
+	}
+
+	/*
+	found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
+	findIsis3ObjsByType(v,"Core",&found_objs,&found_names,&found_obj_parents,&n_found);
+	fprintf(stderr, "Found %d Core objects.\n", n_found);
+	found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
+	findIsis3ObjsByType(v,"Table",&found_objs,&found_names,&found_obj_parents,&n_found);
+	fprintf(stderr, "Found %d Table objects.\n", n_found);
+	found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
+	findIsis3ObjsByType(v,"History",&found_objs,&found_names,&found_obj_parents,&n_found);
+	fprintf(stderr, "Found %d History objects.\n", n_found);
+	found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
+	findIsis3ObjsByType(v,"OriginalLabel",&found_objs,&found_names,&found_obj_parents,&n_found);
+	fprintf(stderr, "Found %d OriginalLabel objects.\n", n_found);
+	*/
 
 
 	fclose(fp);

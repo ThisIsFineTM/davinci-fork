@@ -609,6 +609,7 @@ ff_remove_struct(vfuncptr func, Var * arg)
 			return(NULL);
 		} else {
 			s = Narray_delete(V_STRUCT(a), name);
+			// TODO could it be fixed by doing a mem_claim(s) instead of V_DUP
 			/* I don't understand why we have to DUP and free this */
 			v = V_DUP(s);
 			free_var(s);
@@ -636,3 +637,14 @@ remove_struct(Var *s, int pos)
 
 	return((Var *)Narray_remove(V_STRUCT(s), pos));
 }
+
+Var *
+remove_struct_by_key(Var *s, const char *key)
+{
+	if (find_struct(s, key, NULL) < 0){
+		return NULL;
+	}
+
+	return Narray_delete(V_STRUCT(s), key);
+}
+

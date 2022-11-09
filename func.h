@@ -486,6 +486,7 @@ extern "C" {
   Var *new_struct(int ac);
   void add_struct(Var *s, const char *name, Var *exp);
   Var *remove_struct(Var *, int);
+  Var * remove_struct_by_key(Var *s, const char *key);
   int find_struct(Var *, const char *, Var **);
   void free_struct(Var *);
   /* internal functions for text arrays */
