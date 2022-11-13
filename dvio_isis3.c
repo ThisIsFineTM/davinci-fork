@@ -56,28 +56,38 @@
 #define MAX(x,y) ((x)>(y)? (x): (y))
 
 #define ISIS3_OBJ_TYPE_KEY "__obj_type"
+#define ISIS3_STRUCT_TYPE_KEY "isis_struct_type"
 
 // duplicate string in an (automatic) stack variable
 #define strdupa(s) strcpy((char *)alloca(strlen(s)+1),(s))
+
+static const char *ISIS3_KNOWN_OBJECTS[] = {
+	"IsisCube",
+	"Core",
+	"Label",
+	"History",
+	"Table",
+	"OriginalLabel"
+};
 
 static Var *do_loadISIS3(vfuncptr func, char *filename, int read_data, int use_names,
 		int use_units, int include_tables, int include_original_label, int mimic_io_module);
 static Var *do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl);
 
 static Var *traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, int use_units, int read_data, const char *path, int *line_num, long file_limit);
+static void findIsis3ObjsByType(Var *objRoot, const char *objType, Var ***found, char ***foundNames, Var ***foundParents, int *nFound);
+static int findFirstIsis3ObjByType(Var *objRoot, const char *objType, Var **found, char **foundName, Var **foundParent);
+static int writeIsis3Lbl(Var *root, FILE *fp);
+iom_edf iomConvertIsis3Type(const char *type, const char *byteOrder);
+static int updateKwIntValInObj(Var *root, const char *objType, const char *kwName, const int newKwVal);
+static int updateKwDblValInObj(Var *root, const char *objType, const char *kwName, const double newKwVal);
+static int undoReorgIsis3HistoryObj(Var *root);
 
-static int parenManager(char *stringItem, FILE *fp, Var *GroupOrObject,
-		char *nambuf);
-static int dQuoteManager(char *stringItem, FILE *fp, Var *GroupOrObject,
-		char *namebuf);
-static void make_unique_name(char *buffer, Var *dv_struct);
 static char get_keyword_datatype(char *value, char *name);
 static void add_converted_to_struct(Var *dv_struct, char * name, char * value);
 static int stringFinder(FILE *fp);
 static int cNameMaker(char *inputString);
-static int readNextLine(FILE *fp);
 static int getCubeParams(FILE *fp);
-static Var *readCube(FILE *fp);
 static int writeCube(FILE *fp, minIsisInfo *isisinfo, unsigned char *data);
 static char inputString[2048];
 static char continuationString[2048];
@@ -257,8 +267,7 @@ Var *WriteISIS3(vfuncptr func, Var * arg)   // drd proto for this is in func.h
 	}
 }
 
-
-Var* do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl) {
+Var* do_writeISIS3Old(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl) {
 	int count;
 	int writeResult = 1;
 	int i, j;
@@ -538,8 +547,826 @@ Var* do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int
 
 }
 
+// TODO move to the top
+#define DEFAULT_TILE_SAMPLES 128
+#define DEFAULT_TILE_LINES   128
+#define KW_ISISCUBE "IsisCube"
+#define KW_BANDS    "Bands"
+#define KW_SAMPLES  "Samples"
+#define KW_LINES    "Lines"
+#define KW_TSAMPLES "TileSamples"
+#define KW_TLINES   "TileLines"
+#define KW_COREDATA "core"
+#define KW_COREOBJNAME "Core"
+
+const char *isis3KwToUpdate[] = {
+	"Samples", "Lines", "Bands", "TileSamples", "TileLines",
+	"StartByte", "Bytes", "Records"
+};
+
+
+static int
+moveCoreDataToCube(Var *root){
+	const char *coreObjType = "Core";
+	char *coreObjName = NULL;
+	Var *coreObj = NULL, *coreObjParent = NULL;
+	Var *coreData = NULL;
+	const char *coreDataObjName = "core";
+	int rc = 0;
+
+	if (find_struct(root, coreDataObjName, NULL) >= 0){
+		coreData = remove_struct_by_key(root, strdup(coreDataObjName));
+		if (coreData != NULL){
+			mem_claim(coreData);
+
+			if (findFirstIsis3ObjByType(root,coreObjType,&coreObj,&coreObjName,&coreObjParent)){
+				add_struct(coreObj, strdup("data"), coreData);
+				rc=1;
+			}
+			else {
+				if (VERBOSE > 3)
+					fprintf(stderr, "Unable to find \"%s\" obj\n", coreObjType);
+			}
+		}
+		else {
+			fprintf(stderr, "Unable to remove \"%s\" from top-level (%p)\n", coreDataObjName, root);
+		}
+	}
+	else {
+		if (VERBOSE > 3)
+			fprintf(stderr, "Did not find \"%s\" at top level (%p)\n", coreDataObjName, root);
+	}
+
+	return rc;
+}
+
+static void
+removeAndFreeVarsByKeys(Var *structObj, const char **keys, const int nKeys){
+	int i;
+	char *tmpName = NULL;
+	Var *e = NULL;
+
+	for(i=0; i<nKeys; i++){
+		e = remove_struct_by_key(structObj, tmpName = strdup(keys[i]));
+		if (e != NULL){
+			mem_claim(e);
+			fee_var(e);
+		}
+		else {
+			if (VERBOSE > 3)
+				fprintf(stderr, "Unable to find key \"%s\" in struct (%p).\n", keys[i], structObj);
+			free(tmpName);
+		}
+	}
+}
+
+static int
+updateDimsFromCoreData(Var *root){
+	const char *coreObjType = "Core";
+	char *coreObjName = NULL;
+	Var *coreObj = NULL, *coreObjParent = NULL;
+	const char *coreDataObjName = "data", *dimsObjName = "Dimensions";
+	Var *coreDataObj = NULL;
+	Var *dimsObj = NULL;
+	const char *dimObjNames[] = { "Samples", "Lines", "Bands" };
+	Var *fmtVar = NULL, *tSamplesVar = NULL, *tLinesVar = NULL;
+	int samples=0, lines=0, bands=0, tSamples=0, tLines=0;
+
+	if (findFirstIsis3ObjByType(root,coreObjType,&coreObj,&coreObjName,&coreObjParent)){
+		if (find_struct(coreObj, coreDataObjName, &coreDataObj) < 0){
+			fprintf(stderr, "Unable to find %s. Not updating %s.\n", coreDataObjName, dimsObjName);
+			return 0;
+		}
+		if (find_struct(coreObj, dimsObjName, &dimsObj) < 0){
+			add_struct(coreObj, strdup("Dimensions"), dimsObj = new_struct(0));
+		}
+		if (find_struct(coreObj, "Format", &fmtVar) < 0){
+			add_struct(coreObj, strdup("Format"), fmtVar = newString("BandSequential"));
+		}
+		if (find_struct(coreObj, "TileSamples", &tSamplesVar) < 0){
+		}
+		if (find_struct(coreObj, "TileLines", &tLinesVar) < 0){
+		}
+
+		samples = GetX(coreDataObj);
+		lines = GetY(coreDataObj);
+		bands = GetZ(coreDataObj);
+
+		// remove Samples, Lines and Bands
+		//removeAndFreeVars(dimsObj, dimObjNames, sizeof(dimObjNames)/sizeof(char*));
+
+		// add updated Samples, Lines and Bands
+		add_struct(dimsObj, strdup("Samples"), newInt(samples));
+		add_struct(dimsObj, strdup("Lines"), newInt(lines));
+		add_struct(dimsObj, strdup("Bands"), newInt(bands));
+
+		if (strcmp(V_STRING(fmtVar),"Tile") == 0){
+			tSamples = (tSamplesVar == NULL)? 128: V_INT(tSamplesVar);
+			tLines = (tLinesVar == NULL)? 128: V_INT(tLinesVar);
+			
+			tSamples = MIN(samples,tSamples);
+			tLines = MIN(lines,tLines);
+
+			add_struct(coreObj, strdup("TileSamples"), newInt(tSamples));
+			add_struct(coreObj, strdup("TileLines"), newInt(tLines));
+		}
+	}
+	else {
+		if (VERBOSE > 3)
+			fprintf(stderr, "Unable to find \"%s\" obj\n", coreObjType);
+	}
+	
+	return 1;
+}
+
+static char *
+varFmtToIsis3Type(Var *var){
+	char *coreTypeStr = NULL;
+
+	switch(V_TYPE(var)){
+	case BYTE: coreTypeStr = "Byte"; break;
+	case SHORT: coreTypeStr = "SignedWord"; break;
+	case INT: coreTypeStr = "Integer"; break;
+	case FLOAT:
+	case DOUBLE: coreTypeStr = "Float"; break;
+	}
+
+	return coreTypeStr;
+}
+
+static int
+updatePixelsFromCoreData(Var *root){
+	const char *coreObjType = "Core";
+	char *coreObjName = NULL;
+	Var *coreObj = NULL, *coreObjParent = NULL;
+	const char *coreDataObjName = "data", *pixelsObjName = "Pixels";
+	Var *coreDataObj = NULL;
+	Var *pixelsObj = NULL;
+
+	if (findFirstIsis3ObjByType(root,coreObjType,&coreObj,&coreObjName,&coreObjParent)){
+		if (find_struct(coreObj, coreDataObjName, &coreDataObj) < 0){
+			fprintf(stderr, "Unable to find %s. Not updating %s.\n", coreDataObjName, pixelsObjName);
+		}
+		if (find_struct(coreObj, pixelsObjName, &pixelsObj) < 0){
+			add_struct(coreObj, strdup(pixelsObjName), pixelsObj = new_struct(0));
+			add_struct(pixelsObj, strdup("Type"), newString(strdup(varFmtToIsis3Type(coreObj))));
+			add_struct(pixelsObj, strdup("ByteOrder"), newString("Lsb"));
+			add_struct(pixelsObj, strdup("Base"), newFloat(0.0));
+			add_struct(pixelsObj, strdup("Multiplier"), newFloat(1.0));
+		}
+	}
+
+	return 1;
+}
+
+static int
+moveHistoryFromCubeToTopLevel(Var *root){
+	const char *isisCubeObjType = "IsisCube";
+	char *isisCubeObjName = NULL;
+	Var *isisCubeObj = NULL, *isisCubeObjParent = NULL;
+	const char *histObjName = "History";
+	Var *histObj = NULL;
+
+	if (findFirstIsis3ObjByType(root,isisCubeObjType,&isisCubeObj,&isisCubeObjName,&isisCubeObjParent)){
+		if (find_struct(isisCubeObj, histObjName, NULL) < 0){
+			if (VERBOSE > 3)
+				fprintf(stderr, "Did not find %s object in %s object (%p)\n", histObjName, isisCubeObjType, isisCubeObj);
+		}
+		else {
+			histObj = remove_struct_by_key(isisCubeObj, histObjName);
+			if (histObj == NULL){
+				fprintf(stderr, "Unable to remove %s object from %s object (%p)\n", histObjName, isisCubeObjType, isisCubeObj);
+			}
+			else {
+				mem_claim(histObj);
+				add_struct(root, strdup(histObjName), histObj);
+				return 1;
+			}
+		}
+	}
+
+	return 0;
+}
+
+static Var *
+updateIsis3Struct(Var *root){
+	const char *coreObjType = "Core";
+	char *coreObjName = NULL;
+	Var *coreObj = NULL, *coreObjParent = NULL;
+
+	// TODO check to see if core is at the top-level
+	// move core into IsisCube.Cube.data
+	moveCoreDataToCube(root);
+
+	// update dimensions and tile dimensions
+	updateDimsFromCoreData(root);
+
+	// update pixels group from core data
+	updatePixelsFromCoreData(root);
+
+	// reorg History by pushing history structs (either history or with >2 elements)  down into data sub-element
+	undoReorgIsis3HistoryObj(root);
+
+	// move IsisCube.Cube.History to top-level
+	moveHistoryFromCubeToTopLevel(root);
+	
+	// TODO handle tables
+}
+
+static int
+isReserved(const char *name){
+	if (strcmp(name, ISIS3_OBJ_TYPE_KEY) == 0){
+		return 1;
+	}
+	if (strcmp(name, ISIS3_STRUCT_TYPE_KEY) == 0){
+		return 1;
+	}
+	return 0;
+}
+
+#define LVL_SPACES(level) (4*(level))
+
+static int
+writeIsis3LblArray(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
+	int nItems = 0, nLines = 0;
+	int i;
+	char **text = NULL;
+	int rc = 0;
+	char *units = NULL, *unitsTxt = NULL;
+
+	if (eUnit == NULL){
+		unitsTxt = "";
+	}
+	else {
+		units = strdupa(V_STRING(eUnit));
+		trim(units,NULL);
+		unitsTxt = (char *)alloca(strlen(units)+5);
+		sprintf(unitsTxt, " <%s>", units);
+	}
+
+	switch(V_TYPE(e)){
+	case ID_VAL:
+		switch(V_FORMAT(e)){
+		case BYTE:
+		case SHORT:
+		case INT:
+			nItems = V_DSIZE(e);
+			fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
+			for(i=0; i<nItems; i++){
+				if (i>0)
+					fprintf(fp, ", ");
+
+				fprintf(fp, "\"%d\"", extract_int(e, i));
+			}
+			fprintf(fp, ")%s\n", unitsTxt);
+			break;
+
+		case FLOAT:
+		case DOUBLE:
+			nItems = V_DSIZE(e);
+			fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
+			for(i=0; i<nItems; i++){
+				if (i>0)
+					fprintf(fp, ", ");
+
+				fprintf(fp, "\"%.1g\"", extract_double(e, i));
+			}
+			fprintf(fp, ")%s\n", unitsTxt);
+			break;
+		}
+		break;
+
+	case ID_TEXT:
+		nLines = V_TEXT(e).Row;
+		text = V_TEXT(e).text;
+
+		fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
+		for(i=0; i<nLines; i++){
+			if (i>0)
+				fprintf(fp, ", ");
+
+			fprintf(fp, "\"%s\"", text[i]);
+		}
+		fprintf(fp, ")\n");
+		break;
+	}
+
+	return 1;
+}
+
+static int
+strHasSpaces(const char *str){
+	int i, n = strlen(str);
+
+	for(i=0; i<n; i++){
+		if (isspace(str[i])){
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+static int
+writeIsis3LblVal(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
+	int nItems = 0, nLines = 0;
+	int i;
+	char **text = NULL;
+	int rc = 0;
+	char *units = NULL, *unitsTxt = NULL;
+	int hasSpaces = 1;
+
+	if (eUnit == NULL){
+		unitsTxt = "";
+	}
+	else {
+		units = strdupa(V_STRING(eUnit));
+		trim(units,NULL);
+		unitsTxt = (char *)alloca(strlen(units)+5);
+		sprintf(unitsTxt, " <%s>", units);
+	}
+
+	switch(V_TYPE(e)){
+	case ID_VAL:
+		switch(V_FORMAT(e)){
+		case BYTE:
+		case SHORT:
+		case INT:
+			fprintf(fp, "%*s%s = %d%s\n", LVL_SPACES(level), "", name, extract_int(e,0), unitsTxt);
+			break;
+		case FLOAT:
+		case DOUBLE:
+			fprintf(fp, "%*s%s = %g%s\n", LVL_SPACES(level), "", name, extract_double(e,0), unitsTxt);
+			break;
+		}
+		break;
+	// TODO only enclose in double quotes if the word has spaces in it
+	case ID_STRING:
+		hasSpaces = strHasSpaces(V_STRING(e));;
+		fprintf(fp, "%*s%s = %s%s%s\n", LVL_SPACES(level), "", name,
+			(hasSpaces?"\"":""), V_STRING(e), (hasSpaces?"\"":""));
+		break;
+	}
+
+	return 1;
+}
+
+#define SFX_UNITS "_units"
+#define PFX_PTR   "ptr_to_"
+
+static char *
+buildUnitKey(const char *name){
+	static char unitKey[1024];
+
+	sprintf(unitKey,"%s%s", name, SFX_UNITS);
+
+	return unitKey;
+}
+
+static int
+structIsForObject(Var *s){
+	Var *objTypeVar = NULL;
+	int i, n = sizeof(ISIS3_KNOWN_OBJECTS)/sizeof(char *);
+
+	if (V_TYPE(s) == ID_STRUCT){
+		find_struct(s, ISIS3_OBJ_TYPE_KEY, &objTypeVar);
+
+		if (objTypeVar != NULL){
+			for(i=0; i<n; i++){
+				if (strcmp(ISIS3_KNOWN_OBJECTS[i], V_STRING(objTypeVar)) == 0){
+					return 1;
+				}
+			}
+		}
+		else if (find_struct(s, "data", NULL) >= 0){
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+static int
+writeIsis3Lbl0(Var *root, const char *rootName, FILE *fp, int level){
+	int i=0, j=0, n=0;
+	int nLines=0;
+	char **text = NULL;
+	char *name = NULL;
+	Var *e = NULL, *eUnit = NULL;
+	char *structType = NULL;
+
+	if (V_TYPE(root) != ID_STRUCT){
+		return 0;
+	}
+
+	n = get_struct_count(root);
+	for(i=0; i<n; i++){
+
+		get_struct_element(root, i, &name, &e);
+		if (V_TYPE(e) == ID_STRUCT){
+			if (level > 0 || (level == 0 && i>0)){
+				fprintf(fp, "%*s\n", LVL_SPACES(level), "");
+			}
+			structType = (structIsForObject(e))? "Object": "Group";
+			fprintf(fp, "%*s%s = %s\n", LVL_SPACES(level), "", structType, name);
+			writeIsis3Lbl0(e, name, fp, level+1);
+			fprintf(fp, "%*sEnd_%s\n", LVL_SPACES(level), "", structType);
+		}
+		else {
+			if (isReserved(name)){
+				continue;
+			}
+			// (strcmp(rootName,"Core") == 0 && strcmp(name,"data") == 0)
+			if (strcmp(name,"data") == 0){
+				continue;
+			}
+			if (strstr(name,SFX_UNITS) != NULL && 
+				strstr(name,SFX_UNITS) == (name+strlen(name)-strlen(SFX_UNITS))){
+				continue;
+			}
+			if (strncmp(name,PFX_PTR,strlen(PFX_PTR)) == 0){
+				continue;
+			}
+
+			// find units
+			find_struct(root, buildUnitKey(name), &eUnit);
+
+			switch(V_TYPE(e)){
+			case ID_VAL:
+				if (V_DSIZE(e) > 1){
+					writeIsis3LblArray(fp, name, e, eUnit, level);
+				}
+				else {
+					writeIsis3LblVal(fp, name, e, eUnit, level);
+				}
+				break;
+
+			case ID_STRING:
+				writeIsis3LblVal(fp, name, e, eUnit, level);
+				break;
+
+			case ID_TEXT:
+				writeIsis3LblArray(fp, name, e, eUnit, level);
+				break;
+			}
+
+			// TODO keep track of StartByte and ByteSize
+		}
+	}
+
+	if (level == 0){
+		fprintf(fp, "%*sEnd\n", LVL_SPACES(level), "");
+	}
+
+	return 1;
+}
+
+static int
+writeIsis3Lbl(Var *root, FILE *fp){
+	return writeIsis3Lbl0(root, "root", fp, 0);
+}
+
+static void
+swapBytes(char *bytes, int n){
+	int i;
+	char tmp;
+
+	for(i=0; i<n/2; i++){
+		tmp = bytes[i];
+		bytes[i] = bytes[n-1-i];
+		bytes[n-1-i] = tmp;
+	}
+}
+
+static char *
+convertDoubleToExtFmt(double v, iom_edf edf){
+	static char out[8];
+
+	switch(edf){
+	case iom_LSB_INT_1:
+	case iom_MSB_INT_1: *((unsigned char *)out) = (unsigned char)v; break;
+
+	case iom_LSB_INT_2:
+	case iom_MSB_INT_2: *((short *)out) = (short)v; break;
+
+	case iom_LSB_INT_4:
+	case iom_MSB_INT_4: *((int *)out) = (int)v; break;
+
+	case iom_LSB_IEEE_REAL_4:
+	case iom_MSB_IEEE_REAL_4: *((float *)out) = (float)v; break;
+
+	case iom_LSB_IEEE_REAL_8:
+	case iom_MSB_IEEE_REAL_8: *((double *)out) = v; break;
+	}
+
+	switch(edf){
+	#if WORDS_BIGENDIAN
+	case iom_LSB_INT_2:
+	case iom_LSB_IEEE_REAL_4:
+	case iom_LSB_IEEE_REAL_8:
+		swapBytes(out,iom_NBYTES(edf));
+		break;
+	#else
+	case iom_MSB_INT_2:
+	case iom_MSB_INT_4:
+	case iom_MSB_IEEE_REAL_4:
+	case iom_MSB_IEEE_REAL_8:
+		swapBytes(out,iom_NBYTES(edf));
+		break;
+	#endif
+	}
+
+	return out;
+}
+
+static char *
+convertDataToExtFmt(Var *dataObj, double base, double multiplier, iom_edf edf){
+	long dataSize = V_DSIZE(dataObj);
+	char *obuff = NULL;
+	double d;
+	int itemBytes = iom_NBYTES(edf);
+	const int  *dims = V_SIZE(dataObj);
+	int  org = V_ORG(dataObj);
+	int x, y, z;
+	size_t idx;
+	int  oOrg = BSQ;
+	int  oDims[3] = { GetX(dataObj), GetY(dataObj), GetX(dataObj) };
+	int i;
+
+	obuff = (char *)calloc(dataSize, itemBytes);
+
+	if (obuff != NULL){
+		for(i=0; i<dataSize; i++){
+			d = extract_double(dataObj, i);
+			d = (d - base)/multiplier; // reverse of d = dn * multiplier + base
+
+			// save unscaled value in the output buffer in BSQ org
+			iom_Xpos(i, org, dims, &x, &y, &z);
+			idx = iom_Cpos(x, y, z, oOrg, oDims);
+			memcpy(obuff + idx*itemBytes, convertDoubleToExtFmt(d,edf), itemBytes);
+		}
+	}
+
+	return obuff;
+}
+
+// assumes data is in BSQ org
+static int
+writeTiledData(FILE *fp, int bytes_per_sample, int samples, int lines, int bands, int tile_width, int tile_height, const char *data){
+	int x = samples, y = lines, z = bands;
+	int x_tiles, y_tiles;
+	size_t buffer_size = (size_t) tile_width * (size_t) tile_height;
+	size_t data_size = (size_t) x * (size_t) y * (size_t) z;
+	char *buffer = NULL;
+	int tile_x, tile_y, tile_z, row_stride, tile_row_bytes, x_tile_idx, y_tile_idx, i;
+	size_t src_offset, dest_offset;
+	int actual_tile_width, actual_tile_height;
+	int write_successful;
+	int rc = 1;
+
+    x_tiles = (int) ceil(x / (double) tile_width); // number of tiles in x-direction
+    y_tiles = (int) ceil(y / (double) tile_height); // number of tiles in y-direction
+
+    row_stride = x * bytes_per_sample; // Assume BSQ: each band will be read separately
+
+	tile_row_bytes = tile_width * bytes_per_sample;
+
+    buffer = (unsigned char *) malloc(buffer_size * (size_t)bytes_per_sample);
+
+    if (buffer == NULL) {
+		fprintf(stderr, "Unable to allocate %ld bytes.\n", (buffer_size)* (size_t)bytes_per_sample);
+		if (buffer) free(buffer);
+		return 0;
+    }
+
+	write_successful = 1;
+
+	for (tile_z = 0; write_successful && tile_z < z; tile_z++) {
+
+		for (tile_y = 0; write_successful && tile_y < y; tile_y += tile_height) {
+			y_tile_idx = tile_y / tile_height;
+			actual_tile_height = MIN(y, tile_y + tile_height) - tile_y;
+
+			for (tile_x = 0; write_successful && tile_x < x; tile_x += tile_width) {
+				x_tile_idx = tile_x / tile_width;
+				actual_tile_width = MIN(x, tile_x + tile_width) - tile_x;
+
+				for (i = 0; i < actual_tile_height; i++) {
+					dest_offset = i * tile_row_bytes;
+					src_offset = (tile_z * y * row_stride) // (a) point to start of band
+						+ (tile_y * row_stride) // (b) point to the start of the rows covering tile_y within (a)
+						+ (x_tile_idx * tile_row_bytes)  // (c) point to the start of columns covering tile_x within (b)
+						+ (i * row_stride);  // (d) point to the start of row within tile_x, tile_y
+
+					memcpy(buffer + dest_offset, data + src_offset, actual_tile_width * bytes_per_sample);
+				}
+				write_successful = (fwrite(buffer, bytes_per_sample, buffer_size, fp) == buffer_size);
+			}
+		}
+	}
+
+	if (!write_successful){
+		rc = -1;
+	}
+
+	free(buffer);
+	return rc;
+}
+
+static int
+writeIsis3CoreData(Var *root, FILE *fp, const char *fileName){
+	const char *coreObjType = "Core";
+	char *coreObjName = NULL;
+	Var *coreObj = NULL, *coreObjParent = NULL;
+	const char *coreDataObjName = "data", *dimsObjName = "Dimensions", *pixelsObjName = "Pixels";
+	Var *coreDataObj = NULL, *pixelsObj = NULL, *typeVar = NULL, *byteOrderVar = NULL;
+	Var *dimsObj = NULL;
+	const char *dimObjNames[] = { "Samples", "Lines", "Bands" };
+	Var *fmtVar = NULL, *tSamplesVar = NULL, *tLinesVar = NULL;
+	Var *multiplierVar = NULL, *baseVar = NULL;
+	int samples=0, lines=0, bands=0, tSamples=0, tLines=0;
+	double base = 0.0, multiplier = 1.0;
+	char *oData = NULL;
+	int oItemBytes = 0;
+	ssize_t nItems = 0, nWritten = 0;
+
+	if (findFirstIsis3ObjByType(root,coreObjType,&coreObj,&coreObjName,&coreObjParent)){
+		if (find_struct(coreObj, coreDataObjName, &coreDataObj) < 0){
+			fprintf(stderr, "ERROR! Unable to find %s in %s.\n", coreDataObjName, coreObjType);
+			return 0;
+		}
+
+		find_struct(coreObj, pixelsObjName, &pixelsObj);
+		find_struct(pixelsObj, "Type", &typeVar);
+		find_struct(pixelsObj, "ByteOrder", &byteOrderVar);
+		find_struct(pixelsObj, "Base", &baseVar);
+		find_struct(pixelsObj, "Multiplier", &multiplierVar);
+
+		find_struct(coreObj, dimsObjName, &dimsObj);
+		find_struct(coreObj, "Format", &fmtVar);
+		find_struct(coreObj, "TileSamples", &tSamplesVar);
+		find_struct(coreObj, "TileLines", &tLinesVar);
+
+		samples = GetX(coreDataObj);
+		lines = GetY(coreDataObj);
+		bands = GetZ(coreDataObj);
+		nItems = (ssize_t)samples * (ssize_t)lines * (ssize_t)bands;
+
+		if (strcmp(V_STRING(fmtVar), "Tile") == 0){
+			tSamples = extract_int(tSamplesVar,0);
+			tLines = extract_int(tLinesVar,0);
+		}
+
+		// reverse the application of scale and offset
+		// convert to external format in BSQ org
+		iom_edf eFmt = iomConvertIsis3Type(V_STRING(typeVar), V_STRING(byteOrderVar));
+		oItemBytes = iom_NBYTES(eFmt);
+
+		base = extract_double(baseVar, 0);
+		multiplier = extract_double(multiplierVar, 0);
+
+		oData = convertDataToExtFmt(coreDataObj, base, multiplier, eFmt);
+		if (oData != NULL){
+			if (strcmp(V_STRING(fmtVar), "Tile") == 0){
+				writeTiledData(fp, oItemBytes, samples, lines, bands, tSamples, tLines, oData);
+			}
+			else {
+				if ((nWritten = fwrite(oData, oItemBytes, nItems, fp)) != nItems){
+					fprintf(stderr, "writeIsis3CoreData(): Failed to write %ld items, actual written %ld\n",
+						nItems, nWritten);
+					perror(fileName);
+				}
+			}
+			
+			free(oData);
+		}
+	}
+
+	return 1;
+}
+
+static int
+updateKwValInObj(Var *root, const char *objType, const char *kwName, Var *newKwVal)
+{
+	char *objName = NULL;
+	Var *obj = NULL, *objParent = NULL;
+	Var *kwVal = NULL;
+
+	if (findFirstIsis3ObjByType(root,objType,&obj,&objName,&objParent)){
+		if (find_struct(obj, kwName, &kwVal) < 0){
+			fprintf(stderr, "ERROR! Unable to find %s in %s object.\n", kwName, objType);
+			return 0;
+		}
+		add_struct(obj, strdup(kwName), newKwVal);
+	}
+	return 1;
+}
+
+static int
+updateKwIntValInObj(Var *root, const char *objType, const char *kwName, const int newKwVal)
+{
+	int rc = 0;
+	Var *newKwValVar = NULL;
+
+	rc = updateKwValInObj(root, objType, kwName, newKwValVar = newInt(newKwVal));
+	if (!rc){
+		mem_claim(newKwValVar);
+		free_var(newKwValVar);
+	}
+
+	return rc;
+}
+
+static int
+updateKwDblValInObj(Var *root, const char *objType, const char *kwName, const double newKwVal)
+{
+	int rc = 0;
+	Var *newKwValVar = NULL;
+
+	rc = updateKwValInObj(root, objType, kwName, newKwValVar = newDouble(newKwVal));
+	if (!rc){
+		mem_claim(newKwValVar);
+		free_var(newKwValVar);
+	}
+
+	return rc;
+}
+
+
+static int
+updateLabelSize(Var *root, ssize_t labelSize){
+	return updateKwIntValInObj(root, "Label", "Bytes", labelSize);
+}
+
+static int
+updateIsis3CoreStartAndSize(Var *root, ssize_t coreStart, ssize_t coreSize){
+	return updateKwIntValInObj(root, "Core", "StartByte", coreStart);
+}
+
+// TODO START
+static Var * 
+do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl)
+{
+
+	FILE *fp = NULL;
+	Var *objCopy = NULL;
+	size_t labelSize = 0;
+	size_t objStart = 0, objSize = 0;
+
+	if ((fp = fopen(ISIS3_filename, "wb+")) == NULL) {
+		fprintf(stderr, "Unable to open file: %s\n", ISIS3_filename);
+		return NULL;
+	}
+
+	objCopy = V_DUP(obj);
+	updateIsis3Struct(objCopy);
+	writeIsis3Lbl(objCopy, fp);
+
+	// get the file size, pad by some amount to get label size
+	labelSize = ftell(fp);
+	labelSize = ((int)(labelSize / 1024.0 + 1.5))*1024;
+	if (fseek(fp, labelSize, SEEK_SET) < 0){ // position ot the end of label
+		fprintf(stderr, "Unable to seek to offset %ld in file %s\n", labelSize, ISIS3_filename);
+		perror(ISIS3_filename);
+	}
+	if (VERBOSE > 3)
+		fprintf(stderr, "Updating Label.Bytes to %d\n", labelSize);
+	if (!updateLabelSize(objCopy, labelSize)){
+		fprintf(stderr, "Failed updating Label.Bytes to %d\n", labelSize);
+	}
+
+	// TODO write data for all objects retaining offsets and sizes
+	
+	// write core and update its start and size in the label
+	objStart = ftell(fp);
+	writeIsis3CoreData(objCopy, fp, ISIS3_filename);
+	objSize = ftell(fp) - objStart;
+	if (VERBOSE > 3)
+		fprintf(stderr, "Updating Core.StartByte to %d\n", objStart+1);
+	if (!updateIsis3CoreStartAndSize(objCopy, objStart+1, objSize)){
+		fprintf(stderr, "Failed updating Core.StartByte to %d\n", objStart+1);
+	}
+
+	//writeIsis3Table(root, fp, ISIS3_filename);
+	//writeIsis3OriginalLbl(root, fp, ISIS3_filename);
+
+	// rewind file
+	rewind(fp);
+
+	// rewrite label with upated start and size values
+	writeIsis3Lbl(objCopy, fp);
+
+	fclose(fp);
+
+	// release space allocated for dupliate struct
+	mem_claim(objCopy);
+	free_var(objCopy);
+
+	return NULL;
+}
+
 Var *
-ReadISIS3(vfuncptr func, Var * arg)   // drd proto for this is in func.h
+ReadISIS3(vfuncptr func, Var * arg)
 {
 	Var *fn = NULL;
 	char *filename = NULL;
@@ -812,6 +1639,29 @@ parse1dArrayVal(const char *val_str){
 	return v;
 }
 
+/**
+ * Remove unit part from the input str by putting a '\0' at the
+ * unit '<'. The unit part is trimmed of '<>' and spaces and returned.
+ * If no units, NULL is returned.
+ */
+static char *
+removeUnits(char *str){
+	char *right = strrchr(str, '>');
+	char *left = strrchr(str, '<');
+
+	if (left != NULL && right != NULL && left < right){
+		/* we have: value <unit> */
+		*left = '\0';
+		left++;
+
+		trim(left, "<> ");
+
+		return left;
+	}
+
+	return NULL;
+}
+
 static Var *
 parseAndAddKeyVal(Var *root, const char *key_str, const char *val_str, int add_units){
 	Var *v = NULL;
@@ -820,10 +1670,11 @@ parseAndAddKeyVal(Var *root, const char *key_str, const char *val_str, int add_u
 	char **pcs = NULL;
 	char *key_units = NULL;
 	char *key = NULL;
+	char *units = NULL;
 	
 	strcpy(key = (char *)alloca(strlen(key_str)+10), key_str);
 	if (key_str[0] == '^'){
-		sprintf(key, "ptr_to_%s", &key_str[1]);
+		sprintf(key, "%s%s", PFX_PTR, &key_str[1]);
 	}
 
 	strcpy(str = (char *)alloca(strlen(val_str)+1), val_str);
@@ -835,53 +1686,27 @@ parseAndAddKeyVal(Var *root, const char *key_str, const char *val_str, int add_u
 		add_struct(root,strdup(key),v=newString(strdup(str)));
 	}
 	else if (str[0] == '('){
-		/* array of values */
-		add_struct(root,strdup(key),v=parse1dArrayVal(str));
+		/* array of values optionally followed by <unit> */
+		units = removeUnits(str);
+		add_struct(root,strdup(key),v=parse1dArrayVal(trim(str,NULL)));
+
+		if (units != NULL && add_units){
+			/* we have: (array) <unit> */
+			key_units = strdup(buildUnitKey(key));
+			add_struct(root,key_units,newString(strdup(trim(units,NULL))));
+		}
 	}
 	else {
-		char *right = strrchr(str, '>');
-		char *left = strrchr(str, '<');
+		/* value optionally follwed by <unit> */
+		units = removeUnits(str);
+		add_struct(root,strdup(key),v=parseAtomicVal(trim(str,NULL)));
 
-		if (left != NULL && right != NULL && left < right){
+		if (units != NULL && add_units){
 			/* we have: value <unit> */
-			*left = '\0';
-			left++;
-
-			add_struct(root,strdup(key),v=parseAtomicVal(str));
-			if (add_units){
-				key_units = (char *)calloc(strlen(key)+strlen("_units")+1, sizeof(char));
-				sprintf(key_units,"%s_units", key);
-				add_struct(root,strdup(key_units),newString(strdup(trim(left,"<> "))));
-			}
+			key_units = strdup(buildUnitKey(key));
+			add_struct(root,key_units,newString(strdup(trim(units,NULL))));
 		}
-		else {
-			/* we have: value */
-			add_struct(root,strdup(key),v=parseAtomicVal(str));
-		}
-
-//		split_str(str, " \t", &npcs, &pcs);
-//
-//		switch(npcs){
-//		case 1:
-//			/* we have: value */
-//			add_struct(root,strdup(key),v=parseAtomicVal(str));
-//			break;
-//		case 2:
-//			/* we have: value <unit> */
-//			add_struct(root,strdup(key),v=parseAtomicVal(pcs[0]));
-//			if (add_units){
-//				key_units = (char *)calloc(strlen(key)+strlen("_units")+1, sizeof(char));
-//				sprintf(key_units,"%s_units", key);
-//				add_struct(root,strdup(key_units),newString(strdup(trim(pcs[1],"<> "))));
-//			}
-//			break;
-//		default:
-//			fprintf(stderr, "UNHANDLED: %s = %s\n", key_str, val_str);
-//			break;
-//		}
 	}
-	
-	//add_struct(root,strdup(key_str),v=newString(strdup(val_str)));
 	
 	return v;
 }
@@ -1035,7 +1860,7 @@ buildDataFileName(Var *coreObj, const char *objType, const char *lblFileName){
 	char ptrKey[1024];
 	char *tmpStr = NULL, *dataFileName = NULL, *detachedDataFileName = NULL;
 
-	sprintf(ptrKey, "ptr_to_%s", objType);
+	sprintf(ptrKey, "%s%s", PFX_PTR, objType);
 	detachedDataFileName = getStrKeyValFromStruct(coreObj, ptrKey, NULL);
 
 	tmpStr = alloca(strlen(lblFileName)+1);
@@ -1081,7 +1906,7 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 	tSamples = getIntKeyValFromStruct(coreObj, "TileSamples", 0);
 	tLines = getIntKeyValFromStruct(coreObj, "TileLines", 0);
 	if (fmtStr == NULL){
-		fmtStr = (tSamples > 0 && tLines > 0)? "Tiled": "BandSequential";
+		fmtStr = (tSamples > 0 && tLines > 0)? "Tile": "BandSequential";
 	}
 	org = BSQ;
 
@@ -1230,7 +2055,7 @@ findTblFields(Var *coreObj, int *nFields){
 		if (e == NULL || V_TYPE(e) != ID_STRUCT){
 			continue;
 		}
-		if (strcmp(getStrKeyValFromStruct(e,"isis_struct_type", "unknown"),"field") == 0){
+		if (strcmp(getStrKeyValFromStruct(e,ISIS3_STRUCT_TYPE_KEY, "unknown"),"field") == 0){
 			fields[m].name = getStrKeyValFromStruct(e,"Name",NULL);
 			eFmtStr = getStrKeyValFromStruct(e,"Type",NULL);
 			fields[m].eFmt = iomConvertIsis3Type(eFmtStr,byteOrderStr);
@@ -1472,7 +2297,7 @@ findIsis3ObjsByType0(Var *objRoot, const char *objRootName, Var *objParent, cons
 					(*foundParents)[*nFound] = objParent;
 					(*nFound)++;
 					if (VERBOSE > 4){
-						fprintf(stderr,"findIsis3ObjsByType0(): Found %d \"%s\" (%p) named \"%s\" with parent %p\n",
+						fprintf(stderr,"findIsis3ObjsByType0(): Found %d \"%s\" object (%p) named \"%s\" with parent %p\n",
 							*nFound, objType, objRoot, objRootName, objParent);
 					}
 				}
@@ -1549,7 +2374,7 @@ traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, 
 				e = new_struct(0);
 				traverseIsis3Lbl(lbl_file_name, fp, e, use_names, use_units, read_data, sub_path, line_num, file_limit);
 				add_struct(e,strdup(ISIS3_OBJ_TYPE_KEY), newString(strdup(pcs[1])));
-				add_struct(e,strdup("isis_struct_type"), newString(strdup(getIsis3StructType(pcs[0],pcs[1]))));
+				add_struct(e,strdup(ISIS3_STRUCT_TYPE_KEY), newString(strdup(getIsis3StructType(pcs[0],pcs[1]))));
 				find_struct(e,"Name",&e_name);
 				name = buildName(root, use_names && e_name != NULL? V_STRING(e_name): pcs[1]);
 				add_struct(root,name,e);
@@ -1790,6 +2615,69 @@ moveIsis3HistoryToCore(Var *root){
 	return rc;
 }
 
+static int
+undoReorgIsis3HistoryObj(Var *root){
+	const char *historyObjType = "History";
+	const char *dataObjName = "data";
+	Var *e = NULL;
+	Var *historyObj = NULL, *historyObjParent = NULL;
+	char *historyObjName = NULL;
+	Var *dataObj = NULL;
+	char *eName = NULL;
+	char *saveName = NULL;
+	int rc = 1;
+	int j, n = 0;
+
+	if (findFirstIsis3ObjByType(root,historyObjType,&historyObj,&historyObjName,&historyObjParent)){
+
+		find_struct(historyObj, dataObjName, &dataObj);
+		if (dataObj == NULL){
+			// create a sub-struct called "data"
+			add_struct(historyObj, strdup(dataObjName), dataObj = new_struct(0));
+
+			// move structs into "data" sub-struct
+			n = get_struct_count(historyObj);
+			for(j=0; j<n; j++){
+				get_struct_element(historyObj, j, &eName, &e);
+				if (V_TYPE(e) == ID_STRUCT){
+					if (VERBOSE > 3){
+						fprintf(stderr, "undoReorgIsis3HistroyObj(): Moving \"%s\" struct (%p) from \"%s\" object (%p) to \"%s\" object (%p)\n",
+							eName, e, historyObjType, historyObj, dataObjName, dataObj);
+					}
+					saveName = strdup(eName);
+					e = remove_struct_by_key(historyObj, eName);
+					if (e != NULL){
+						mem_claim(e);
+						add_struct(dataObj, saveName, e);
+					}
+					else {
+						if (VERBOSE > 3){
+							fprintf(stderr, "undoReorgIsis3HistoryObj(): \"%s\" element could not be removed from \"%s\" object (%p)\n",
+								saveName, historyObjName, historyObj);
+						}
+						rc=0;
+					}
+				}
+			}
+		}
+		else {
+			if (VERBOSE > 2){
+				fprintf(stderr, "undoReorgisis3HistoryObj(): object \"%s\" exists already in \"%s\" object (%p). Not reorganizing.\n",	
+					dataObjName, historyObjName, historyObj);
+			}
+			rc=0;
+		}
+	}
+	else {
+		if (VERBOSE > 3){
+			fprintf(stderr, "undoReorgIsis3HistoryObj(): \"%s\" object not found\n", historyObjType);
+		}
+		rc = 0;
+	}
+
+	return rc;
+}
+
 
 static Var *
 do_loadISIS3(vfuncptr func, char *filename, int read_data, int use_names,
@@ -1877,807 +2765,6 @@ do_loadISIS3(vfuncptr func, char *filename, int read_data, int use_names,
 	}
 
 	return (v);
-}
-
-static Var *
-do_loadISIS3Old(vfuncptr func, char *filename, int data, int use_names,
-		int use_units) {
-
-	char *fname;
-	FILE *fp;
-	Var *v = new_struct(0);
-	Var *cubeVar = new_struct(0);
-	Var *IsisCube = new_struct(0);
-	Var *naifKeywordsObj = NULL; // NULL for logic tests, address of a Var * is copied to it if used
-	Var *historyObj = NULL; // NULL for logic tests, address of a Var * is copied to it if used
-	Var *originalLabelObj = NULL; // NULL for logic tests, address of a Var * is copied to it if used
-	Var *Object[5]; // Can nest up to 5 deep
-	Var *Group = new_struct(0);
-	Var *stub = new_struct(0);
-	Var *numArray = new_struct(0);
-	Var *charBlob = new_struct(0);
-	int originalLabelRows = 0;
-	char **olRows = NULL;
-	void *localData = NULL;
-	char *originalLabelData = NULL;
-	char *ObjectName[5];
-	int i, k, step, count;
-	int lineInCount = 0;
-
-	volatile int stopCount = 32;  // find stop
-	double *testD;
-	unsigned char *testC;
-	unsigned char inFix[8];
-	int objectNest = -1;
-	char *workingObject = NULL;
-	char *workingGroup = NULL;
-	char *fileIndicator = NULL;
-	char namebuf[DV_NAMEBUF_MAX];
-	static char noGroup[] = "NONE";
-	int inGroup = 0;
-	int position = 0;
-	long whereInFile;  // Next read starts here
-	long savedFileLocation = 0; // Save location
-	long startOfHistoryRead = 0;
-	char *historyStrings = NULL;
-	long historyOffset;
-	long historySize;
-	long currentLocation;
-	int inHistory = 0;
-	int inOriginalLabel = 0;
-	int doneReadingHistory = 1;
-	int historyObjectLevel = -2;
-	int retVal = 0;
-	int weNeedToRead = 1;
-	int doneFlag = 0;
-	int inNaifKeywords = 0;
-	int naifObjectLevel = -2;
-	int localInTable = 0;  // 0 until we enter a table, 0 when we end a table
-	unsigned int localStartByte = 0;
-	unsigned int localBytes = 0;
-	unsigned int localRecords = 0;
-	unsigned int olLocalBytes = 0; // for OriginalLabel
-	unsigned int olLocalStartByte = 0; // for OriginalLabel
-	int localByteOrder = 2; // 0 will be Lsb, 1 will be Msb, 2 is initial condition
-	int localFieldCount = 0;
-	char localTableName[256];
-	char localLine[256];
-	int localSize = 0;  // This will be size of the item
-	/* from parser.h, and right now ignoring others:
-	 #define INT			3
-	 #define FLOAT		4
-	 #define DOUBLE		8
-	 We are assuming ONE type per table.  If more than one, will flag it and not process it
-	 */
-	int localProcess = 1; // Set to zero to NOT process
-	char *nptr; // for strtoxx conversions
-
-	for (i = 0; i < 5; i++) {
-		Object[i] = NULL;
-	}
-
-	/*
-	 * If the filename is NULL, davinci crashes before this code is reached.
-	 * So it is handled in the calling function
-	 */
-
-	//if (filename == NULL) {
-	//    parse_error("%s: No filename specified\n", func->name);
-	//   return (NULL);
-	//}
-	if ((fname = dv_locate_file(filename)) == (char*) NULL) {
-		parse_error("%s: Unable to expand filename %s\n", func->name, filename);
-		return (NULL);
-	}
-
-	if (access(fname, R_OK) != 0) {
-		parse_error("%s: Unable to find file %s (expanded to %s).", func->name, filename, fname);
-		return (NULL);
-	}
-
-	/**
-	 *** What about compression?
-	 **/
-	if ((fp = fopen(fname, "rb")) != NULL) {
-		if (iom_is_compressed(fp)) {
-			/* fprintf(stderr, "is compressed\n");    FIX: remove */
-			fclose(fp);
-			fname = iom_uncompress_with_name(fname);
-			fp = fopen(fname, "rb");
-		}
-	}
-
-	//parse_error("/**************************************************/\n");
-	if (data == 1) { // we parse cube info
-		// parse_error("Parsing Cube Parameters...\n");
-		int check;
-		check = getCubeParams(fp);
-		if (check != -1) {
-			cubeVar = readCube(fp);
-		} else {
-			fclose(fp);
-			return NULL;
-		}
-		fseeko(fp, 0, SEEK_SET);
-
-	}
-
-	for (k = 0; k < 2048; k++) { // 2048 seems a reasonable limit
-
-		if (weNeedToRead == 1) {
-
-			// This is the main line input
-			if ((inHistory == 1) && (doneReadingHistory == 1)) {
-				fileIndicator = NULL;
-			} else {
-				fileIndicator = fgets(inputString, 2046, fp);
-
-#ifdef PRINTINPUT
-				lineInCount++;
-				if(lineInCount == stopCount) {
-					printf("Eureka!\n");
-				}
-#endif
-				if (inHistory == 1) {
-					currentLocation = ftello(fp);
-					if ((currentLocation - startOfHistoryRead) == historySize) {
-						doneReadingHistory = 1;
-					}
-
-#ifdef PRINTINPUT
-					printf("The difference is %ld, max difference is %ld\n", currentLocation-startOfHistoryRead, historySize);
-#endif
-				}
-
-			}
-
-#ifdef PRINTINPUT
-			if(fileIndicator != NULL) {
-				printf("%3d : %3d : %s", lineInCount, strlen(inputString), inputString);
-				if (lineInCount == countFix) {
-					printf("lineInCount = %d caught\n", countFix);
-				}
-			}
-			else {
-				printf("\n\nReached End of History\n\n");
-			}
-#endif
-
-			if (fileIndicator == NULL) {
-				fseeko(fp, savedFileLocation, SEEK_SET);
-				inHistory = -1; // drd history
-				historyObjectLevel = -2;
-				continue;
-			}
-
-			whereInFile = ftello(fp);
-			i = strlen(inputString);
-		}
-
-		if (doneFlag == 0) { // Only do this if we are not done
-			if (i > 1) { // There may be "blank" lines with only a \n
-				if (weNeedToRead) {
-					// Note that there is a '\n' at the end of the input string
-					i -= 1;
-					if (inputString[i] == '\n') {
-						inputString[i] = '\0';
-					}
-
-					/*
-					 * For the most part:
-					 * string1 is item
-					 * string2 is '='
-					 * string3 is value
-					 * string4 is optional and should be units in <> brackets
-					 *
-					 * There are instances of lines with no '='s in them
-					 * UNLESS the line is an End_ of something
-					 * In this annoying case, we will reorganize:
-					 */
-					if ((strstr(inputString, "=") == NULL)
-							&& (strstr(inputString, "End_") == NULL)) {
-						if (strcmp(inputString, "End") != 0) {
-							// printf("Here is %s\n", inputString);
-							strcpy(string1, "comment = ");
-							strcat(string1, inputString);
-							strcpy(inputString, string1);
-						}
-					}
-					count = sscanf(inputString, "%s%s%s%s", string1, string2,
-							string3, string4);
-				} else {
-					weNeedToRead = 1;
-				}
-				if (count >= 2) {
-					position = stringFinder(fp); // Position of start of string3
-				}
-
-				// The last thing in the header is "End"
-				// once we get here -- we are done
-				//
-				if ((strcmp("End", string1) == 0) && (count == 1)) {
-					doneFlag = 1;
-#ifdef  PRINTINPUT
-					printf("\nFound the end of the header\n");
-#endif
-					continue;
-				}
-
-				/* Let's see if we are starting an Object */
-				if (strcmp("Object", string1) == 0) {
-
-					if (strcmp("OriginalLabel", string3) == 0) {
-						inOriginalLabel = 1; // the example I'm working with is a PDS header
-					}
-
-					if (strcmp("Table", string3) == 0) {
-						int locali = 0;
-
-						if (use_names == 1) {
-							locali = readNextLine(fp); // conditional!
-						}
-						if (locali == 1) {
-							weNeedToRead = 0;
-						}
-
-						if (localInTable == 0) { // drd table processing
-							localInTable = 1;
-							localStartByte = 0;
-							localBytes = 0;
-							localRecords = 0;
-							localByteOrder = 2; // 0 is Lsb, 1 is Msb, this 2 is an initial condition
-							localSize = 0;
-							localProcess = 1;
-							localFieldCount = 0;
-							if (use_names == 1) {
-								/*
-								 * We have read another input line;
-								 * string3 right now contains the name we want
-								 * to use for the table values
-								 */
-								strcpy(localTableName, "Table");
-								// strcpy(localTableName, "Table_"); // Option is to put this back in and
-								// strcat(localTableName, string3); // have a longish table name
-							} else {
-								strcpy(localTableName, "NOTHING");
-							}
-						} // end localInTable == 0
-					}  // end strcmp("Table", string3)
-
-					strcpy(namebuf, string3);
-					if (objectNest >= 0) {
-						make_unique_name(namebuf, Object[objectNest]);
-					} else {
-						make_unique_name(namebuf, IsisCube);
-					}
-					workingObject = strdup(namebuf);
-					if (strcmp("IsisCube", string3) == 0) {
-						workingGroup = noGroup;
-						inGroup = 0;
-					} else {
-						objectNest++; // this was because IsisCube was at -1 level
-						if (objectNest >= 5) {
-							return NULL;
-						}
-
-						Object[objectNest] = new_struct(0);
-						ObjectName[objectNest] = workingObject;
-
-						if (strcmp("NaifKeywords", ObjectName[objectNest])
-								== 0) {
-							inNaifKeywords = 1;
-							naifObjectLevel = objectNest;
-						}
-
-// This is the original OriginalLabel Processing Code
-						/*
-						 if( strcmp("OriginalLabel", ObjectName[objectNest]) == 0) {
-						 inOriginalLabel = 1;
-						 fgets(inputString, 2046, fp); // Name = IsisCube
-						 fgets(inputString, 2046, fp); // StartByte = 92020737
-						 count = sscanf(inputString, "%s%s%s%s", string1, string2, string3, string4);
-						 sscanf(string3, "%ld", &historyOffset);
-						 fgets(inputString, 2046, fp); // Bytes = 3210
-						 savedFileLocation = ftell(fp); // This is where we return to parsing later
-						 count = sscanf(inputString, "%s%s%s%s", string1, string2, string3, string4);
-						 sscanf(string3, "%ld", &historySize);
-						 fseek(fp, historyOffset-1, SEEK_SET);
-						 historyStrings = (char *)malloc(historySize + 1);  // The +1 is in case we need room for a \0
-						 if(historyStrings == NULL) {
-						 parse_error("Could not malloc space for OriginalLabel\n");
-						 return NULL;
-						 }
-
-						 //Here we read bytes instead of one big chunk to allow for
-						 //any kind of historySize error--hopefully something is better than nothing
-
-						 fread(historyStrings, 1, historySize, fp);
-						 historyStrings[historySize] = '\0'; // Force '\0' at the end
-						 stub = newString(historyStrings); // All the History in a text blob with a '\0' at the end
-						 add_struct(Object[objectNest], "OriginalLabel", stub);
-						 fseek(fp, savedFileLocation, SEEK_SET);
-						 // The next read is "End_Object"
-						 // and this will be handled by the existing machinery
-						 }
-						 */
-						if (strcmp("History", ObjectName[objectNest]) == 0) {
-							/*
-							 * The time has come to parse History!
-							 */
-							// parse_error("Reading History and storing as text...\n");
-							fgets(inputString, 2046, fp); // Name = IsisCube
-							fgets(inputString, 2046, fp); // StartByte = 92032424
-							count = sscanf(inputString, "%s%s%s%s", string1,
-									string2, string3, string4);
-							sscanf(string3, "%ld", &historyOffset);
-							fgets(inputString, 2046, fp); // Bytes = 8292
-							savedFileLocation = ftello(fp); // This is where we return to parsing later
-							count = sscanf(inputString, "%s%s%s%s", string1,
-									string2, string3, string4);
-							sscanf(string3, "%ld", &historySize);
-							fseeko(fp, historyOffset - 1, SEEK_SET);
-							startOfHistoryRead = ftello(fp);
-							inHistory = 1;
-							doneReadingHistory = 0;
-							historyObjectLevel = objectNest;
-							// drd history putting history back in line
-							// historyObj = Object[objectNest];
-#ifdef PRINTINPUT
-							printf("\n\nNow jumping to History\n");
-#endif
-
-						}
-					}
-					if (weNeedToRead == 0) {
-						strcpy(string1, string1_2);
-						strcpy(string3, string3_2);
-						strcpy(inputString, "=");
-						strcat(inputString, string3);
-
-					}
-
-				} /* End Let's see if we are starting an Object */
-
-				/* Let's see if we are starting a Group */
-				else if (strcmp("Group", string1) == 0) {
-					if (strcmp("Field", string3) == 0) {
-						int locali = 0;
-						if (localInTable == 1) {
-							localFieldCount += 1;
-						}
-
-						if (use_names == 1) {
-							locali = readNextLine(fp); // conditional!
-						}
-
-						if (locali == 1) {
-							weNeedToRead = 0;
-						}
-					}
-					strcpy(namebuf, string3);
-					if (objectNest >= 0) {
-						make_unique_name(namebuf, Object[objectNest]);
-					} else {
-						make_unique_name(namebuf, IsisCube);
-					}
-					workingGroup = strdup(namebuf);
-					inGroup = 1;
-					Group = new_struct(0);
-					if (weNeedToRead == 0) {
-						strcpy(string1, string1_2);
-						strcpy(string3, string3_2);
-						strcpy(inputString, "=");
-						strcat(inputString, string3);
-
-					}
-				}
-				/* Let's see if we are at an End_Object */
-				else if (strcmp("End_Object", string1) == 0) {
-
-					// drd history "object"
-					if (inHistory == -1) {
-						inHistory = 0; // drd history
-						stub = newString(strdup("history"));
-					} else {
-						stub = newString(strdup("object")); // drd history this is all there was before putting history back inline
-					}
-
-					if (objectNest >= 0) {
-						if (localInTable == 1) {
-							localInTable = 0;
-
-#ifdef PRINTINPUT
-							printf("\nlocalInTable set to 0\n");
-							printf("localStartByte = %d\n", localStartByte);
-							printf("localBytes = %d\n", localBytes);
-							printf("localRecords = %d\n", localRecords);
-							printf("localByteOrder = %d\n", localByteOrder); // 0 is Lsb, 1 is Msb, this 2 is an initial condition
-							printf("localSize = %d\n", localSize);
-							printf("localProcess = %d\n", localProcess);
-							printf("localFieldCount = %d\n", localFieldCount);
-							printf("localTableName = %s\n", localTableName);
-#endif
-							localData = malloc(localBytes);
-							savedFileLocation = ftello(fp);
-							fseeko(fp, localStartByte - 1, SEEK_SET); // REMEMBER the 1 offset for the addresses!!!!!
-							fread(localData, localBytes, 1, fp);
-							fseeko(fp, savedFileLocation, SEEK_SET);
-
-							if (localByteOrder == 1) { // 0 is Lsb, 1 is Msb, this 2 is an initial condition
-
-								testC = (unsigned char *) localData;
-
-								for (i = 0; i < localBytes; i += localSize) {
-									for (k = 0; k < localSize; k++) {
-										inFix[k] = testC[i + k];
-										// printf("inFix[%d] = testC[%d + %d]\n", k, i, k);
-									}
-
-									for (k = 0; k < localSize; k++) {
-										testC[i + k] = inFix[localSize - 1 - k];
-										// printf("testC[%d + %d] = inFix[%d]\n", i, k, localSize-1-k);
-									}
-								}
-							}
-
-							numArray = newVal(BSQ, localFieldCount,
-									localRecords, 1, localSize, localData);
-							add_struct(Object[objectNest], localTableName,
-									numArray);
-						}  // end localInTable == 1
-
-						else if (inOriginalLabel == 1) {
-							inOriginalLabel = 0;
-							parse_error(
-									"\n\"OriginalLabel\" is not processed by davinci, it is stored as a Text Buffer\n"); // was "as a string blob\n");
-							originalLabelData = (char *) malloc(
-									olLocalBytes + 3); // we will force a \n','\0' at the end
-							if (originalLabelData == NULL) {
-								parse_error(
-										"Could not malloc space for OriginalLabel\n");
-								return NULL;
-							}
-
-							savedFileLocation = ftello(fp);
-							fseeko(fp, olLocalStartByte - 1, SEEK_SET); // REMEMBER the 1 offset for the addresses!!!!!
-							//Here we read bytes instead of one big chunk to allow for
-							//any kind of historySize error--hopefully something is better than nothing
-							fread(originalLabelData, 1, olLocalBytes, fp);
-							fseeko(fp, savedFileLocation, SEEK_SET);
-							originalLabelData[olLocalBytes + 2] = '\0'; // Force '\0' at the very end
-							originalLabelData[olLocalBytes + 1] = '\n'; // Force a '\n' at the end of text
-							// Var *newText(int rows, char **text)
-							originalLabelRows = 0;
-							for (k = 0; k < olLocalBytes + 2; k++) {
-								if (originalLabelData[k] == '\n') {
-									originalLabelRows++;
-								}
-							}
-							olRows = malloc(originalLabelRows * sizeof(char**));
-							// drd compile in the next line to test failed malloc()
-							// olRows = NULL;
-							if (olRows != NULL) {
-								k = 0;
-								for (i = 0; i < originalLabelRows; i++) {
-									step = 0;
-									while ((k < olLocalBytes)
-											&& (originalLabelData[k] != '\n')) {
-										localLine[step++] =
-												originalLabelData[k++];
-									}
-
-									localLine[step] = '\0'; // Want a '\0' on the end and not a '\n'
-									olRows[i] = strdup(localLine);
-									k++;
-									// printf("line %d: %s\n", i+1, olRows[i]);  // drd to print out the strings as they are added to the list
-
-								}
-								//  charBlob = newString(originalLabelData); // All the originalLabel in a text blob with a '\0' at the end
-								//             if you use the big blob, you don't need the list of strings in olRows[]
-								//             so choose either newString() or newText()
-								//             I have done this both ways--right now, Chris Edwards prefers the list of strings
-								charBlob = newText(originalLabelRows, olRows); // All the originalLabel as a list of strings
-								add_struct(Object[objectNest], "TextBuffer",
-										charBlob);
-							} // end malloc not NULL
-							else { // We could not malloc space for the array of pointers to pointers
-								stub =
-										newString(
-												strdup(
-														"Could not malloc space to store OriginalLabel as list of strings"));
-								add_struct(Object[objectNest], "OriginalLabel",
-										stub);
-							}
-							free(originalLabelData); // Don't need this anymore
-						} // end of inOriginalLabel == 1
-
-						if ((inNaifKeywords == 1)) {
-							naifKeywordsObj = Object[objectNest--];
-							inNaifKeywords = 0;
-							naifObjectLevel = -2;
-						}
-
-						else if (inHistory == 1) {
-							if (objectNest < 1) {
-								printf(
-										"\n\n\nThis is not supposed to happen!!!!!!!\n");
-								printf("System is unstable!");
-							}
-							add_struct(Object[objectNest - 1],
-									ObjectName[objectNest], Object[objectNest]);
-							objectNest--;
-						} else {  //drd history putting History back in line
-							// if(strcmp("History", ObjectName[objectNest]) != 0)  // drd was
-							{ // History points to historyObj, historyObj is attached later
-								add_struct(IsisCube, ObjectName[objectNest],
-										Object[objectNest]);
-							}
-
-							objectNest--;
-						}
-					}  // end objectNest >= 0
-					else {
-						add_struct(IsisCube, "isis_struct_type", stub);
-					}
-				}  // end string1 == "End_Object"
-				/* Let's see if we are at an End_Group */
-				else if (strcmp("End_Group", string1) == 0) {
-					stub = newString(strdup("group"));
-					add_struct(Group, "isis_struct_type", stub);
-					if (objectNest >= 0) {
-						add_struct(Object[objectNest], workingGroup, Group);
-					} else {
-						add_struct(IsisCube, workingGroup, Group);
-					}
-					// We are done with this Group
-					workingGroup = noGroup; // May not get another Group for a while, point to noGroup
-					inGroup = 0;
-				}
-
-				/*
-				 We are not at the Beginning or End of something, so add the item to
-				 what we have.
-				 */
-				else {
-					/*
-					 * We may have Table info handling
-					 */
-					if ((localInTable == 1) && (localProcess == 1)) {
-						if ((strcmp("NOTHING", localTableName) == 0)
-								&& (strcmp("Name", string1) == 0)) {
-							strcpy(localTableName, "Table_");
-							strcat(localTableName, string3);
-						}
-						if (strcmp("StartByte", string1) == 0) {
-							localStartByte = strtoul(string3, &nptr, 10);
-						}
-						if (strcmp("Bytes", string1) == 0) {
-							localBytes = strtoul(string3, &nptr, 10);
-						}
-						if (strcmp("Records", string1) == 0) {
-							localRecords = strtoul(string3, &nptr, 10);
-						}
-						if (strcmp("ByteOrder", string1) == 0) {
-							if (strcmp("Lsb", string3) == 0) {
-								localByteOrder = 0;
-							} // end Lsb
-							if (strcmp("Msb", string3) == 0) {
-								localByteOrder = 1;
-							} // end Msb
-						} // end ByteOrder
-						if ((localSize == 0) && strcmp("Type", string1) == 0) { // drd setting only once per table
-							for (i = 0; i < strlen(string3); i++) {
-								string3[i] = toupper(string3[i]);
-							}
-							if (strcmp("DOUBLE", string3) == 0) {
-								localSize = 8;
-							} else if (strcmp("FLOAT", string3) == 0) {
-								localSize = 4;
-							} else if (strcmp("INT", string3) == 0) {
-								localSize = 4;
-							}
-						}
-					} // end of table info handling
-					/*
-					 * We may have OriginalLabel processing
-					 */
-					if (inOriginalLabel == 1) {
-						if (strcmp("StartByte", string1) == 0) {
-							olLocalStartByte = strtoul(string3, &nptr, 10);
-						}
-						if (strcmp("Bytes", string1) == 0) {
-							olLocalBytes = strtoul(string3, &nptr, 10);
-						}
-					}
-					/* Make a unique name; either for the Group or Object we are in or the base IsisCube */
-					cNameMaker(string1); // Fix some problems observed in the input name
-					strcpy(namebuf, string1);
-
-					if (inGroup == 1) {
-						make_unique_name(namebuf, Group);
-					} else if (objectNest >= 0) {
-						make_unique_name(namebuf, Object[objectNest]);
-					} else {
-						make_unique_name(namebuf, IsisCube);
-					}
-
-					// do a little research on continuation lines
-					// First is string lists enclosed by '(' and ')'
-					// These may be either text string lists or text strings representing number lists
-					// We don't consider mixed lists
-					//
-
-					if ((string2[0] == '=') && (string3[0] == '(')) {
-						if (inGroup == 1) {
-							retVal = parenManager(inputString, fp, Group,
-									namebuf);
-						} else {
-							retVal = parenManager(inputString, fp,
-									Object[objectNest], namebuf);
-						}
-
-					}
-					// The next is a series of strings starting with the character pair '"
-					// This is just a long string                             0x27 is a '
-					else if ((string2[0] == '=') && (string3[0] == '\'')
-							&& (string3[1] == '"')) {
-						if (inGroup == 1) {
-							retVal = dQuoteManager(inputString, fp, Group,
-									namebuf);
-						} else {
-							retVal = dQuoteManager(inputString, fp,
-									Object[objectNest], namebuf);
-						}
-
-					}
-
-					else {
-
-						// Next is the possibility of a long string with no delimiters that may extend to yet another line
-						// If there is another part to read in, we will concatenate it to string3
-						if ((string2[0] == '=')
-								&& (string3[strlen(string3) - 1] == '-')
-								&& (strlen(string3) > 58)) { // The '-' is a hyphen for continuation
-
-							string3[strlen(string3) - 1] = '\0'; // get rid of the '-'
-
-							fgets(continuationString, 2046, fp); // read in some more
-
-							// More than likely a newline on the end
-							i = strlen(continuationString);
-							if (continuationString[i - 1] == '\n') {
-								continuationString[i - 1] = '\0';
-							}
-
-							// remove leading spaces
-							i = 0;
-							while (continuationString[i] == ' ') {
-								i++;
-							}
-							// concat if not too big-
-							if (strlen(&continuationString[i])
-									< (-1 + sizeof(string3) - strlen(string3))) {
-								strcat(string3, &continuationString[i]);
-							} else {
-								; // nothing...right now, if it is too big, just drop it
-							}
-							strcpy(&inputString[position], string3);
-						}
-						// Whether or not we read in an extra snippet, just continue
-
-						if (inGroup == 1) {
-							/* There may be <units> in string4. Units are strings enclosed by a '<' and a '>',
-							 * or string4 may simply be a part of a string3 that has spaces in it.
-							 * Also, by default, we are now not showing units
-							 */
-							if ((use_units == 1) && (count == 4)
-									&& (string4[0] == '<')
-									&& (string4[-1 + strlen(string4)] == '>')) {
-								add_converted_to_struct(Group, namebuf,
-										string3);
-								strcat(namebuf, "Units");
-								add_struct(Group, namebuf,
-										newString(strdup(string4)));
-							} else if ((use_units == 0) && (count == 4)
-									&& (string4[0] == '<')
-									&& (string4[-1 + strlen(string4)] == '>')) {
-								add_converted_to_struct(Group, namebuf,
-										string3);
-							} else { // &inputString[position] is the input string past the '=' with leading and trailing double quotes removed
-								add_converted_to_struct(Group, namebuf,
-										&inputString[position]);
-							}
-						} else {
-							/* There may be <units> in string4. Units are strings enclosed by a '<' and a '>',
-							 * or string4 may simply be a part of a string3 that has spaces in it.
-							 * Also, by default, we are now not showing units
-							 */
-							if ((use_units == 1) && (count == 4)
-									&& (string4[0] == '<')
-									&& (string4[-1 + strlen(string4)] == '>')) {
-								add_converted_to_struct(Object[objectNest],
-										namebuf, string3);
-								strcat(namebuf, "Units");
-								add_struct(Object[objectNest], namebuf,
-										newString(strdup(string4)));
-							} else if ((use_units == 0) && (count == 4)
-									&& (string4[0] == '<')
-									&& (string4[-1 + strlen(string4)] == '>')) {
-								add_converted_to_struct(Object[objectNest],
-										namebuf, string3);
-							} else { // &inputString[position] is the input string past the '=' with leading and trailing double quotes removed
-								if (inOriginalLabel == 1) { // todo -- is this only here, or is it needed in the "Group" one above, too?
-									//add_struct(Object[objectNest], "Note", newString(strdup("This item is not processed by davinci")));
-								}
-								add_converted_to_struct(Object[objectNest],
-										namebuf, &inputString[position]);
-							}
-						}
-					}
-				} // end of not at beginning or end
-			} // end of length > 1
-		} // end of not done yet
-		else {
-			// parse_error("Found End of label...\n");
-			// parse_error("/**************************************************/\n");
-			break;
-		}
-	} // End of header info for loop
-
-	fclose(fp);
-
-	/*************************************************************************
-
-	 Done parsing file
-
-	 ************************************************************************/
-	// fop = malloc(4*4*4*4);
-	// cubeVar = newVal(BSQ, 4, 4, 4, FLOAT, fop);
-	// pp_print(cubeVar);
-	if ((cubeVar != NULL) && (data != 0)) {
-		add_struct(v, "cube", cubeVar);
-	}
-	add_struct(v, "IsisCube", IsisCube);
-	if (naifKeywordsObj != NULL) {
-		add_struct(v, "NaifKeywords", naifKeywordsObj);
-	}
-
-	if (historyObj != NULL) {
-		add_struct(v, "History", historyObj); // Naming the history object
-	}
-
-	if (originalLabelObj != NULL) {
-		add_struct(v, "OriginalLabel", originalLabelObj);
-	}
-	return (v);
-}
-
-/**************************************************************************/
-void make_unique_name(char * buffer, Var * dv_struct) {
-	/*
-
-	 Make unique names to be inserted in the davinci structure dv_struct by
-	 checking to see if the candidate name already exists. If it does not,
-	 the name remains unchanged.  If it does, it appends a _ and an integer
-	 value (starting at 2) and keeps trying, incrementing the integer by one,
-	 until a unique name is found.
-
-	 The buffer value is changed to the unique name by this function.
-
-	 */
-	int start_count = 2;
-	char work_buf[DV_NAMEBUF_MAX];
-	Var * dummy_sptr;
-	strncpy(work_buf, buffer, DV_NAMEBUF_MAX - 1);
-	while (find_struct(dv_struct, work_buf, &dummy_sptr) != -1) {
-		if (snprintf(work_buf, DV_NAMEBUF_MAX - 1, "%s_%i", buffer,
-				start_count++) >= DV_NAMEBUF_MAX - 1) {
-			parse_error(
-					"Warning: attempt to find unique name for '%s' results in truncated strings.\nCannot rename. Please use shorter names in your ISIS files!");
-			return;
-		}
-	}
-	strncpy(buffer, work_buf, DV_NAMEBUF_MAX - 1);
 }
 
 char get_keyword_datatype(char * value, char * name) {
@@ -2787,251 +2874,6 @@ void add_converted_to_struct(Var * dv_struct, char * name, char * value) {
 	}
 }
 
-/*
- * drd
- * Some comments on CSV strings I have seen:  There are lots of CSV strings in the cubes.  The longs ones are wrapped with leading spaces.
- * The tools parenManager() and dQuoteManager remove leading spaces from the wrapped lines and concatenate the strings.  This may mean that there will be
- * no white space in a few instances:
- * one, two, three,four, five
- *                ^ comma, but no space white for example
- * BUT, in at least one case I found a long string wrapped with no comma.  Forcing a space between concatenations may thus add a space to a string
- * not intended to have spaces.  Thus, I have elected to strip leading spaces from read in strings.
- * Note that all Tokens are based on ','s and not white spaces.
- */
-
-int parenManager(char *stringItem, FILE *fp, Var *GroupOrObject, char *namebuf) {
-	char *workingString = NULL;
-	char *localString = NULL;
-	char *token = NULL;
-	char localBuff[400];
-	int length = 0;
-	int addedLength = 0;
-	int commaCount = 0;
-	int retVal = 0;
-	int i = 0;
-	int k = 0;
-	int endHyphen = 0;  // 0 means there is no hyphen at the end of the string
-	int endSpace = 1; // 1 means we add one space to the end of the string before strcat()'ing on next string
-	int conversionCount = 0;
-	double *numberArrayDouble = NULL;
-	int *numberArrayInt = NULL;
-	double checkDouble = 99.9; // Any value would do
-	int checkInt = 99; // Any value will do
-	Var *localStub = new_struct(0);
-	Var *subItem = new_struct(0);
-
-	while (stringItem[i] != '(') {
-		i++;
-	}
-	i++; // Now we are past the leading '('
-
-	length = strlen(&stringItem[i]);
-
-	while ((stringItem[i] == 0x20) && (i < length)) { // 0x20 is a space, may be leading spaces
-		i++;
-	}
-
-	workingString = strdup(&stringItem[i]);
-	length = 2 + strlen(workingString); // '2 + ' is accounting for a space to be added and '\0' at the end of the string
-
-	while (strstr(workingString, ")") == NULL) {
-		fgets(localBuff, 400, fp);
-		retVal += strlen(localBuff);
-		addedLength = strlen(localBuff) - 1;
-		localBuff[addedLength] = '\0'; // delete the '\n'
-
-		i = 0;
-		while ((localBuff[i] == 0x20) && (i < addedLength)) { // removing leading spaces
-			i++;
-		}
-
-		/*
-		 * We have run across lines ending in hyphens.
-		 * This indicates continuation. If there is continuation,
-		 * we are not adding a space next time through the loop
-		 */
-
-		if (localBuff[i - 1 + strlen(&localBuff[i])] == '-') {
-			localBuff[i - 1 + strlen(&localBuff[i])] = '\0';
-			endHyphen = 1;
-		}
-
-		length = length + strlen(&localBuff[i]);
-		if (endSpace == 1) {
-			localString = realloc(workingString, length + 1); // + 1 because we are adding a space
-		} else {
-			localString = realloc(workingString, length);
-		}
-
-		if (localString != NULL) {
-			workingString = localString;
-			if (endSpace == 1) {
-				strcat(workingString, " "); // a space at the end
-			}
-			if (endSpace == 0) {
-				endSpace = 1;
-			}
-			strcat(workingString, &localBuff[i]);
-			if (endHyphen == 1) {
-				endSpace = 0;
-				endHyphen = 0;
-			}
-			// printf("Realloc worked %d,%d,%s\n", length, strlen(workingString),workingString);
-		} else {
-			retVal = -1;
-			return retVal;
-		}
-	}
-
-	/*
-	 * We now have a CSV list of items in one string.
-	 * Most leading spaces have been deleted.
-	 * Replace the closing ')' with a ','
-	 */
-
-	for (i = 0; i < strlen(workingString); i++) {
-		if (workingString[i] == ',') {
-			commaCount++;
-		}
-
-		if (workingString[i] == ')') {
-			workingString[i] = ',';
-			commaCount++; // There was one more element than there were ','s until we just added this ','
-		}
-	}
-
-	token = strtok(workingString, ",");
-	i = 0;
-	length = strlen(token);
-	while ((token[i] == 0x20) && (i < length)) { // remove leading spaces
-		i++;
-	}
-
-	/*
-	 * The question is, is this a list of numbers,
-	 * or is it a list of strings?
-	 */
-
-	conversionCount = sscanf(&token[i], "%lf", &checkDouble);
-
-	if (conversionCount == 1) { // We have a list of numbers
-		sscanf(&token[i], "%d", &checkInt);
-		if ((checkInt == checkDouble) && (strstr(&token[i], ".") == NULL)) { // if the values are the same and no ".", assume ints
-			numberArrayInt = malloc(commaCount * sizeof(int));
-			if (numberArrayInt == NULL) {
-				retVal = -1;
-				return retVal;
-			}
-			numberArrayInt[0] = checkInt;
-			for (i = 1; i < commaCount; i++) {
-				token = strtok(NULL, ",");
-				sscanf(token, "%d", &numberArrayInt[i]);
-			}
-
-		}
-
-		else { // if values are not the same, we have doubles
-			numberArrayDouble = malloc(commaCount * sizeof(double));
-			if (numberArrayDouble == NULL) {
-				retVal = -1;
-				return retVal;
-			}
-			numberArrayDouble[0] = checkDouble;
-			for (i = 1; i < commaCount; i++) {
-				token = strtok(NULL, ",");
-				sscanf(token, "%lf", &numberArrayDouble[i]);
-			}
-		}
-
-		if (numberArrayDouble != NULL) {
-			localStub = newVal(BSQ, commaCount, 1, 1, DOUBLE,
-					numberArrayDouble);
-		} else {
-			localStub = newVal(BSQ, commaCount, 1, 1, INT, numberArrayInt);
-		}
-		add_struct(GroupOrObject, namebuf, localStub);
-
-	}
-
-	else { // We have a list of strings
-
-		localStub = newString(strdup(&token[i]));
-		add_struct(subItem, NULL, localStub);
-		for (i = 1; i < commaCount; i++) {
-			token = strtok(NULL, ",");
-			addedLength = strlen(token);
-			k = 0;
-			while ((token[k] == 0x20) && (k < addedLength)) { // remove leading spaces
-				k++;
-			}
-			localStub = newString(strdup(&token[k]));
-			add_struct(subItem, NULL, localStub);
-		}
-		add_struct(GroupOrObject, namebuf, subItem);
-	}
-	free(workingString);
-	return retVal;
-}
-
-int dQuoteManager(char *stringItem, FILE *fp, Var *GroupOrObject, char *namebuf) {
-	char *workingString = NULL;
-	char *localString = NULL;
-	char localBuff[400];
-	int length = 0;
-	int lengthInBuf = 0;
-	int retVal = 0;
-	int i = 0;
-	Var *localStub = new_struct(0);
-
-	/* drd
-	 *  This next looks like it might fail, but we got here because there was the character pair > '" <
-	 *  in the string that brought us here.  We will find a \' !
-	 */
-
-	while (stringItem[i] != '\'') {
-		i++;
-	}
-	strcpy(localBuff, &stringItem[i]);
-	strcat(localBuff, "\n");
-	workingString = strdup(localBuff);
-	length = 1 + strlen(workingString); // '1 +' to allow for terminating '\0'
-
-	while (strstr(workingString, "\"'") == NULL) { // begins with '" and ends with "'
-		fgets(localBuff, 400, fp);
-		retVal += strlen(localBuff);
-		lengthInBuf = strlen(localBuff);
-
-		i = 0;
-
-		while ((localBuff[i] == 0x20) && (i < lengthInBuf)) { // removing leading spaces
-			i++;
-		}
-
-		length = length + strlen(&localBuff[i]);
-
-		localString = realloc(workingString, length);
-
-		if (localString != NULL) {
-			workingString = localString;
-			strcat(workingString, &localBuff[i]);
-		} else {
-			retVal = -1;
-			return retVal;
-		}
-	}
-
-	/*
-	 * We now have a longish string.
-	 */
-	workingString[strlen(workingString) - 3] = '\0'; // discard final > " ' newline <
-
-	localStub = newString(strdup(&workingString[2])); // discard starting > ' " <
-
-	free(workingString);
-
-	add_struct(GroupOrObject, namebuf, localStub);
-	return retVal;
-}
 
 /***********************************************************/
 /*
@@ -3146,228 +2988,6 @@ int cNameMaker(char *inputString) {
 	return result; // I don't see a failure possible here, so for now, always good
 }
 
-int readNextLine(FILE *fp) {
-	int locali;
-
-	fgets(inputString, 2046, fp);
-	locali = strlen(inputString);
-	locali -= 1;
-	inputString[locali] = '\0';
-	sscanf(inputString, "%s%s%s%s", string1_2, string2_2, string3_2, string4_2);
-	locali = 0;
-	if (strcmp("Name", string1_2) == 0) {
-		strcpy(interString, string3);
-		strcpy(string3, string3_2);
-		strcpy(string3_2, interString);
-		locali = 1;
-	}
-	return locali;
-
-}
-
-Var *readCube(FILE *fp) {
-
-	#define CUBEDEBUG
-	#ifdef CUBEDEBUG
-
-	FILE *fpc;
-
-	#endif
-
-	Var *dv_struct = new_struct(0);
-	unsigned char *cubeData = NULL;
-	unsigned char inBuffer[4];
-	unsigned char swapBuffer[4];
-	int cubeElement = 0;
-	int x, y, z;
-	size_t element = 0;
-	size_t linearOffset = 0;
-	size_t offset = 0;
-	size_t allSized = 0;
-
-	if (Format == I3Tile) {
-		tileSize = TileSamples * TileLines * sampleSize;
-		tilesPerRow = Samples / TileSamples;
-		subTileSamples = Samples % TileSamples; // What is left over going across
-		subTileSize = subTileSamples * TileLines * sampleSize;
-		totalRows = Lines / TileLines;
-		subTileLines = Lines % TileLines; // What is left going down
-
-		if (subTileSamples != 0) {
-			tilesPerRow += 1;
-		}
-		if (subTileLines != 0) {
-			totalRows += 1;
-		}
-	}
-	allSized = (size_t) Samples * (size_t) Lines * (size_t) totalBands
-			* (size_t) sampleSize;
-
-	if (allSized >= 2147483647ll) {
-		char biggie[64];
-		sprintf(biggie,"%lld", allSized);
-		commaize(biggie);
-		parse_error(
-				"Warning:  Size is %s bytes.\nThis is larger than the 32bit integer max of 2,147,483,647.\nProceeding...\n",
-				biggie);
-// for now, we are done
-//  return NULL;
-	}
-	cubeData = malloc(allSized);
-
-	if (cubeData == NULL) {
-		parse_error("Cannot malloc() enough space to hold Cube\n");
-		return NULL;
-	}
-
-	if (Format == BandSequential) {
-
-		fseeko(fp, StartByte - 1, SEEK_SET); // Need only the one fseeko() to set up all
-		offset = 0;  // This is the offset in to the storage structure
-		for (z = 0; z < totalBands; z++) {
-			for (y = 0; y < Lines; y++) {
-				for (x = 0; x < Samples; x++) {
-					if (1 == fread(inBuffer, sampleSize, 1, fp)) {
-
-						if (ByteOrder == Msb) {
-							switch (sampleSize) {
-							case 2:
-								swapBuffer[1] = inBuffer[0];
-								swapBuffer[0] = inBuffer[1];
-								break;
-							case 4:
-								swapBuffer[3] = inBuffer[0];
-								swapBuffer[2] = inBuffer[1];
-								swapBuffer[1] = inBuffer[2];
-								swapBuffer[0] = inBuffer[3];
-								break;
-							default:
-								;
-							}
-
-							for (element = 0; element < sampleSize; element++) {
-								cubeData[offset + element] =
-										swapBuffer[element];
-							}
-						} else {
-							for (element = 0; element < sampleSize; element++) {
-								cubeData[offset + element] = inBuffer[element];
-							}
-						}
-
-						offset += sampleSize; // offset increases by sample size
-
-					} // end of good read
-					else {
-						parse_error("Bad Read for Band Sequential Cube");
-						return NULL;
-					}
-				} // end x
-			} // end y
-		} // end z
-	} // end BandSequential
-
-	if (Format == I3Tile) {
-		linearOffset = 0;  // Where the write starts to the storage area
-		// printf("totalRows = %lld\n", totalRows);
-		for (Bands = 0; Bands < totalBands; Bands++) {
-			for (Row = 0; Row < totalRows; Row++) {
-				for (row = 0; row < TileLines; row++) {
-					for (tiles = 0; tiles < tilesPerRow; tiles++) {
-						offset = StartByte - 1;
-						offset += Bands * (Samples * Lines * sampleSize); // How many whole "sheets" we have read
-						offset += (Row * tilesPerRow * tileSize); // This is the number of full Rows of full tiles
-						offset += (tiles * tileSize); // This is the offset of the number of full tiles already read in the Row
-						offset += (row * TileSamples * sampleSize); // How many full rows we have read so far in this tile
-
-						fseeko(fp, offset, SEEK_SET); // for Tiled, fseeko() each TileSample start
-
-						for (x = 0; x < TileSamples; x++) { // Reading across a tile
-							if (1 == fread(inBuffer, sampleSize, 1, fp)) {
-
-								if ((subTileSamples != 0)
-										&& (tiles == (tilesPerRow - 1))) {
-									if (x >= subTileSamples) {
-										continue; // We read it, we just don't put it in the structure
-									}
-								}
-
-								if ((subTileLines != 0)
-										&& (Row == (totalRows - 1))) {
-									if (row >= subTileLines) {
-										continue; // We read it, we just don't put it in the structure
-									}
-								}
-
-								if (ByteOrder == Msb) {
-									switch (sampleSize) {
-									case 2:
-										swapBuffer[1] = inBuffer[0];
-										swapBuffer[0] = inBuffer[1];
-										break;
-									case 4:
-										swapBuffer[3] = inBuffer[0];
-										swapBuffer[2] = inBuffer[1];
-										swapBuffer[1] = inBuffer[2];
-										swapBuffer[0] = inBuffer[3];
-										break;
-									default:
-										;
-									}
-
-									for (element = 0; element < sampleSize;
-											element++) {
-										cubeData[linearOffset + element] =
-												swapBuffer[element];
-									}
-								} else {
-									for (element = 0; element < sampleSize;
-											element++) {
-										cubeData[linearOffset + element] =
-												inBuffer[element];
-									}
-								}
-								linearOffset += sampleSize; // linearOffset into the RAM data just keeps incrementing
-
-							} // end of good read
-
-							else {
-								parse_error("Bad Read for Tile Cube\n");
-								return NULL;
-							}
-						} // end TileSamples
-					} // end tilesPerRow
-				} // end rows
-			} // end Rows
-		}  // end Bands
-	} // end I3Tile
-
-	switch (sampleSize) {
-	case 1:
-		cubeElement = BYTE;
-		break;
-	case 2:
-		cubeElement = SHORT;
-		break;
-	case 4:
-		cubeElement = FLOAT;
-		break;
-	default:
-		cubeElement = BYTE;
-	}
-
-	dv_struct = newVal(BSQ, Samples, Lines, totalBands, cubeElement, cubeData);
-
-	#ifdef CUBEDEBUG
-	fpc = fopen("bincube.bin", "wb");
-	fwrite(cubeData, allSized, 1, fpc );
-	fclose(fpc);
-	#endif
-
-	cubeData = NULL;
-
-	return dv_struct;
-}
 
 int getCubeParams(FILE *fp) {
 	int retVal = 1;
