@@ -285,6 +285,11 @@ Read_FITS_Image(fitsfile *fptr) {
 		datatype = TSHORT;
 		break;
 
+	case USHORT_IMG: // TODO is SHORT and TSHORT the right things to use?
+		format = SHORT;
+		datatype = TSHORT;
+		break;
+
 	case LONG_IMG:
 		format = INT;
 		datatype = TINT;
