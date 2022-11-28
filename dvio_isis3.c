@@ -306,7 +306,7 @@ removeAndFreeVarsByKeys(Var *structObj, const char **keys, const int nKeys){
 		e = remove_struct_by_key(structObj, tmpName = strdup(keys[i]));
 		if (e != NULL){
 			mem_claim(e);
-			fee_var(e);
+			free_var(e);
 		}
 		else {
 			if (VERBOSE > 3)
@@ -557,7 +557,7 @@ updateIsis3TableStruct(Var *tableObj, const char *tblName, Var *root){
 			if (V_TYPE(eFieldData) == ID_VAL){
 				if (find_struct(tableObj, eFieldName, NULL) < 0){
 					if (VERBOSE > 3)
-						fprinf(stderr, "%s: Did not find field descriptor for %s in table %s. Adding.\n",
+						fprintf(stderr, "%s: Did not find field descriptor for %s in table %s. Adding.\n",
 							funcName, eFieldName, tblName);
 
 					add_struct(tableObj, strdup(eFieldName), fieldObj = new_struct(0));
@@ -1186,7 +1186,7 @@ writeIsis3Tbl(Var *tableObj, const char * tableName, Var *tableParentObj, FILE *
 				for(i=0; i<nFields && rc; i++){
 					for(k=0; k<fields[i].itemCount; k++){
 						d = (fieldDataVars[i] == NULL)? 0.0: 
-							extract_double(fieldDataVars[i], Cpos(k,j,0,fieldDataVars[i]));
+							extract_double(fieldDataVars[i], cpos(k,j,0,fieldDataVars[i]));
 						memcpy(buff + fields[i].byteOffset + k*fields[i].itemSize,
 							convertDoubleToExtFmt(d, fields[i].eFmt), fields[i].itemSize);
 					}

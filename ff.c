@@ -183,6 +183,88 @@ ff_dfunc(vfuncptr func, Var * arg)
 }
 
 /**
+ ** ff_dfunci() - function caller for intrinsic math (double) functions
+ ** that return boolean values.
+ **
+ ** This function iterates on all the elements of the passed argument,
+ ** calling a named function for each element.  The named functions can
+ ** only handle single value arguments (ie: is_nan(), is_inf(), etc)
+ **
+ ** return value should be integer.
+ **/
+
+Var *
+ff_dfunci(vfuncptr func, Var * arg)
+{
+  Var *v = NULL, *s;
+  dfunci fptr;
+  int *idata;
+
+  void *data;
+  int format;
+  size_t dsize;
+  size_t i;
+
+  Alist alist[2];
+  alist[0] = make_alist( "object",    ID_VAL,    NULL,    &v);
+  alist[1].name = NULL;
+
+  if (parse_args(func, arg, alist) == 0) return(NULL);
+  if (v == NULL) {
+    parse_error("Not enough arguments to function: %s()", func->name);
+    return(NULL);
+  }
+
+  /**
+   ** Find the named function.
+   **/
+
+  fptr = (dfunci) func->fdata;
+  if (fptr == NULL) { /* this should never happen */
+    parse_error("Function not found.");
+    return (NULL);
+  }
+  /**
+   ** return value is integer.
+   **/
+  format = INT;
+  dsize = V_DSIZE(v);
+
+  data = calloc(dsize, NBYTES(format));
+  if (data == NULL){
+    parse_error("Unable to alloc %ld bytes.\n", dsize*NBYTES(format));
+    return NULL;
+  }
+
+  idata = (int *) data;
+  for (i = 0; i < dsize; i++) {
+    idata[i] = (int) fptr(extract_double(v, i));
+  }
+
+  /**
+   ** If we reused memory, make sure it doesn't get free'd.
+   **/
+  if (data == V_DATA(v))
+    V_DATA(v) = NULL;
+
+  /**
+   ** construct a new var
+   **/
+
+  s = newVar();
+  memcpy(s, v, sizeof(Var));
+  V_NAME(s) = NULL;
+
+  memcpy(V_SYM(s), V_SYM(v), sizeof(Sym));
+  V_FORMAT(s) = format;
+  V_DATA(s) = data;
+  if (V_TITLE(v))
+    V_TITLE(s) = strdup(V_TITLE(v));
+
+  return (s);
+}
+
+/**
  ** Worker function for bop, broken out so we can reuse it for other things.
  **/
 
@@ -2326,3 +2408,6 @@ ff_chdir(vfuncptr func, Var * arg)
 ** A real function to deal with the fact that round() is really a macro
 */
 double my_round(double d) { return(round(d)); }
+
+int my_isnan(double d){ return isnan(d); }
+int my_isinf(double d){ return isinf(d); }

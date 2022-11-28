@@ -46,6 +46,15 @@ struct _vfuncptr vfunclist[] = {
 
   { "pow",        ff_pow,     (void *)NULL,   NULL},
 
+  /*
+   * By using the third argument to hold a pointer to an actual library
+   * function, we can reuse ff_dfunci() to implement ANY function that
+   * expects a single double argument, and returns an integer 
+   * argument (like some simple math functions).
+   */
+  { "isnan",      ff_dfunci,    (void *)my_isnan,   NULL},
+  { "isinf",      ff_dfunci,    (void *)my_isinf,   NULL},
+
   /* format conversion routines.  All just shorthand for ff_conv() */
 
   { "char",       ff_conv, (void *)BYTE, NULL},

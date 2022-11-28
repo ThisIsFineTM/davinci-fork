@@ -283,6 +283,7 @@ int dv_getline(char **ptr, FILE *fp, int maxlinecount);
 Var *ff_unpack (vfuncptr, Var *);
 Var *ff_pack (vfuncptr, Var *);
 Var *ff_dfunc (vfuncptr, Var *);
+Var *ff_dfunci (vfuncptr, Var *);
 Var *ff_pow (vfuncptr, Var *);
 Var *ff_conv (vfuncptr, Var *);
 Var *ff_dim (vfuncptr, Var *);
@@ -593,6 +594,8 @@ Var *ff_blend(vfuncptr, Var *);
 char *dv_locate_file(const char *);
 void dump_version();
 double my_round(double);
+int my_isnan(double d);
+int my_isinf(double d);
 
 Var * ff_binary_op(const char *name, Var *a, Var *b,
                    double (*)(double, double), int);

@@ -337,6 +337,7 @@ struct keywords {
 
 typedef double (*dfunc)(double);
 typedef double (*ddfunc)(double, double);
+typedef int    (*dfunci)(double);
 
 struct _vfuncptr {
     const char *name;
