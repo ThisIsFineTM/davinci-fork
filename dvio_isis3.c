@@ -58,7 +58,7 @@
 #define KW_BYTE_ORDER   "ByteOrder"
 #define KW_BASE         "Base"
 #define KW_MULTIPLIER   "Multiplier"
-#define KW_COREDATA     "core"
+#define KW_COREDATA     "cube"
 #define KW_NAME         "Name"
 #define KW_BYTES        "Bytes"
 #define KW_RECORDS      "Records"
@@ -90,6 +90,9 @@
 // common types between core data and table fields
 #define KW_TYPE_REAL    "Real"
 #define KW_TYPE_DOUBLE  "Double"
+
+// isis_struct_type values
+#define IST_VAL_HISTORY "history"
 
 const char *ISIS3_CORE_TYPES[] = {
 	KW_TYPE_UBYTE, KW_TYPE_SBYTE, KW_TYPE_UWORD, KW_TYPE_SWORD, KW_TYPE_UINT, KW_TYPE_SINT, KW_TYPE_REAL, KW_TYPE_DOUBLE
@@ -266,7 +269,7 @@ moveCoreDataToCube(Var *root){
 	char *coreObjName = NULL;
 	Var *coreObj = NULL, *coreObjParent = NULL;
 	Var *coreData = NULL;
-	const char *coreDataObjName = "core";
+	const char *coreDataObjName = KW_COREDATA;
 	int rc = 0;
 
 	if (find_struct(root, coreDataObjName, NULL) >= 0){
@@ -706,7 +709,7 @@ writeIsis3LblArray(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
 				if (i>0)
 					fprintf(fp, ", ");
 
-				fprintf(fp, "\"%d\"", extract_int(e, i));
+				fprintf(fp, "%d", extract_int(e, i));
 			}
 			fprintf(fp, ")%s\n", unitsTxt);
 			break;
@@ -719,7 +722,7 @@ writeIsis3LblArray(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
 				if (i>0)
 					fprintf(fp, ", ");
 
-				fprintf(fp, "\"%.1g\"", extract_double(e, i));
+				fprintf(fp, "%.3f", extract_double(e, i));
 			}
 			fprintf(fp, ")%s\n", unitsTxt);
 			break;
@@ -786,7 +789,7 @@ writeIsis3LblVal(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
 			break;
 		case FLOAT:
 		case DOUBLE:
-			fprintf(fp, "%*s%s = %g%s\n", LVL_SPACES(level), "", name, extract_double(e,0), unitsTxt);
+			fprintf(fp, "%*s%s = %.3f%s\n", LVL_SPACES(level), "", name, extract_double(e,0), unitsTxt);
 			break;
 		}
 		break;
@@ -865,7 +868,7 @@ writeIsis3Lbl0(Var *root, const char *rootName, FILE *fp, int level){
 			}
 			structType = (structIsForObject(e))? KW_OBJ: KW_GRP;
 			find_struct(e, ISIS3_OBJ_TYPE_KEY, &objType);
-			fprintf(fp, "%*s%s = %s\n", LVL_SPACES(level), "", structType, V_STRING(objType));
+			fprintf(fp, "%*s%s = %s\n", LVL_SPACES(level), "", structType, objType? V_STRING(objType): name); // TODO camelcase name
 			writeIsis3Lbl0(e, name, fp, level+1);
 			fprintf(fp, "%*s%s_%s\n", LVL_SPACES(level), "", KW_END, structType);
 		}
@@ -1289,6 +1292,63 @@ writeIsis3OrgLbl(Var *root, FILE *fp, const char *fname){
 	return rc;
 }
 
+static int
+updateIsis3HistoryStartAndSize(Var *root, ssize_t startByte, ssize_t nBytes){
+	int rc = 1;
+
+	rc = rc && updateKwIntValInObj(root, KW_OBJ_HISTORY, KW_START_BYTE, startByte);
+	rc = rc && updateKwIntValInObj(root, KW_OBJ_HISTORY, KW_BYTES, nBytes);
+
+	return rc;
+}
+
+
+static int
+writeIsis3History(Var *root, FILE *fp, const char *fname){
+	const char *funcName = "writeIsis3History()";
+	Var **histObjs = NULL;
+	char **histNames = NULL;
+	Var **histParentObjs = NULL;
+	int nHists = 0;
+	ssize_t objStart = 0, objSize = 0;
+	Var *dataStruct = NULL;
+	int rc = 1;
+	int i, j;
+	int nLines = 0;
+	char **lines = NULL;
+
+	findIsis3ObjsByType(root, KW_OBJ_HISTORY, &histObjs, &histNames, &histParentObjs, &nHists);
+	if (nHists > 1){
+		fprintf(stderr, "%s: More than one (%d) %s objects is unexpected.\n",
+			funcName, nHists, KW_OBJ_HISTORY);
+		rc = 0;
+	}
+	else {
+		rc = 1;
+
+		for(i=0; i<nHists; i++){
+			objStart = ftell(fp);
+
+			find_struct(histObjs[i], "data", &dataStruct);
+			if (dataStruct != NULL){
+				writeIsis3Lbl0(dataStruct, "root", fp, 0);
+			}
+
+			objSize = ftell(fp) - objStart;
+
+			if (VERBOSE > 3)
+				fprintf(stderr, "%s: Updating %s.%s to %d and %s.%s to %d\n", 
+					funcName, histNames[i], KW_START_BYTE, objStart+1, histNames[i], KW_BYTES, objSize);
+			if (!updateIsis3HistoryStartAndSize(root, objStart+1, objSize)){
+				fprintf(stderr, "%s: Failed updating %s.%s to %d and %s.%s to %d\n",
+					funcName, histNames[i], KW_START_BYTE, objStart+1, histNames[i], KW_BYTES, objSize);
+			}
+		}
+	}
+
+	return rc;
+}
+
 
 static Var * 
 do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl)
@@ -1310,7 +1370,8 @@ do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valT
 
 	// get the file size, pad by some amount to get label size
 	labelSize = ftell(fp);
-	labelSize = ((int)(labelSize / 1024.0 + 1.5))*1024;
+	//labelSize = ((int)(labelSize / 1024.0 + 4.5))*1024;
+	labelSize = 65536;
 	if (fseek(fp, labelSize, SEEK_SET) < 0){ // position ot the end of label
 		fprintf(stderr, "Unable to seek to offset %ld in file %s\n", labelSize, ISIS3_filename);
 		perror(ISIS3_filename);
@@ -1335,6 +1396,9 @@ do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valT
 
 	// write each table updating its start in the label structure
 	writeIsis3Tbls(objCopy, fp, ISIS3_filename);
+
+	// write the history object
+	writeIsis3History(objCopy, fp, ISIS3_filename);
 
 	// write the original label object
 	writeIsis3OrgLbl(objCopy, fp, ISIS3_filename);
@@ -2330,8 +2394,8 @@ getIsis3StructType(const char *key, const char *val){
 }
 
 static void
-findIsis3ObjsByType0(Var *objRoot, const char *objRootName, Var *objParent, const char *objType, Var ***found, char ***foundNames, Var ***foundParents, int *nFound){
-	const char *funcName = "findIsis3ObjsByType0()";
+findIsis3ObjsByElementName0(Var *objRoot, const char *objRootName, Var *objParent, const char *elementName, Var ***found,  Var ***foundParents, int *nFound){
+	const char *funcName = "findIsis3ObjsByElementName0()";
 	int count, j;
 	Var *e;
 	char *name;
@@ -2340,8 +2404,64 @@ findIsis3ObjsByType0(Var *objRoot, const char *objRootName, Var *objParent, cons
     	count = get_struct_count(objRoot);
     	for (j = 0; j < count; j++) {
 			get_struct_element(objRoot, j, &name, &e);
-			if (name != NULL && strcmp(name, ISIS3_OBJ_TYPE_KEY) == 0){
-				if (strcmp(V_STRING(e),objType) == 0){
+			if (name != NULL && strcmp(name, elementName) == 0){
+					*found = (Var **)realloc(*found, (1+*nFound) * sizeof(Var *));
+					*foundParents = (Var **)realloc(*foundParents, (1+*nFound) * sizeof(Var *));
+					(*found)[*nFound] = e;
+					(*foundParents)[*nFound] = objParent;
+					(*nFound)++;
+					if (VERBOSE > 4){
+						fprintf(stderr,"%s: Found %d \"%s\" element (%p) with parent %p\n",
+							funcName, *nFound, elementName, e, objParent);
+					}
+			}
+			if (V_TYPE(e) == ID_STRUCT){
+				findIsis3ObjsByElementName0(e,name,objRoot,elementName,found,foundParents,nFound);
+			}
+		}
+	}
+}
+
+static void
+findIsis3ObjsByElementName(Var *objRoot, const char *elementName, Var ***found,  Var ***foundParents, int *nFound){
+	*found = NULL;
+	*foundParents = NULL;
+	*nFound = 0;
+	findIsis3ObjsByElementName0(objRoot,NULL,NULL,elementName,found,foundParents,nFound);
+}
+
+static int
+findFirstIsis3ObjByElementName(Var *objRoot, const char *elementName, Var **found,  Var **foundParent){
+	Var **_found = NULL;
+	Var **_foundParent = NULL;
+	int nFound = 0;
+
+	findIsis3ObjsByElementName(objRoot, elementName, &_found, &_foundParent, &nFound);
+
+	if (nFound > 0){
+		*found = _found[0];
+		*foundParent = _foundParent[0];
+
+		free(_found);
+		free(_foundParent);
+	}
+
+	return nFound;
+}
+
+static void
+findIsis3ObjsContainingKeyVal0(Var *objRoot, const char *objRootName, Var *objParent, const char *findKeyName, const char *findKeyVal, Var ***found, char ***foundNames, Var ***foundParents, int *nFound){
+	const char *funcName = "findIsis3ObjsContainingKeyVal0()";
+	int count, j;
+	Var *e;
+	char *name;
+
+	if (V_TYPE(objRoot) == ID_STRUCT){
+    	count = get_struct_count(objRoot);
+    	for (j = 0; j < count; j++) {
+			get_struct_element(objRoot, j, &name, &e);
+			if (name != NULL && strcmp(name, findKeyName) == 0){
+				if (strcmp(V_STRING(e),findKeyVal) == 0){
 					*found = (Var **)realloc(*found, (1+*nFound) * sizeof(Var *));
 					*foundNames = (char **)realloc(*foundNames, (1+*nFound) * sizeof(char *));
 					*foundParents = (Var **)realloc(*foundParents, (1+*nFound) * sizeof(Var *));
@@ -2350,16 +2470,21 @@ findIsis3ObjsByType0(Var *objRoot, const char *objRootName, Var *objParent, cons
 					(*foundParents)[*nFound] = objParent;
 					(*nFound)++;
 					if (VERBOSE > 4){
-						fprintf(stderr,"%s: Found %d \"%s\" object (%p) named \"%s\" with parent %p\n",
-							funcName, *nFound, objType, objRoot, objRootName, objParent);
+						fprintf(stderr,"%s: Found %d \"%s=%s\" object (%p) named \"%s\" with parent %p\n",
+							funcName, *nFound, findKeyName, findKeyVal, objRoot, objRootName, objParent);
 					}
 				}
 			}
 			else if (V_TYPE(e) == ID_STRUCT){
-				findIsis3ObjsByType0(e,name,objRoot,objType,found,foundNames,foundParents,nFound);
+				findIsis3ObjsContainingKeyVal0(e,name,objRoot,findKeyName,findKeyVal,found,foundNames,foundParents,nFound);
 			}
 		}
 	}
+}
+
+static void
+findIsis3ObjsByType0(Var *objRoot, const char *objRootName, Var *objParent, const char *objType, Var ***found, char ***foundNames, Var ***foundParents, int *nFound){
+	findIsis3ObjsContainingKeyVal0(objRoot, objRootName, objParent, ISIS3_OBJ_TYPE_KEY, objType, found, foundNames, foundParents, nFound);
 }
 
 static void
@@ -2379,6 +2504,36 @@ findFirstIsis3ObjByType(Var *objRoot, const char *objType, Var **found, char **f
 	int nFound = 0;
 
 	findIsis3ObjsByType(objRoot, objType, &_found, &_foundName, &_foundParent, &nFound);
+
+	if (nFound > 0){
+		*found = _found[0];
+		*foundName = _foundName[0];
+		*foundParent = _foundParent[0];
+
+		free(_found);
+		free(_foundName);
+		free(_foundParent);
+	}
+
+	return nFound;
+}
+
+static void
+findIsis3ObjsByIsisStructType(Var *objRoot, const char *isisStructType, Var ***found, char ***foundNames, Var ***foundParents, int *nFound){
+	*found = NULL;
+	*foundNames = NULL;
+	*foundParents = NULL;
+	*nFound = 0;
+	findIsis3ObjsContainingKeyVal0(objRoot,NULL,NULL,ISIS3_STRUCT_TYPE_KEY,isisStructType,found,foundNames,foundParents,nFound);
+}
+static int
+findFirstIsis3ObjByIsisStructType(Var *objRoot, const char *isisStructType, Var **found, char **foundName, Var **foundParent){
+	Var **_found = NULL;
+	Var **_foundParent = NULL;
+	char **_foundName = NULL;
+	int nFound = 0;
+
+	findIsis3ObjsByIsisStructType(objRoot, isisStructType, &_found, &_foundName, &_foundParent, &nFound);
 
 	if (nFound > 0){
 		*found = _found[0];
@@ -2530,7 +2685,7 @@ moveIsis3CoreDataToTopLevel(Var *root){
 			e = remove_struct_by_key(found_objs[0], eName);
 			if (e != NULL){
 				mem_claim(e);
-				add_struct(root, strdup("core"), e);
+				add_struct(root, strdup(KW_COREDATA), e);
 
 				rc = 1;
 			}
@@ -2670,6 +2825,7 @@ moveIsis3HistoryToCore(Var *root){
 
 static int
 undoReorgIsis3HistoryObj(Var *root){
+	const char *funcName = "undoReorgIsis3HistoryObj()";
 	const char *historyObjType = KW_OBJ_HISTORY;
 	const char *dataObjName = "data";
 	Var *e = NULL;
@@ -2680,8 +2836,45 @@ undoReorgIsis3HistoryObj(Var *root){
 	char *saveName = NULL;
 	int rc = 1;
 	int j, n = 0;
+	int somethingRemoved = 0;
+	int historyObjFound = 0;
 
+	// find History by object type first
 	if (findFirstIsis3ObjByType(root,historyObjType,&historyObj,&historyObjName,&historyObjParent)){
+		historyObjFound = 1;
+	}
+	else {
+		if (VERBOSE > 3)
+			fprintf(stderr, "%s: \"%s\" object not found by %s\n", funcName, historyObjType, ISIS3_OBJ_TYPE_KEY);
+
+		// if not found, try isis_struct_type next
+		if (findFirstIsis3ObjByIsisStructType(root,IST_VAL_HISTORY,&historyObj,&historyObjName,&historyObjParent)){
+			// if found, add missing History object type for later functions
+			add_struct(historyObj, strdup(ISIS3_OBJ_TYPE_KEY), newString(strdup(historyObjType)));
+			historyObjFound = 1;
+		}
+		else {
+			if (VERBOSE > 3)
+				fprintf(stderr, "%s: \"%s\" object not found by %s\n", funcName, historyObjType, ISIS3_STRUCT_TYPE_KEY);
+			
+			// TODO if not found, try by struct name
+			//if (findFirstIsis3ObjByElementName(root,"history",&historyObj,&historyObjParent)){
+			//}
+		}
+	}
+
+	if (historyObjFound){
+		// ensure StartByte and Bytes keywords exist
+		if (find_struct(historyObj, KW_START_BYTE, NULL) < 0){
+			add_struct(historyObj, strdup(KW_START_BYTE), newInt(0));
+		}
+		if (find_struct(historyObj, KW_BYTES, NULL) < 0){
+			add_struct(historyObj, strdup(KW_BYTES), newInt(0));
+		}
+		// ensure Name keyword exists
+		if (find_struct(historyObj, KW_NAME, NULL) < 0){
+			add_struct(historyObj, strdup(KW_NAME), newString(strdup(KW_OBJ_ISISCUBE)));
+		}
 
 		find_struct(historyObj, dataObjName, &dataObj);
 		if (dataObj == NULL){
@@ -2690,40 +2883,48 @@ undoReorgIsis3HistoryObj(Var *root){
 
 			// move structs into "data" sub-struct
 			n = get_struct_count(historyObj);
-			for(j=0; j<n; j++){
-				get_struct_element(historyObj, j, &eName, &e);
-				if (V_TYPE(e) == ID_STRUCT){
+			j=0;
+			while(j<n){
+				somethingRemoved = 0;
+				if (get_struct_element(historyObj, j, &eName, &e) > -1 && V_TYPE(e) == ID_STRUCT && strcmp(eName,dataObjName) != 0){
 					if (VERBOSE > 3){
-						fprintf(stderr, "undoReorgIsis3HistroyObj(): Moving \"%s\" struct (%p) from \"%s\" object (%p) to \"%s\" object (%p)\n",
-							eName, e, historyObjType, historyObj, dataObjName, dataObj);
+						fprintf(stderr, "%s: Moving \"%s\" struct (%p) from \"%s\" object (%p) to \"%s\" object (%p)\n",
+							funcName, eName, e, historyObjType, historyObj, dataObjName, dataObj);
 					}
 					saveName = strdup(eName);
 					e = remove_struct_by_key(historyObj, eName);
 					if (e != NULL){
 						mem_claim(e);
 						add_struct(dataObj, saveName, e);
+						somethingRemoved = 1;
 					}
 					else {
 						if (VERBOSE > 3){
-							fprintf(stderr, "undoReorgIsis3HistoryObj(): \"%s\" element could not be removed from \"%s\" object (%p)\n",
-								saveName, historyObjName, historyObj);
+							fprintf(stderr, "%s: \"%s\" element could not be removed from \"%s\" object (%p)\n",
+								funcName, saveName, historyObjName, historyObj);
 						}
 						rc=0;
 					}
+				}
+				if (somethingRemoved){
+					n--;
+				}
+				else {
+					j++;
 				}
 			}
 		}
 		else {
 			if (VERBOSE > 2){
-				fprintf(stderr, "undoReorgisis3HistoryObj(): object \"%s\" exists already in \"%s\" object (%p). Not reorganizing.\n",	
-					dataObjName, historyObjName, historyObj);
+				fprintf(stderr, "%s: object \"%s\" exists already in \"%s\" object (%p). Not reorganizing.\n",	
+					funcName, dataObjName, historyObjName, historyObj);
 			}
 			rc=0;
 		}
 	}
 	else {
 		if (VERBOSE > 3){
-			fprintf(stderr, "undoReorgIsis3HistoryObj(): \"%s\" object not found\n", historyObjType);
+			fprintf(stderr, "%s: \"%s\" object not found\n", funcName, historyObjType);
 		}
 		rc = 0;
 	}
