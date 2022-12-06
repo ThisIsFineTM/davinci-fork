@@ -69,6 +69,8 @@ Var *dv_LoadSpecpr(FILE *fp, char *filename, struct iom_iheader *s);
 Var *dv_LoadXML(char *filename, int use_names);
 Var *dv_loadPDS4(char *filename);
 #endif
+Var *dv_LoadISIS3(FILE *fp, char *filename, struct iom_iheader *s);
+
 int dv_WriteIOM(Var *, const char *, const char *, int);
 int dv_WriteGRD(Var *s, char *filename, int force, char *title, char *task);
 int dv_WriteISIS(Var *s, char *filename, int force, char *title);

@@ -137,25 +137,27 @@ do_load(char *filename, struct iom_iheader *h, dvio_params extra_params)
 			 fclose(fp);
 			 fname = iom_uncompress_with_name(fname);
 			 fp = fopen(fname, "rb");
-	}
+		}
 /* IO module support will now take priority over built-ins */
 #ifdef BUILD_MODULE_SUPPORT
-	if (input == NULL)    input = read_from_io_module(fp, fname);
+		if (input == NULL)    input = read_from_io_module(fp, fname);
 #endif
-	if (input == NULL)    input = dv_LoadIOM(fp, fname, h);
-	if (input == NULL)    input = dv_LoadPNM(fp, fname, h);
-	if (input == NULL)    input = dv_LoadSpecpr(fp, fname, h);
-	if (input == NULL)    input = dv_LoadVicar(fp, fname, h);
-	if (input == NULL)    input = dv_LoadISIS(fp, fname, h);
-	if (input == NULL)    input = dv_LoadGRD(fp, fname, h);
-	if (input == NULL)    input = dv_LoadIMath(fp, fname, h);
-	if (input == NULL)    input = dv_LoadGOES(fp, fname, h);
-	if (input == NULL)    input = dv_LoadENVI(fp, fname, h);
-	if (input == NULL)    input = dv_LoadAVIRIS(fp, fname, h);
+		if (input == NULL)    input = dv_LoadIOM(fp, fname, h);
+		if (input == NULL)    input = dv_LoadPNM(fp, fname, h);
+		if (input == NULL)    input = dv_LoadSpecpr(fp, fname, h);
+		if (input == NULL)    input = dv_LoadVicar(fp, fname, h);
+		if (input == NULL)    input = dv_LoadISIS(fp, fname, h);
+		if (input == NULL)    input = dv_LoadGRD(fp, fname, h);
+		if (input == NULL)    input = dv_LoadIMath(fp, fname, h);
+		if (input == NULL)    input = dv_LoadGOES(fp, fname, h);
+		if (input == NULL)    input = dv_LoadENVI(fp, fname, h);
+		if (input == NULL)    input = dv_LoadAVIRIS(fp, fname, h);
 
 #ifdef HAVE_LIBHDF5
         if (input == NULL)    input = LoadHDF5(fname, extra_params.hdf.dim_handling);
 #endif
+
+		if (input == NULL)    input = dv_LoadISIS3(fp, fname, h);
 
 #ifdef HAVE_LIBXML2
         if (input == NULL)    input = dv_loadPDS4(fname);
@@ -169,9 +171,9 @@ do_load(char *filename, struct iom_iheader *h, dvio_params extra_params)
 #endif /* HAVE_LIBMAGICK */
 #endif
 
-        fclose(fp);
+		fclose(fp);
 
-        if (input == NULL) {
+		if (input == NULL) {
             sprintf(error_buf, "Unable to determine file type: %s", filename);
             parse_error(NULL);
         }

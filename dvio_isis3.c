@@ -132,7 +132,7 @@ struct Isis3Field {
 static Var *do_loadISIS3(vfuncptr func, char *filename, int read_data, int use_names,
 		int use_units, int include_tables, int include_original_label, int mimic_io_module);
 
-static Var *do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl);
+static Var *do_writeISIS3(Var *obj, char *ISIS3_filename);
 static void findIsis3ObjsByType(Var *objRoot, const char *objType, Var ***found, char ***foundNames, Var ***foundParents, int *nFound);
 static int findFirstIsis3ObjByType(Var *objRoot, const char *objType, Var **found, char **foundName, Var **foundParent);
 
@@ -157,61 +157,41 @@ static char get_keyword_datatype(char *value, char *name);
  * b = load_isis3("Cow")
  * write_isis3(b, "Cow", force = 1)
  * b = load_isis3("Cow")
- * write_isis3(b, "Cow", force = 1, "bsQ", valTs=320, valTl=449) // Note that valTs and valTl are ignored
- * b = load_isis3("Cow")
- * write_isis3(b, "Cow", force = 1, "tiLE", valTs=320, valTl=449)
- * b = load_isis3("Cow")
- * write_isis3(b, "Cow", force = 1, "TiLe", valTs=160, valTl=449)
- * b = load_isis3("Cow")
- * write_isis3(a, "Cow", force = 1, "TiLe", valTs=133, valTl=111)
- *
  */
 
 Var *
-WriteISIS3(vfuncptr func, Var * arg)   // drd proto for this is in func.h
+WriteISIS3(vfuncptr func, Var * arg)
 {
 	Var *obj = NULL;
 	char *filename = NULL;
 	int force = 0;
-	char *bsqTile;
-	char bsqTileBuffer[80];
-	int ts = -1;
-	int tl = -1;
 
 	static char bsqItem[] = KW_FMT_BSQ;
 	static char tileItem[] = KW_FMT_TILE;
-	static char nothing[] = "nothing";
-
-	bsqTile = &nothing[0];
 
 	if (arg == NULL) {
-		parse_error(
-				"No parameter list supplied--must supply at least an ISIS3 object and file name.\n");
+		parse_error("%s: No parameter list supplied--must supply at least an ISIS3 object and file name.\n", func->name);
 		return (NULL);
 	}
 
-	Alist alist[7];
+	Alist alist[4];
 	alist[0] = make_alist("obj", ID_UNK, NULL, &obj);
 	alist[1] = make_alist("filename", ID_STRING, NULL, &filename);
 	alist[2] = make_alist("force", INT, NULL, &force);
-	alist[3] = make_alist("bsqTile", ID_STRING, NULL, &bsqTile);
-	alist[4] = make_alist("valTs", INT, NULL, &ts);
-	alist[5] = make_alist("valTl", INT, NULL, &tl);
-	alist[6].name = NULL;
+	alist[3].name = NULL;
 
 	if (parse_args(func, arg, alist) == 0) {
-		parse_error(
-				"No useful command line, should have: ISIS3object, \"filename\", [force=0,1], [[\"BSQ\",\"Tile\"], [valTs=value], [valTl=value]]");
+		parse_error("%s: No useful command line, should have: ISIS3object, \"filename\", [force=0,1]", func->name);
 		return NULL;
 	}
 
 	if (obj == NULL) {
-		parse_error("No ISIS3 object specified.");
+		parse_error("%s: No ISIS3 object specified.", func->name);
 		return NULL;
 	}
 
 	if (filename == NULL) {
-		parse_error("No filename specified.");
+		parse_error("%s: No filename specified.", func->name);
 		return NULL;
 	}
 
@@ -221,40 +201,9 @@ WriteISIS3(vfuncptr func, Var * arg)   // drd proto for this is in func.h
 	}
 
 	if ((V_TYPE(obj) == ID_STRUCT)) {
-		int i;
-		strcpy(bsqTileBuffer, bsqTile);
-		for(i = 0; i < strlen(bsqTile) ; i ++) {
-			bsqTileBuffer[i] = toupper(bsqTileBuffer[i]);
-		}
-		if( strcmp("BSQ", bsqTileBuffer) == 0) {
-			strcpy(bsqTileBuffer, bsqItem);
-			/*
-			 * If we are BSQ, we are NOT tiled
-			 * so set these to negative
-			 */
-			ts=-1;
-			tl=-1;
-		}
-		/*
-		 * If we are Tiled, we must have
-		 * positive ts and positive tl
-		 */
-		if( strcmp("TILE", bsqTileBuffer) == 0) {
-			if( (ts < 0) || (tl < 0) ) {
-				strcpy(bsqTileBuffer, bsqItem);
-				ts=-1;
-				ts=-1;
-			}
-			else {
-				strcpy(bsqTileBuffer, tileItem);
-			}
-		}
-		bsqTile = bsqTileBuffer;
-		return (do_writeISIS3(obj, filename, bsqTile, ts, tl));
+		return (do_writeISIS3(obj, filename));
 	} else {
-		printf("V_Type(obj)=%d\n", V_TYPE(obj));
-		parse_error(
-				"You have submitted an invalid object to be written out as an ISIS3 file");
+		parse_error("%s: Unhandled object type %d.", func->name, V_TYPE(obj));
 		return NULL;
 	}
 }
@@ -1351,7 +1300,7 @@ writeIsis3History(Var *root, FILE *fp, const char *fname){
 
 
 static Var * 
-do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valTl)
+do_writeISIS3(Var *obj, char *ISIS3_filename)
 {
 
 	FILE *fp = NULL;
@@ -1371,7 +1320,7 @@ do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valT
 	// get the file size, pad by some amount to get label size
 	labelSize = ftell(fp);
 	//labelSize = ((int)(labelSize / 1024.0 + 4.5))*1024;
-	labelSize = 65536;
+	labelSize = 65536; // ISIS3 utilities fail if label size is small - 65536 is the nominal value seen in examples
 	if (fseek(fp, labelSize, SEEK_SET) < 0){ // position ot the end of label
 		fprintf(stderr, "Unable to seek to offset %ld in file %s\n", labelSize, ISIS3_filename);
 		perror(ISIS3_filename);
@@ -1403,7 +1352,7 @@ do_writeISIS3(Var *obj, char *ISIS3_filename, char *bsqTile, int valTs, int valT
 	// write the original label object
 	writeIsis3OrgLbl(objCopy, fp, ISIS3_filename);
 
-	// rewind file
+	// rewind file to overwrite the label with updated start and size values of objects
 	rewind(fp);
 
 	// rewrite label with upated start and size values
@@ -2552,7 +2501,7 @@ findFirstIsis3ObjByIsisStructType(Var *objRoot, const char *isisStructType, Var 
 
 static Var *
 traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, int use_units, int read_data, const char *path, int *line_num, long file_limit){
-	char line[2046];
+	char line[4096];
 	Var *e = NULL;
 	Var *e_name = NULL;
 	char *name = NULL;
@@ -3104,5 +3053,44 @@ char get_keyword_datatype(char * value, char * name) {
 
 }
 
+int
+isIsis3(FILE *fp){
+	char buff[1024];
+	long pos = 0;
+
+	memset(buff, 0, sizeof(buff));
+	pos = ftell(fp);
+	rewind(fp);
+	fgets(buff, sizeof(buff)-1, fp);
+	trim(buff,NULL);
+	fseek(fp, pos, SEEK_SET); // move file pointer back
+	return (strcmp(buff, "Object = IsisCube") == 0);
+}
+
+Var *
+dv_LoadISIS3(FILE *fp, char *filename, struct iom_iheader *s)
+{
+	int line_num = 0;
+	ssize_t file_size = 0;
+	Var *root = NULL;
+	Var *data_var = NULL;
+	char *coreObjName = NULL;
+	Var *coreObj = NULL, *coreObjParent = NULL;
+
+	// TODO
+	if (isIsis3(fp)){
+		root = new_struct(0);
+		traverseIsis3Lbl(filename, fp, root, 0, 0, 0, "root", &line_num, -1);
+
+		if (findFirstIsis3ObjByType(root,KW_OBJ_CORE,&coreObj,&coreObjName,&coreObjParent)){
+			data_var = readIsis3Core(coreObj, filename);
+		}
+
+		mem_claim(root);
+		free_var(root);
+	}
+
+	return data_var;
+}
 
 
