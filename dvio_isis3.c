@@ -2918,48 +2918,52 @@ do_loadISIS3(vfuncptr func, char *filename, int read_data, int use_names,
 		}
 	}
 
-	// read label
-	traverseIsis3Lbl(fname, fp, v, use_names, use_units, read_data, "root", &line_num, -1);
+	if (isIsis3(fp)){
+		// read label
+		traverseIsis3Lbl(fname, fp, v, use_names, use_units, read_data, "root", &line_num, -1);
 
-	// remove unwanted objects
-	if (!include_tables){
-		removeIsis3ObjsFromStruct(v,KW_OBJ_TABLE);
+		// remove unwanted objects
+		if (!include_tables){
+			removeIsis3ObjsFromStruct(v,KW_OBJ_TABLE);
+		}
+
+		if (!include_original_label){
+			removeIsis3ObjsFromStruct(v,KW_OBJ_ORGLBL);
+		}
+
+		// TODO read data separately from label
+
+		if (mimic_io_module){
+			// move IsisCub.Core.data to IsisCub.core
+			moveIsis3CoreDataToTopLevel(v);
+
+			// move Core.History.data.* to Core.History and delete Core.History.data
+			reorgIsis3HistoryObj(v);
+
+			// move IsisCub.History to IsisCub.Core.History
+			moveIsis3HistoryToCore(v);
+
+			// move IsisCub.OriginalLabel to IsisCub.Core.OriginalLabel
+		}
+
+		/*
+		found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
+		findIsis3ObjsByType(v,"Core",&found_objs,&found_names,&found_obj_parents,&n_found);
+		fprintf(stderr, "Found %d Core objects.\n", n_found);
+		found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
+		findIsis3ObjsByType(v,"Table",&found_objs,&found_names,&found_obj_parents,&n_found);
+		fprintf(stderr, "Found %d Table objects.\n", n_found);
+		found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
+		findIsis3ObjsByType(v,"History",&found_objs,&found_names,&found_obj_parents,&n_found);
+		fprintf(stderr, "Found %d History objects.\n", n_found);
+		found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
+		findIsis3ObjsByType(v,"OriginalLabel",&found_objs,&found_names,&found_obj_parents,&n_found);
+		fprintf(stderr, "Found %d OriginalLabel objects.\n", n_found);
+		*/
 	}
-
-	if (!include_original_label){
-		removeIsis3ObjsFromStruct(v,KW_OBJ_ORGLBL);
+	else {
+		parse_error("%s: File %s is not an ISIS3 file.", func->name, filename);
 	}
-
-	// TODO read data separately from label
-
-	if (mimic_io_module){
-		// move IsisCub.Core.data to IsisCub.core
-		moveIsis3CoreDataToTopLevel(v);
-
-		// move Core.History.data.* to Core.History and delete Core.History.data
-		reorgIsis3HistoryObj(v);
-
-		// move IsisCub.History to IsisCub.Core.History
-		moveIsis3HistoryToCore(v);
-
-		// move IsisCub.OriginalLabel to IsisCub.Core.OriginalLabel
-	}
-
-	/*
-	found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
-	findIsis3ObjsByType(v,"Core",&found_objs,&found_names,&found_obj_parents,&n_found);
-	fprintf(stderr, "Found %d Core objects.\n", n_found);
-	found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
-	findIsis3ObjsByType(v,"Table",&found_objs,&found_names,&found_obj_parents,&n_found);
-	fprintf(stderr, "Found %d Table objects.\n", n_found);
-	found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
-	findIsis3ObjsByType(v,"History",&found_objs,&found_names,&found_obj_parents,&n_found);
-	fprintf(stderr, "Found %d History objects.\n", n_found);
-	found_objs = NULL; found_names = NULL; found_obj_parents = NULL; n_found = 0;
-	findIsis3ObjsByType(v,"OriginalLabel",&found_objs,&found_names,&found_obj_parents,&n_found);
-	fprintf(stderr, "Found %d OriginalLabel objects.\n", n_found);
-	*/
-
 
 	fclose(fp);
 
