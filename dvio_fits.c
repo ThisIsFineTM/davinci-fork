@@ -294,6 +294,11 @@ Read_FITS_Image(fitsfile *fptr) {
 		format = INT;
 		datatype = TINT;
 		break;
+	
+	case LONGLONG_IMG:
+		format = DOUBLE;
+		datatype = TDOUBLE;
+		break;
 
 	case FLOAT_IMG:
 		format = FLOAT;

@@ -17,6 +17,7 @@
 
 
 #define ATTR_ORG "org"
+#define ATTR_LINES "Lines"
 #define ATTR_STD "dv_std"
 
 /** type of iter_data passed into dataset_attr_iter() */
@@ -24,6 +25,8 @@ typedef struct {
 	int has_org_attr;
 	int has_dv_std_attr;
 	int org;
+	int has_lines_attr;
+	int lines;
 } dv_h5_dataset_attr_iter_data;
 
 /**
@@ -172,7 +175,7 @@ WriteHDF5(hid_t parent, char *name, Var *v, int old_hdf)
         H5Dwrite(dataset, datatype,H5S_ALL, H5S_ALL, H5P_DEFAULT, V_STRING(v));
 
         aid2 = H5Screate(H5S_SCALAR);
-        attr = H5Acreate(dataset, "lines", H5T_STD_I32BE, aid2, H5P_DEFAULT);
+        attr = H5Acreate(dataset, ATTR_LINES, H5T_STD_I32BE, aid2, H5P_DEFAULT);
 #ifndef WORDS_BIGENDIAN
 	intswap(lines);
 #endif
@@ -220,7 +223,7 @@ WriteHDF5(hid_t parent, char *name, Var *v, int old_hdf)
         H5Dwrite(dataset, datatype,H5S_ALL, H5S_ALL, H5P_DEFAULT, big);
         lines=V_TEXT(v).Row;
         aid2 = H5Screate(H5S_SCALAR);
-        attr = H5Acreate(dataset, "lines", H5T_STD_I32BE, aid2, H5P_DEFAULT);
+        attr = H5Acreate(dataset, ATTR_LINES, H5T_STD_I32BE, aid2, H5P_DEFAULT);
 #ifndef WORDS_BIGENDIAN
 	intswap(lines);
 #endif
@@ -269,6 +272,20 @@ dataset_attr_iter(hid_t parent, const char *attr_name, void *iter_data)
 		}
 		else if (strcasecmp(attr_name,ATTR_STD) == 0){
 			data->has_dv_std_attr = 1;
+		}
+		else if (strcasecmp(attr_name,ATTR_LINES) == 0){
+			data->has_lines_attr = 1;
+
+            if ((attr = H5Aopen_name(parent, attr_name)) < 0){
+				fprintf(stderr, "Unable to read attribute %s\n", attr_name);
+			}
+			else {
+				H5Aread(attr, H5T_STD_I32BE, &data->lines);
+#ifndef WORDS_BIGENDIAN
+				intswap(data->lines);
+#endif
+				H5Aclose(attr);
+			}
 		}
 	}
 
@@ -369,27 +386,36 @@ group_iter(hid_t parent, const char *name, void *iter_data)
 			}
         }
         else {
-            Lines = 0;
-            if ((attr = H5Aopen_name(dataset, "lines")) < 0){
-                parse_error("Unable to get lines for \"%s\". Assuming %d.\n", name, Lines);
-            }
-            else {
-                H5Aread(attr, H5T_STD_I32BE, &Lines);
-#ifndef WORDS_BIGENDIAN
-                intswap(Lines);
-#endif
-                H5Aclose(attr);
-            }
+			memset(&attr_info,0,sizeof(attr_info));
+			nattr = H5Aget_num_attrs(dataset);
+			k = 0;
+			for(j=0; j<nattr; j++){
+				H5Aiterate(dataset, &k, dataset_attr_iter, &attr_info);
+			}
+
+			if (!attr_info.has_lines_attr){
+				Lines = 0;
+                parse_error("Unable to get lines for \"%s\". Assuming %d unless we can find otherwise.\n", name, Lines);
+			}
+			else {
+				Lines = attr_info.lines;
+			}
         }
 
-        if ((type!=ID_STRING)){
+		dataspace = H5Dget_space(dataset);
+		ndims = H5Sget_simple_extent_ndims(dataspace);
+		// bail if ndims > 3
+		if (ndims > 3){
+			parse_error("Dataset \"%s\" has %d dimensions, which is more than we can handle. Skipping.\n", name, ndims);
+			return 1; // return value passed to H5Giterate(), see elsewhere in this file
+		}
 
-            dataspace = H5Dget_space(dataset);
-            ndims = H5Sget_simple_extent_ndims(dataspace); // TODO bail if ndims > 3
-            H5Sget_simple_extent_dims(dataspace, datasize, maxsize);
-            for (i = 0 ; i < ndims ; i++) {
-                size[ndims-1-i] = datasize[ndims-1-i];
-            }
+		H5Sget_simple_extent_dims(dataspace, datasize, maxsize);
+		for (i = 0 ; i < ndims ; i++) {
+			size[ndims-1-i] = datasize[ndims-1-i];
+		}
+
+        if ((type!=ID_STRING)){
             dsize = H5Sget_simple_extent_npoints(dataspace);
             databuf = calloc(dsize, NBYTES(type));
             H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, databuf);
@@ -466,66 +492,84 @@ group_iter(hid_t parent, const char *name, void *iter_data)
         }	
 
         else {
-            v=newVar();
-            if (Lines==1)
-                V_TYPE(v)=ID_STRING;
-            else {
-                V_TYPE(v)=ID_TEXT;
-                V_TEXT(v).Row=Lines;
-                V_TEXT(v).text=(char **)calloc(Lines,sizeof(char *));
-            }
+			// bail if ndims > 1
+			if (ndims > 1){
+				parse_error("Dataset \"%s\" has %d dimensions, which is more than we can handle. Skipping.\n", name, ndims);
+				return 1; // return value passed to H5Giterate(), see elsewhere in this file
+			}
 
-            dataspace = H5Dget_space(dataset);
-            ndims = H5Sget_simple_extent_ndims(dataspace);
-            H5Sget_simple_extent_dims(dataspace, datasize, maxsize);
-            for (i = 0 ; i < ndims ; i++) {
-                size[ndims-1-i] = datasize[ndims-1-i];
-            }
 /*       	dsize = H5Sget_simple_extent_npoints(dataspace);*/
             dsize = H5Tget_size(datatype);
-            databuf = (unsigned char *)calloc(dsize+1, sizeof(char));
-            H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, databuf);
-            if (Lines==1)
-                V_STRING(v)=databuf;
-            else { /*Now we have to dissable to the large block of text*/
-                int lm=0,nm=0;
-                int len=strlen(databuf);
-                int index=0;
-                /*send nm through databuf looking for \n.*/
-                while (nm < len) {
-                    if (((char *)databuf)[nm]=='\n'){
-                        V_TEXT(v).text[index]=malloc(nm-lm+1);
-                        memcpy(
-                            V_TEXT(v).text[index],
-                            (char *)databuf+lm,
-                            (nm-lm+1));
-                        V_TEXT(v).text[index][nm-lm]='\0';
-                        index++;
-                        nm++;/*Next line or end*/
-                        lm=nm;
-                    }
-                    else if (nm == (len-1)) {
-                        /*
-                         * drd Bug 2208 Loading a particular hdf5 file kills davinci
-                         * This is the case where we are at the end of a 'string' data set,
-                         * but the end is not a newline
-                         *
-                         */
-                    	V_TEXT(v).text[index]=malloc(nm-lm+2);
-                    	memcpy(
-                            V_TEXT(v).text[index],
-                            (char *)databuf+lm,
-                            (nm-lm+2));
-                        V_TEXT(v).text[index][nm-lm+1]='\0';
-                        nm++; // This increment will break out of while() loop
-                    }
 
-                    else 	
-                        nm++;
-                }
-            }
-					
-						
+            v=newVar();
+			if (attr_info.has_lines_attr){
+				// standard davinci file -- Lines attribute exists in the file
+				// lines are organized as a single string with newline as separator
+				if (Lines==1)
+					V_TYPE(v)=ID_STRING;
+				else {
+					V_TYPE(v)=ID_TEXT;
+					V_TEXT(v).Row=Lines;
+					V_TEXT(v).text=(char **)calloc(Lines+1,sizeof(char *)); // Lines+1 to handle Lines=0
+				}
+
+				databuf = (unsigned char *)calloc(dsize*(size[0]+1), sizeof(char));
+				H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, databuf);
+
+				if (Lines==1)
+					V_STRING(v)=databuf;
+				else { /*Now we have to dissable to the large block of text*/
+					int lm=0,nm=0;
+					int len=strlen(databuf);
+					int index=0;
+					/*send nm through databuf looking for \n.*/
+					while (nm < len) {
+						if (((char *)databuf)[nm]=='\n'){
+							V_TEXT(v).text[index]=malloc(nm-lm+1);
+							memcpy(
+								V_TEXT(v).text[index],
+								(char *)databuf+lm,
+								(nm-lm+1));
+							V_TEXT(v).text[index][nm-lm]='\0';
+							index++;
+							nm++;/*Next line or end*/
+							lm=nm;
+						}
+						else if (nm == (len-1)) {
+							/*
+							 * drd Bug 2208 Loading a particular hdf5 file kills davinci
+							 * This is the case where we are at the end of a 'string' data set,
+							 * but the end is not a newline
+							 *
+							 */
+							V_TEXT(v).text[index]=malloc(nm-lm+2);
+							memcpy(
+								V_TEXT(v).text[index],
+								(char *)databuf+lm,
+								(nm-lm+2));
+							V_TEXT(v).text[index][nm-lm+1]='\0';
+							nm++; // This increment will break out of while() loop
+						}
+
+						else 	
+							nm++;
+					}
+				}
+			}
+			else {
+				// non-standard davinci file -- Lines attribute does not exist in the file
+				// if we did not find Lines - assume it is equal to size[0]
+				Lines = size[0];
+                parse_error("Unable to get lines for \"%s\" (non-davinci HDF5 text dataset). Assuming %d.\n", name, Lines);
+                V_TYPE(v)=ID_TEXT;
+                V_TEXT(v).Row=Lines;
+                V_TEXT(v).text=(char **)calloc(Lines+1,sizeof(char *)); // Lines+1 to handle Lines=0
+				for(i=0;i<Lines;i++){
+					(V_TEXT(v).text)[i] = calloc(dsize+1,sizeof(char *));
+				}
+				H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, V_TEXT(v).text);
+			}
+			
             H5Sclose(dataspace);
             H5Dclose(dataset);
             V_NAME(v) = strdup(name);

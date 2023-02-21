@@ -1,8 +1,14 @@
-char *version = "@(#) daVinci Version #2.29";
+char *version = "@(#) daVinci Version #2.30";
 
 #include "build.h"
 
 /*
+  Version 2.30: Tue Feb 21 15:24:35 MST 2023
+  * FITS reader now supports LONGLONG_IMG (64-bit integer)
+    data type as doubles.
+  * HDF5 reader now supports text arrays stored as arrays
+    instead of as a single text string separated by CRs.
+
   Version 2.29: Mon Nov  7 12:40:56 MST 2022
   * FITS reader now supports TDIM keyword
   * FITS reader now handles unsigned data
