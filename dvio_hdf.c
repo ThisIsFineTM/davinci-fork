@@ -17,7 +17,7 @@
 
 
 #define ATTR_ORG "org"
-#define ATTR_LINES "Lines"
+#define ATTR_LINES "lines"
 #define ATTR_STD "dv_std"
 
 /** type of iter_data passed into dataset_attr_iter() */
@@ -395,7 +395,7 @@ group_iter(hid_t parent, const char *name, void *iter_data)
 
 			if (!attr_info.has_lines_attr){
 				Lines = 0;
-                parse_error("Unable to get lines for \"%s\". Assuming %d unless we can find otherwise.\n", name, Lines);
+                parse_error("Unable to get \"%s\" for \"%s\". Assuming %d unless we can find otherwise.\n", ATTR_LINES, name, Lines);
 			}
 			else {
 				Lines = attr_info.lines;
