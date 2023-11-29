@@ -123,6 +123,8 @@ int  url_create_file(const char * filename, const char * url){
 		}
 
 //		curl_easy_setopt(curl, CURLOPT_VERBOSE, 1);
+		curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1);
+		curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 20);
 		curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1);
 		curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errorbuff);
 		curl_easy_setopt(curl, CURLOPT_USERAGENT, "davinci-curl");
