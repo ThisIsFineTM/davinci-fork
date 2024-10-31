@@ -29,7 +29,6 @@ Summary:      Davinci - A tool to manipulate and view various types of data, dev
 URL:          http://davinci.asu.edu
 Vendor:       Mars Space Flight Facility at Arizona State University
 Packager:     Davinci Devs <davinci-dev@mars.asu.edu>  
-Distribution: CentOS 0%{?rhel} (MSFF)
 Group:        Applications/Science
 License:      GPLv2
 Version:      2.18
@@ -40,8 +39,9 @@ Release:      1%{dist}
 # tar czf davinci-2.17.tar.gz davinci-2.17 --exclude=*.svn
 Source:      %{name}-%{version}.tar.gz
 
-# This is needed to fix undefined references to lzma_ functions from libdavinci.so
-Patch1: davinci-autoconf-lzma.patch
+# This is needed to fix undefined references to lzma_ functions from libdavinci.so // This has been fixed in the src
+#Patch1: davinci-autoconf-lzma.patch
+Patch2: davinci_png_1-2-4-8.patch
 
 #   build information
 BuildRequires: automake
@@ -59,6 +59,7 @@ BuildRequires: zlib
 BuildRequires: zlib-devel
 BuildRequires: curl-devel
 BuildRequires: libxml2-devel
+BuildRequires: libpng-devel
 
 %if 0%{?rhel} <= 6
 BuildRequires: lzma-devel
@@ -95,7 +96,8 @@ Prefix: %_prefix
 %prep
 
 %setup -q
-%patch1 -p1
+#%patch1 -p1
+%patch2 -p1
 autoconf -f
 
 %build
