@@ -50,10 +50,31 @@ api_extract_int(int fmt,void * v, int i)
         return ((int) ((short *) v)[i]);
     case INT:
         return ((int) ((int *) v)[i]);
+    case LONG:
+        return ((int) ((long *) v)[i]);
     case FLOAT:
         return ((int) ((float *) v)[i]);
     case DOUBLE:
         return ((int) ((double *) v)[i]);
+    }
+    return (0);
+}
+long 
+api_extract_long(int fmt,void * v, int i)
+{
+    switch (fmt) {
+    case BYTE:
+        return ((long) ((u_char *) v)[i]);
+    case SHORT:
+        return ((long) ((short *) v)[i]);
+    case INT:
+        return ((long) ((int *) v)[i]);
+    case LONG:
+        return ((long) ((long *) v)[i]);
+    case FLOAT:
+        return ((long) ((float *) v)[i]);
+    case DOUBLE:
+        return ((long) ((double *) v)[i]);
     }
     return (0);
 }
@@ -67,6 +88,8 @@ api_extract_float(int fmt,void * v, int i)
         return ((float) ((short *) v)[i]);
     case INT:
         return ((float) ((int *) v)[i]);
+    case LONG:
+        return ((float) ((long *) v)[i]);
     case FLOAT:
         return ((float) ((float *) v)[i]);
     case DOUBLE:
@@ -84,6 +107,8 @@ api_extract_double(int fmt,void * v, int i)
         return (((short *) v)[i]);
     case INT:
         return (((int *) v)[i]);
+    case LONG:
+        return (((long *) v)[i]);
     case FLOAT:
         return (((float *) v)[i]);
     case DOUBLE:
@@ -95,6 +120,7 @@ api_extract_double(int fmt,void * v, int i)
 int
 typeconvert_args(int srctype,void *src,int dsttype,void *dst,int dsize){
     int lup,*ip;
+	long *lp;
     short *sp;
     float *fp;
     double *dp;
@@ -122,6 +148,12 @@ typeconvert_args(int srctype,void *src,int dsttype,void *dst,int dsize){
 	ip = (int *) dst;
 	for(lup = 0; lup < dsize; lup++){
 	    ip[lup] = api_extract_int(srctype,src, lup);
+	}
+	break;
+    case LONG:
+	lp = (long *) dst;
+	for(lup = 0; lup < dsize; lup++){
+	    lp[lup] = api_extract_long(srctype,src, lup);
 	}
 	break;
     case FLOAT:

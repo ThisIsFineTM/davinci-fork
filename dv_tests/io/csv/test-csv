@@ -1,7 +1,7 @@
-csv = foo { foo = create(1,1,140), bar = create(1,1,140) { 
+csv = { foo = create(1,1,140), bar = create(1,1,140) } 
 rc = write(a, $TMPDIR + "/test.csv", csv, header=1)
-if( fexists($TMPDIR+"/test.fits")  ) {
+if( fexists($TMPDIR+"/test.csv")  ) {
 	fremove($TMPDIR+"/test.csv")
-	exit(1); 
+	exit(0); 
 }
-exit(0); 
+exit(1); 

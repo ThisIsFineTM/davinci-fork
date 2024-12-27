@@ -7,7 +7,7 @@ const char *FORMAT2STR[] = {
 	"float",
 	"vax float",
 	"vax integer",
-	"int64",
+	"long",
 	"double",
 	"unsigned short" // drd Bug 2208 Loading a particular hdf5 file kills davinci
 };

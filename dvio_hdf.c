@@ -356,8 +356,10 @@ group_iter(hid_t parent, const char *name, void *iter_data)
                 type = USHORT;
             else if (H5Tequal(datatype , H5T_STD_I32BE) || H5Tequal(datatype , H5T_STD_I32LE) || H5Tequal(datatype, H5T_NATIVE_INT))   
                 type = INT;
+            else if (H5Tequal(datatype , H5T_STD_U32BE) || H5Tequal(datatype , H5T_STD_U32LE))
+                type = UINT;
             else if (H5Tequal(datatype , H5T_STD_I64BE) || H5Tequal(datatype , H5T_STD_I64LE) || H5Tequal(datatype, H5T_NATIVE_LLONG))   
-                type = INT64;
+                type = LONG;
         }
         else if (classtype==H5T_FLOAT){
             if (H5Tequal(datatype , H5T_IEEE_F32BE) || H5Tequal(datatype , H5T_IEEE_F32LE) || H5Tequal(datatype, H5T_NATIVE_FLOAT)) 
@@ -451,13 +453,21 @@ group_iter(hid_t parent, const char *name, void *iter_data)
             	}
             	type = INT;
             }
-			else if (type == INT64) {
+			else if (type == UINT) {
+            	int i;
+				databuf = (char *)realloc(databuf, dsize*NBYTES(DOUBLE));
+            	for(i = dsize-1; i >= 0; i--) {
+            		((double*)databuf)[i] = ((unsigned int *)databuf)[i];
+            	}
+            	type = DOUBLE; // TODO change to LONG?
+			}
+			else if (type == LONG) {
             	int i;
 				databuf = (char *)realloc(databuf, dsize*NBYTES(DOUBLE));
             	for(i = dsize-1; i >= 0; i--) {
             		((double*)databuf)[i] = (long long)((unsigned short *)databuf)[i];
             	}
-            	type = DOUBLE;
+            	type = DOUBLE; // TODO change to LONG?
 			}
 
 			if (((dv_h5_group_iter_data *)iter_data)->dim_handling == DV_H5_DIM_OLD_HANDLING){
@@ -505,23 +515,23 @@ group_iter(hid_t parent, const char *name, void *iter_data)
 			if (attr_info.has_lines_attr){
 				// standard davinci file -- Lines attribute exists in the file
 				// lines are organized as a single string with newline as separator
-				if (Lines==1)
-					V_TYPE(v)=ID_STRING;
-				else {
-					V_TYPE(v)=ID_TEXT;
-					V_TEXT(v).Row=Lines;
-					V_TEXT(v).text=(char **)calloc(Lines+1,sizeof(char *)); // Lines+1 to handle Lines=0
-				}
-
+				
 				databuf = (unsigned char *)calloc(dsize*(size[0]+1), sizeof(char));
 				H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, databuf);
 
-				if (Lines==1)
+				if (Lines==1 && ((char *)databuf)[strlen((char *)databuf)-1] != '\n') {
+					V_TYPE(v)=ID_STRING;
 					V_STRING(v)=databuf;
+				}
 				else { /*Now we have to dissable to the large block of text*/
 					int lm=0,nm=0;
 					int len=strlen(databuf);
 					int index=0;
+
+					V_TYPE(v)=ID_TEXT;
+					V_TEXT(v).Row=Lines;
+					V_TEXT(v).text=(char **)calloc(Lines+1,sizeof(char *)); // Lines+1 to handle Lines=0
+
 					/*send nm through databuf looking for \n.*/
 					while (nm < len) {
 						if (((char *)databuf)[nm]=='\n'){

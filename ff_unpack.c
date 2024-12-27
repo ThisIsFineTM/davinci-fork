@@ -1591,7 +1591,9 @@ ff_pack(vfuncptr func, Var* arg)
         // If filename is not null, pack to file
         int warning = 0;
         if (warning = pack(reg_data, template, filename, num_items, rows, skip)) {
-            parse_error("Packed %d records to to %s.", rows, filename);
+			if (VERBOSE > 1){
+				parse_error("Packed %d records to to %s.", rows, filename);
+			}
             if (warning == 2) parse_error("Some values may have been truncated, e.g. due to double -> float/int conversion.");
         }
 
@@ -1605,7 +1607,9 @@ ff_pack(vfuncptr func, Var* arg)
 
     unsigned short success = mempack(reg_data, template, num_items, rows, dest);
     if (success) {
-        parse_error("Packed %d records.", rows);
+		if (VERBOSE > 1){
+			parse_error("Packed %d records.", rows);
+		}
         if (success == 2) parse_error("Some values may have been truncated, e.g. due to double -> float/int conversion.");
     }
 

@@ -41,6 +41,7 @@
 #define KW_OBJ_HISTORY  "History"
 #define KW_OBJ_TABLE    "Table"
 #define KW_OBJ_ORGLBL   "OriginalLabel"
+#define KW_OBJ_NAIFKWS  "NaifKeywords"
 
 #define KW_GRP_PIXELS   "Pixels"
 #define KW_GRP_DIMS     "Dimensions"
@@ -114,7 +115,8 @@ static const char *ISIS3_KNOWN_OBJECTS[] = {
 	KW_OBJ_LABEL,
 	KW_OBJ_HISTORY,
 	KW_OBJ_TABLE,
-	KW_OBJ_ORGLBL
+	KW_OBJ_ORGLBL,
+	KW_OBJ_NAIFKWS
 };
 
 struct Isis3Field {
@@ -138,6 +140,7 @@ static int findFirstIsis3ObjByType(Var *objRoot, const char *objType, Var **foun
 
 static Var *traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, int use_units, int read_data, const char *path, int *line_num, long file_limit);
 static int updateKwIntValInObj(Var *root, const char *objType, const char *kwName, const int newKwVal);
+static int updateKwLongValInObj(Var *root, const char *objType, const char *kwName, const long newKwVal);
 static int updateKwDblValInObj(Var *root, const char *objType, const char *kwName, const double newKwVal);
 static int undoReorgIsis3HistoryObj(Var *root);
 static int writeIsis3Lbl(Var *root, FILE *fp);
@@ -627,73 +630,38 @@ isReserved(const char *name){
 	return 0;
 }
 
+static int
+nDigitsAfterDecimal(double d){
+	int max_digits = 3 + DBL_MANT_DIG - DBL_MIN_EXP;
+	int i;
+	
+	for(i=0; i<max_digits; i++){
+		if (fpclassify(d-rint(d)) == FP_ZERO){
+			break;
+		}
+
+		d *= 10.0;
+	}
+
+	return i;
+}
 
 static int
-writeIsis3LblArray(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
-	int nItems = 0, nLines = 0;
+nDigitsAfterDecimal2(double d){
+	int max_digits = 3 + DBL_MANT_DIG - DBL_MIN_EXP;
 	int i;
-	char **text = NULL;
-	int rc = 0;
-	char *units = NULL, *unitsTxt = NULL;
-
-	if (eUnit == NULL){
-		unitsTxt = "";
-	}
-	else {
-		units = strdupa(V_STRING(eUnit));
-		trim(units,NULL);
-		unitsTxt = (char *)alloca(strlen(units)+5);
-		sprintf(unitsTxt, " <%s>", units);
-	}
-
-	switch(V_TYPE(e)){
-	case ID_VAL:
-		switch(V_FORMAT(e)){
-		case BYTE:
-		case SHORT:
-		case INT:
-			nItems = V_DSIZE(e);
-			fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
-			for(i=0; i<nItems; i++){
-				if (i>0)
-					fprintf(fp, ", ");
-
-				fprintf(fp, "%d", extract_int(e, i));
-			}
-			fprintf(fp, ")%s\n", unitsTxt);
-			break;
-
-		case FLOAT:
-		case DOUBLE:
-			nItems = V_DSIZE(e);
-			fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
-			for(i=0; i<nItems; i++){
-				if (i>0)
-					fprintf(fp, ", ");
-
-				fprintf(fp, "%.3f", extract_double(e, i));
-			}
-			fprintf(fp, ")%s\n", unitsTxt);
+	double ipart;
+	
+	for(i=0; i<max_digits; i++){
+		d = modf(d, &ipart);
+		if (fpclassify(d) == FP_ZERO){
 			break;
 		}
-		break;
 
-	case ID_TEXT:
-		nLines = V_TEXT(e).Row;
-		text = V_TEXT(e).text;
-
-		fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
-		for(i=0; i<nLines; i++){
-			if (i>0)
-				fprintf(fp, ", ");
-
-			fprintf(fp, "\"%s\"", text[i]);
-		}
-		fprintf(fp, ")\n");
-		break;
+		d *= 10.0;
 	}
 
-	return 1;
+	return i;
 }
 
 static int
@@ -710,13 +678,15 @@ strHasSpaces(const char *str){
 }
 
 static int
-writeIsis3LblVal(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
+writeIsis3LblArray(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
 	int nItems = 0, nLines = 0;
 	int i;
 	char **text = NULL;
 	int rc = 0;
 	char *units = NULL, *unitsTxt = NULL;
-	int hasSpaces = 1;
+	int hasSpaces;
+	int nDecimalDigits;
+	double d;
 
 	if (eUnit == NULL){
 		unitsTxt = "";
@@ -734,11 +704,90 @@ writeIsis3LblVal(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
 		case BYTE:
 		case SHORT:
 		case INT:
-			fprintf(fp, "%*s%s = %d%s\n", LVL_SPACES(level), "", name, extract_int(e,0), unitsTxt);
+		case LONG:
+			nItems = V_DSIZE(e);
+			fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
+			for(i=0; i<nItems; i++){
+				if (i>0)
+					fprintf(fp, ", ");
+
+				fprintf(fp, "%ld", extract_long(e, i));
+			}
+			fprintf(fp, ")%s\n", unitsTxt);
+			break;
+
+		case FLOAT:
+		case DOUBLE:
+			nItems = V_DSIZE(e);
+			fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
+			for(i=0; i<nItems; i++){
+				if (i>0)
+					fprintf(fp, ", ");
+
+				d = extract_double(e,i);
+				nDecimalDigits = max(1,nDigitsAfterDecimal(d));
+				fprintf(fp, "%.*f", nDecimalDigits, d);
+			}
+			fprintf(fp, ")%s\n", unitsTxt);
+			break;
+		}
+		break;
+
+	case ID_TEXT:
+		nLines = V_TEXT(e).Row;
+		text = V_TEXT(e).text;
+
+		fprintf(fp, "%*s%s = (", LVL_SPACES(level), "", name);
+		for(i=0; i<nLines; i++){
+			if (i>0)
+				fprintf(fp, ", ");
+
+			hasSpaces = strHasSpaces(text[i]);
+			fprintf(fp, "%s%s%s", (hasSpaces? "\"": ""), text[i], (hasSpaces? "\"": ""));
+		}
+		fprintf(fp, ")\n");
+		break;
+	}
+
+	return 1;
+}
+
+static int
+writeIsis3LblVal(FILE *fp, const char *name, Var *e, Var *eUnit, int level){
+	int nItems = 0, nLines = 0;
+	int i;
+	char **text = NULL;
+	int rc = 0;
+	char *units = NULL, *unitsTxt = NULL;
+	int hasSpaces = 1;
+	int nDecimalDigits;
+	double d;
+
+	if (eUnit == NULL){
+		unitsTxt = "";
+	}
+	else {
+		units = strdupa(V_STRING(eUnit));
+		trim(units,NULL);
+		unitsTxt = (char *)alloca(strlen(units)+5);
+		sprintf(unitsTxt, " <%s>", units);
+	}
+
+	switch(V_TYPE(e)){
+	case ID_VAL:
+		switch(V_FORMAT(e)){
+		case BYTE:
+		case SHORT:
+		case INT:
+		case LONG:
+			fprintf(fp, "%*s%s = %ld%s\n", LVL_SPACES(level), "", name, extract_long(e,0), unitsTxt);
 			break;
 		case FLOAT:
 		case DOUBLE:
-			fprintf(fp, "%*s%s = %.3f%s\n", LVL_SPACES(level), "", name, extract_double(e,0), unitsTxt);
+			//fprintf(fp, "%*s%s = %.3f%s\n", LVL_SPACES(level), "", name, extract_double(e,0), unitsTxt);
+			d = extract_double(e,0);
+			nDecimalDigits = max(1,nDigitsAfterDecimal(d));
+			fprintf(fp, "%*s%s = %.*f%s\n", LVL_SPACES(level), "", name, nDecimalDigits, d, unitsTxt);
 			break;
 		}
 		break;
@@ -764,20 +813,36 @@ buildUnitKey(const char *name){
 
 static int
 structIsForObject(Var *s){
-	Var *objTypeVar = NULL;
+	Var *objTypeVar = NULL, *structTypeVar = NULL;
 	int i, n = sizeof(ISIS3_KNOWN_OBJECTS)/sizeof(char *);
+	char *obj_isis_struct_type = NULL;
+	int found;
 
 	if (V_TYPE(s) == ID_STRUCT){
 		find_struct(s, ISIS3_OBJ_TYPE_KEY, &objTypeVar);
+		find_struct(s, ISIS3_STRUCT_TYPE_KEY, &structTypeVar);
+		found = 0;
 
 		if (objTypeVar != NULL){
 			for(i=0; i<n; i++){
 				if (strcmp(ISIS3_KNOWN_OBJECTS[i], V_STRING(objTypeVar)) == 0){
-					return 1;
+					found = 1;
+					break;
 				}
 			}
 		}
-		else if (find_struct(s, "data", NULL) >= 0){
+		if (!found && structTypeVar != NULL){
+			strcpy(obj_isis_struct_type=(char *)alloca(strlen(KW_OBJ)+1), KW_OBJ);
+		    lowercase(obj_isis_struct_type);
+
+			if (strcmp(V_STRING(structTypeVar), obj_isis_struct_type) == 0){
+				found = 1;
+			}
+		}
+		if (!found && find_struct(s, "data", NULL) >= 0){
+			found = 1;
+		}
+		if (found){
 			return 1;
 		}
 	}
@@ -823,6 +888,7 @@ writeIsis3Lbl0(Var *root, const char *rootName, FILE *fp, int level){
 		}
 		else {
 			// find units
+			eUnit = NULL;
 			find_struct(root, buildUnitKey(name), &eUnit);
 
 			switch(V_TYPE(e)){
@@ -1003,9 +1069,8 @@ writeIsis3CoreData(Var *root, FILE *fp, const char *fileName){
 			}
 			else {
 				if ((nWritten = fwrite(oData, oItemBytes, nItems, fp)) != nItems){
-					fprintf(stderr, "writeIsis3CoreData(): Failed to write %ld items, actual written %ld\n",
-						nItems, nWritten);
-					perror(fileName);
+					fprintf(stderr, "writeIsis3CoreData(): Failed to write %ld items to file \"%s\", actual written %ld. Cause: %s\n",
+						nItems, fileName, nWritten, strerror(errno));
 				}
 			}
 			
@@ -1049,6 +1114,21 @@ updateKwIntValInObj(Var *root, const char *objType, const char *kwName, const in
 }
 
 static int
+updateKwLongValInObj(Var *root, const char *objType, const char *kwName, const long newKwVal)
+{
+	int rc = 0;
+	Var *newKwValVar = NULL;
+
+	rc = updateKwValInObj(root, objType, kwName, newKwValVar = newLong(newKwVal));
+	if (!rc){
+		mem_claim(newKwValVar);
+		free_var(newKwValVar);
+	}
+
+	return rc;
+}
+
+static int
 updateKwDblValInObj(Var *root, const char *objType, const char *kwName, const double newKwVal)
 {
 	int rc = 0;
@@ -1071,12 +1151,12 @@ updateLabelSize(Var *root, ssize_t labelSize){
 
 static int
 updateIsis3CoreStartAndSize(Var *root, ssize_t coreStart, ssize_t coreSize){
-	return updateKwIntValInObj(root, KW_OBJ_CORE, KW_START_BYTE, coreStart);
+	return updateKwLongValInObj(root, KW_OBJ_CORE, KW_START_BYTE, coreStart);
 }
 
 static int
 updateIsis3TableStart(Var *tableObj, ssize_t tableStart){
-	add_struct(tableObj, strdup(KW_START_BYTE), newInt(tableStart));
+	add_struct(tableObj, strdup(KW_START_BYTE), newLong(tableStart));
 	return 1;
 }
 
@@ -1084,7 +1164,7 @@ static int
 updateIsis3OriginalLblStartAndSize(Var *root, ssize_t startByte, ssize_t nBytes){
 	int rc = 1;
 
-	rc = rc && updateKwIntValInObj(root, KW_OBJ_ORGLBL, KW_START_BYTE, startByte);
+	rc = rc && updateKwLongValInObj(root, KW_OBJ_ORGLBL, KW_START_BYTE, startByte);
 	rc = rc && updateKwIntValInObj(root, KW_OBJ_ORGLBL, KW_BYTES, nBytes);
 
 	return rc;
@@ -1130,7 +1210,16 @@ writeIsis3Tbl(Var *tableObj, const char * tableName, Var *tableParentObj, FILE *
 		}
 		else {
 			for(i=0; i<nFields; i++){
+				// TODO this is a chance for confusion if field name matches object name of another field
+				// try looking for data by field name first
 				find_struct(dataStruct, fields[i].name, &fieldDataVars[i]);
+				if (fieldDataVars[i] == NULL){
+					// if that fails, try looking for data by object name
+					find_struct(dataStruct, fields[i].objName, &fieldDataVars[i]);
+				}
+				if (fieldDataVars[i] == NULL){
+					fprintf(stderr, "%s: Unable to find data for field %d (with name:%s objName:%s) in table %s.\n", funcName, i, fields[i].name, fields[i].objName, tableName);
+				}
 			}
 
 			rc = 1;
@@ -1144,7 +1233,7 @@ writeIsis3Tbl(Var *tableObj, const char * tableName, Var *tableParentObj, FILE *
 					}
 				}
 				if (fwrite(buff, rowBytes, 1, fp) != 1){
-					perror(fname);
+					fprintf(stderr, "writeIsis3Tbl(): Unable to write %ld bytes to \"%s\". Cause: %s\n", rowBytes, fname, strerror(errno));
 					rc = 0;
 				}
 			}
@@ -1182,9 +1271,9 @@ writeIsis3Tbls(Var *root, FILE *fp, const char *fname){
 		objSize = ftell(fp) - objStart;
 
 		if (VERBOSE > 3)
-			fprintf(stderr, "%s: Updating Table %s.StartByte to %d\n", funcName, tableNames[i], objStart+1);
+			fprintf(stderr, "%s: Updating Table %s.StartByte to %ld\n", funcName, tableNames[i], objStart+1);
 		if (!updateIsis3TableStart(tableObjs[i], objStart+1)){
-			fprintf(stderr, "%s: Failed updating Table %s.StartByte to %d\n", funcName, tableNames[i], objStart+1);
+			fprintf(stderr, "%s: Failed updating Table %s.StartByte to %ld\n", funcName, tableNames[i], objStart+1);
 		}
 	}
 
@@ -1245,7 +1334,7 @@ static int
 updateIsis3HistoryStartAndSize(Var *root, ssize_t startByte, ssize_t nBytes){
 	int rc = 1;
 
-	rc = rc && updateKwIntValInObj(root, KW_OBJ_HISTORY, KW_START_BYTE, startByte);
+	rc = rc && updateKwLongValInObj(root, KW_OBJ_HISTORY, KW_START_BYTE, startByte);
 	rc = rc && updateKwIntValInObj(root, KW_OBJ_HISTORY, KW_BYTES, nBytes);
 
 	return rc;
@@ -1322,8 +1411,7 @@ do_writeISIS3(Var *obj, char *ISIS3_filename)
 	//labelSize = ((int)(labelSize / 1024.0 + 4.5))*1024;
 	labelSize = 65536; // ISIS3 utilities fail if label size is small - 65536 is the nominal value seen in examples
 	if (fseek(fp, labelSize, SEEK_SET) < 0){ // position ot the end of label
-		fprintf(stderr, "Unable to seek to offset %ld in file %s\n", labelSize, ISIS3_filename);
-		perror(ISIS3_filename);
+		fprintf(stderr, "Unable to seek to offset %ld in file \"%s\". Cause: %s\n", labelSize, ISIS3_filename, strerror(errno));
 	}
 	if (VERBOSE > 3)
 		fprintf(stderr, "Updating Label.Bytes to %d\n", labelSize);
@@ -1468,8 +1556,19 @@ read_pvl_line(FILE *fp, char *line, long file_limit){
 			inescape = (!inescape && c == '\\')? 1: 0; // used for next char
 		}
 		else if (c == '\n' || c == '\r'){
+			int val_continued = 0;
+
 			if (!(inquotes || paren_count > 0)){
-				line[i++] = c;
+				int j=i;
+				if (line[j-1] == '-'){
+					// not in quotes or parens, but encounter a continuation mark '-' at the end of line
+					// remove '-' that's already appended to the line
+					i--;
+					val_continued = 1;
+				}
+				else {
+					line[i++] = c;
+				}
 			}
 			else {
 				int j=i;
@@ -1483,7 +1582,7 @@ read_pvl_line(FILE *fp, char *line, long file_limit){
 
 			cc = fgetc(fp);
 			if ((c == '\n' && cc == '\r') || (c == '\r' && cc == '\n')){
-				if (!(inquotes || paren_count > 0)){
+				if (!(inquotes || paren_count > 0 || val_continued)){
 					line[i++] = cc;
 				}
 			}
@@ -1491,9 +1590,9 @@ read_pvl_line(FILE *fp, char *line, long file_limit){
 				ungetc(cc, fp);
 			}
 
-			if (!(inquotes || paren_count > 0)){
+			if (!(inquotes || paren_count > 0 || val_continued)){
 				continued = 0;
-				break; // newline outside of string or parenthesized expression terminates the current param = value line
+				break; // newline outside of string or parenthesized expression or unquoted / non-parenthesized value line ending in "-" terminates the current param = value line
 			}
 			else {
 				continued = 1;
@@ -1546,7 +1645,7 @@ buildName(Var *s, const char *str){
 }
 
 static int
-atomicValType(const char *val, int *i, double *d, const char **str){
+atomicValType(const char *val, long *i, double *d, char **str){
 	int n = strlen(val);
 	int val_type = 0;
 	char *local_val;
@@ -1557,17 +1656,22 @@ atomicValType(const char *val, int *i, double *d, const char **str){
 
 	*i = strtol(local_val, &end, 10);
 	if (val_type == 0 && (local_val+n) == end){
-		val_type = 1;
+		if (*i > MAXINT || *i < MININT){
+			val_type = 2;
+		}
+		else {
+			val_type = 1;
+		}
 	}
 
 	*d = strtod(local_val, &end);
 	if (val_type == 0 && (local_val+n) == end){
-		val_type = 2;
+		val_type = 3;
 	}
 
 	*str = val;
 	if (val_type == 0){
-		val_type = 3;
+		val_type = 4;
 	}
 
 	return val_type;
@@ -1576,14 +1680,15 @@ atomicValType(const char *val, int *i, double *d, const char **str){
 static Var *
 parseAtomicVal(const char *val){
 	double d = 0;
-	int i = 0;
-	const char *str = NULL;
+	long i = 0;
+	char *str = NULL;
 	Var *v = NULL;
 	
 	switch(atomicValType(val, &i, &d, &str)){
 	case 1: v = newInt(i); break;
-	case 2: v = newDouble(d); break;
-	case 3: v = newString(strdup(str)); break;
+	case 2: v = newLong(i); break;
+	case 3: v = newDouble(d); break;
+	case 4: v = newString(strdup(str)); break;
 	}
 
 	return v;
@@ -1598,6 +1703,7 @@ parse1dArrayVal(const char *val_str){
 	int max_type = 1, val_type;
 	int i;
 	int *iarray;
+	long *larray;
 	double *darray;
 	char **sarray;
 	Var *v = NULL;
@@ -1608,28 +1714,41 @@ parse1dArrayVal(const char *val_str){
 	split_str(str, "(),", &npcs, &pcs);
 
 	iarray = (int *)calloc(npcs, sizeof(int *));
+	larray = (long *)calloc(npcs, sizeof(long *));
 	darray = (double *)calloc(npcs, sizeof(double *));
 	sarray = (char **)calloc(npcs, sizeof(char *));
 
 	for(i=0; i<npcs; i++){
 		trim(pcs[i], NULL);
-		val_type = atomicValType(pcs[i], &iarray[i], &darray[i], &sarray[i]);
+		val_type = atomicValType(pcs[i], &larray[i], &darray[i], &sarray[i]);
 		max_type = (val_type > max_type)? val_type: max_type;
 	}
 
 	switch(max_type){
 	case 1:
+		for(i=0; i<npcs; i++){
+			iarray[i] = larray[i];
+		}
+		free(larray);
 		free(darray);
 		free(sarray);
 		v = newVal(BSQ, npcs, 1, 1, INT, iarray);
 		break;
 	case 2:
 		free(iarray);
+		free(darray);
 		free(sarray);
-		v = newVal(BSQ, npcs, 1, 1, DOUBLE, darray);
+		v = newVal(BSQ, npcs, 1, 1, LONG, larray);
 		break;
 	case 3:
 		free(iarray);
+		free(larray);
+		free(sarray);
+		v = newVal(BSQ, npcs, 1, 1, DOUBLE, darray);
+		break;
+	case 4:
+		free(iarray);
+		free(larray);
 		free(darray);
 		for(i=0; i<npcs; i++){
 			sarray[i] = strdup(sarray[i]);
@@ -1727,6 +1846,13 @@ getIntKeyValFromStruct(Var *s, const char *key, const int notFoundVal){
 	return e != NULL? V_INT(e): notFoundVal;
 }
 
+static long
+getLongKeyValFromStruct(Var *s, const char *key, const long notFoundVal){
+	Var *e = NULL;
+	find_struct(s,key,&e);
+	return e != NULL? V_LONG(e): notFoundVal;
+}
+
 static double
 getDblKeyValFromStruct(Var *s, const char *key, const double notFoundVal){
 	Var *e = NULL;
@@ -1808,11 +1934,11 @@ readTiledData(FILE *fp, int bytes_per_sample, int samples, int lines, int bands,
 				read_successful = (fread(buffer, bytes_per_sample, buffer_size, fp) == buffer_size);
 				if (read_successful){
 					for (i = 0; i < actual_tile_height; i++) {
-						src_offset = i * tile_row_bytes;
-						dest_offset = (tile_z * y * row_stride) // (a) point to start of band
-							+ (tile_y * row_stride) // (b) point to the start of the rows covering tile_y within (a)
-							+ (x_tile_idx * tile_row_bytes)  // (c) point to the start of columns covering tile_x within (b)
-							+ (i * row_stride);  // (d) point to the start of row within tile_x, tile_y
+						src_offset = i * (size_t)tile_row_bytes;
+						dest_offset = (tile_z * y * (size_t)row_stride) // (a) point to start of band
+							+ (tile_y * (size_t)row_stride) // (b) point to the start of the rows covering tile_y within (a)
+							+ (x_tile_idx * (size_t)tile_row_bytes)  // (c) point to the start of columns covering tile_x within (b)
+							+ (i * (size_t)row_stride);  // (d) point to the start of row within tile_x, tile_y
 
 						memcpy(data + dest_offset, buffer + src_offset, actual_tile_width * bytes_per_sample);
 					}
@@ -1873,11 +1999,11 @@ writeTiledData(FILE *fp, int bytes_per_sample, int samples, int lines, int bands
 				actual_tile_width = MIN(x, tile_x + tile_width) - tile_x;
 
 				for (i = 0; i < actual_tile_height; i++) {
-					dest_offset = i * tile_row_bytes;
-					src_offset = (tile_z * y * row_stride) // (a) point to start of band
-						+ (tile_y * row_stride) // (b) point to the start of the rows covering tile_y within (a)
-						+ (x_tile_idx * tile_row_bytes)  // (c) point to the start of columns covering tile_x within (b)
-						+ (i * row_stride);  // (d) point to the start of row within tile_x, tile_y
+					dest_offset = i * (size_t)tile_row_bytes;
+					src_offset = (tile_z * y * (size_t)row_stride) // (a) point to start of band
+						+ (tile_y * (size_t)row_stride) // (b) point to the start of the rows covering tile_y within (a)
+						+ (x_tile_idx * (size_t)tile_row_bytes)  // (c) point to the start of columns covering tile_x within (b)
+						+ (i * (size_t)row_stride);  // (d) point to the start of row within tile_x, tile_y
 
 					memcpy(buffer + dest_offset, data + src_offset, actual_tile_width * bytes_per_sample);
 				}
@@ -1958,7 +2084,8 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 	Var *eDims = NULL, *ePixels = NULL, *e = NULL;
 	const char *orgStr = NULL, *fmtStr = NULL, *typeStr = NULL, *byteOrderStr = NULL;
 	//const char *detachedDataFileName = NULL;
-	int org, startByte = 0;
+	int org;
+	long startByte = 0;
 	iom_edf eFmt;
 	iom_idf iFmt, oiFmt;
 	fpos_t savedPos;
@@ -1973,7 +2100,7 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 
 
 	//detachedDataFileName = getStrKeyValFromStruct(coreObj, "ptr_to_Core", NULL);
-	startByte = getIntKeyValFromStruct(coreObj, KW_START_BYTE, 0);
+	startByte = getLongKeyValFromStruct(coreObj, KW_START_BYTE, 1); // byte offsets are 1-based in ISIS3 labels
 	fmtStr = getStrKeyValFromStruct(coreObj, KW_FORMAT, NULL);
 	tSamples = getIntKeyValFromStruct(coreObj, KW_TSAMPLES, 0);
 	tLines = getIntKeyValFromStruct(coreObj, KW_TLINES, 0);
@@ -2012,11 +2139,11 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 	if (VERBOSE > 2)
 		fprintf(stderr, "Reading Core from \"%s\" at start byte %d\n", dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
-		perror(dataFileName);
+		fprintf(stderr, "readIsis3Core(): Unable to open file \"%s\" for reading. Cause: %s\n", dataFileName, strerror(errno));
 	}
 	else {
 		if (fseek(dfp, startByte-1, SEEK_SET) != 0){
-			perror(dataFileName);
+			fprintf(stderr, "readIsis3Core(): Unable to seek to offset %ld in file \"%s\". Cause: %s\n", startByte-1, dataFileName, strerror(errno));
 		}
 		else {
 			if (strcmp(fmtStr,KW_FMT_TILE) == 0){
@@ -2157,7 +2284,7 @@ readIsis3Tbl(Var *coreObj, const char *lblFileName){
 	char *buff = NULL;
 
 
-	startByte = getIntKeyValFromStruct(coreObj,KW_START_BYTE,0);
+	startByte = getLongKeyValFromStruct(coreObj,KW_START_BYTE,1); // byte offsets are 1-based in ISIS3 labels
 	tblSize = getIntKeyValFromStruct(coreObj,KW_BYTES,0);
 	rows = getIntKeyValFromStruct(coreObj,KW_RECORDS,0);
 	tblName = getStrKeyValFromStruct(coreObj,KW_NAME, NULL);
@@ -2178,18 +2305,18 @@ readIsis3Tbl(Var *coreObj, const char *lblFileName){
 	if (VERBOSE > 2)
 		fprintf(stderr, "Reading Table [%s] from \"%s\" at start byte %d\n", tblName, dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
-		perror(dataFileName);
+		fprintf(stderr, "readIsis3Tbl(): Unable to open file \"%s\" for reading. Cause: %s\n", dataFileName, strerror(errno));
 	}
 	else {
 		if (fseek(dfp, startByte-1, SEEK_SET) < 0){
-			perror(dataFileName);
+			fprintf(stderr, "readIsis3Tbl(): Unable to seek to offset %ld in file \"%s\". Cause: %s\n", startByte-1, dataFileName, strerror(errno));
 		}
 		else {
 
 			// read data
 			for(j=0; j<rows; j++){
 				if (fread(buff, rowSize, 1, dfp) != 1){
-					perror(dataFileName);
+					fprintf(stderr, "readIsis3Tbl(): Unable to read row %d of size %d in file \"%s\". Cause: %s\n", j, rowSize, dataFileName, strerror(errno));
 					break;
 				}
 				for(i=0; i<nFields; i++){
@@ -2234,7 +2361,7 @@ readIsis3OrgLbl(Var *coreObj, const char *lblFileName){
 	Var *result = NULL;
 	int i;
 
-	startByte = getIntKeyValFromStruct(coreObj,KW_START_BYTE,0);
+	startByte = getLongKeyValFromStruct(coreObj,KW_START_BYTE,1); // byte offsets are 1-based in ISIS3 labels
 	byteSize = getIntKeyValFromStruct(coreObj,KW_BYTES,0);
 
 	dataFileName = buildDataFileName(coreObj, KW_OBJ_ORGLBL, lblFileName);
@@ -2244,15 +2371,15 @@ readIsis3OrgLbl(Var *coreObj, const char *lblFileName){
 	if (VERBOSE > 2)
 		fprintf(stderr, "Reading OriginalLabel from \"%s\" at start byte %d\n", dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
-		perror(dataFileName);
+		fprintf(stderr, "readIsis3OrgLbl(): Unable to open file \"%s\" for reading. Cause: %s\n", dataFileName, strerror(errno));
 	}
 	else {
 		if (fseek(dfp, startByte-1, SEEK_SET) < 0){
-			perror(dataFileName);
+			fprintf(stderr, "readIsis3OrgLbl(): Unable to seek to offset %ld in file \"%s\". Cause: %s\n", startByte-1, dataFileName, strerror(errno));
 		}
 		else {
 			if (fread(data, sizeof(char), byteSize, dfp) != byteSize){
-				perror(dataFileName);
+				fprintf(stderr, "readIsis3OrgLbl(): Unable to read %d bytes from file \"%s\". Cause: %s\n", byteSize, dataFileName, strerror(errno));
 			}
 			split_str(data, "\n", &nPcs, &pcs);
 			for(i=0; i<nPcs; i++){
@@ -2286,7 +2413,7 @@ readIsis3Hist(Var *coreObj, const char *lblFileName, int useNames, int useUnits)
 	int lineNum = 0;
 	Var *result = NULL;
 
-	startByte = getIntKeyValFromStruct(coreObj,KW_START_BYTE,0);
+	startByte = getLongKeyValFromStruct(coreObj,KW_START_BYTE,1); // byte offsets are 1-based in ISIS3 labels
 	byteSize = getIntKeyValFromStruct(coreObj,KW_BYTES,0);
 
 	dataFileName = buildDataFileName(coreObj, KW_OBJ_HISTORY, lblFileName);
@@ -2295,11 +2422,11 @@ readIsis3Hist(Var *coreObj, const char *lblFileName, int useNames, int useUnits)
 		fprintf(stderr, "Reading History from \"%s\" at start byte %d\n", dataFileName, startByte);
 
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
-		perror(dataFileName);
+		fprintf(stderr, "readIsis3Hist(): Unable to open file \"%s\" for reading. Cause: %s\n", dataFileName, strerror(errno));
 	}
 	else {
 		if (fseek(dfp, startByte-1, SEEK_SET) < 0){
-			perror(dataFileName);
+			fprintf(stderr, "readIsis3Hist(): Unable to seek to offset %ld in file \"%s\". Cause: %s\n", startByte-1, dataFileName, strerror(errno));
 		}
 		else {
 			// traverseIsis3Lbl()
@@ -2513,6 +2640,7 @@ traverseIsis3Lbl(const char *lbl_file_name, FILE *fp, Var *root, int use_names, 
 
 	while(read_pvl_line(fp, line, file_limit)){
 		(*line_num)++;
+		//printf("line: %d :: %s", *line_num, line);
 
 		//if (strlen(line) == 0){
 		//	break;
@@ -3060,6 +3188,7 @@ char get_keyword_datatype(char * value, char * name) {
 int
 isIsis3(FILE *fp){
 	char buff[1024];
+	char val[128];
 	long pos = 0;
 
 	memset(buff, 0, sizeof(buff));
@@ -3068,7 +3197,8 @@ isIsis3(FILE *fp){
 	fgets(buff, sizeof(buff)-1, fp);
 	trim(buff,NULL);
 	fseek(fp, pos, SEEK_SET); // move file pointer back
-	return (strcmp(buff, "Object = IsisCube") == 0);
+	sprintf(val, "Object = %s", KW_OBJ_ISISCUBE);
+	return (strcmp(buff, val) == 0);
 }
 
 Var *

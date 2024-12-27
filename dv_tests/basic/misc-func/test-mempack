@@ -6,22 +6,22 @@
 # Remove packed file
 syscall("ls /tmp/packed.bin && rm /tmp/packed.bin")
 
-data = create(4, 100, 1);
-pack(data, "u4", filename="/tmp/packed.bin" col_names="sma_label")
+data = create(4, 100, 1)
+pack(data, "u4", filename="/tmp/packed.bin", col_names="sma_label")
 
 exists = syscall("ls /tmp/packed.bin")
-if (!hasvalue(exists)) {
+if (hasvalue(exists) == 0) {
     exit(1);
 }
 
 bytes_data = unpack("u1*16", filename="/tmp/packed.bin");
-if (!hasvalue(bytes_daya)) {
+if (hasvalue(bytes_daya) == 0) {
     exit(1);
 }
 
 unpacked_data = unpack("u4", obj=bytes_data)
-if (!hasvalue(unpacked_data)) {
+if (hasvalue(unpacked_data) == 0) {
     exit(1);
 }
 
-exit(equals(data, unpacked_data));
+exit(equals(data, unpacked_data))

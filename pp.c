@@ -162,6 +162,7 @@ dump_var(Var *v, int indent, int limit)
                         case BYTE: printf("%d\t", ((u_char *)V_DATA(v))[c]); break;
                         case SHORT: printf("%d\t", ((short *)V_DATA(v))[c]); break;
                         case INT:  printf("%d\t", ((int *)V_DATA(v))[c]); break;
+                        case LONG:  printf("%ld\t", ((long *)V_DATA(v))[c]); break;
                         case FLOAT: printf("%#.*g\t", SCALE, ((float *)V_DATA(v))[c]); break;
                         case DOUBLE: printf("%#.*g\t", SCALE, ((double *)V_DATA(v))[c]); break;
                         }
@@ -508,6 +509,10 @@ array_replace(Var *dst, Var *src, Range *r)
                         ((int *)V_DATA(dst))[d] =
                             saturate_int(extract_int(src, s));
                         break;
+                    case LONG:
+                        ((long *)V_DATA(dst))[d] =
+                            saturate_long(extract_long(src, s));
+                        break;
                     case FLOAT:
                         ((float *)V_DATA(dst))[d] =
                             extract_float(src, s);
@@ -535,7 +540,7 @@ pp_set_struct(Var *a, Var *b, Var *exp)
     if (exp == NULL) return(NULL);
 
     if (V_TYPE(a) != ID_STRUCT) {
-        parse_error("Argument is not a struct\n");
+        parse_error("Argument %s is not a struct\n", V_NAME(a) != NULL? V_NAME(a): "");
         return(NULL);
     }
 
@@ -1099,6 +1104,7 @@ pp_set_where(Var *id, Var *where, Var *exp)
     Var *v;
     size_t i,j,k, l, dsize;
     int ival, format;
+	long lval;
     double dval;
 
     /**
@@ -1168,6 +1174,7 @@ pp_set_where(Var *id, Var *where, Var *exp)
         dsize = V_DSIZE(id);
         format = V_FORMAT(id);
         ival  = extract_int(exp, 0);
+        lval  = extract_long(exp, 0);
         dval  = extract_double(exp, 0);
 
         for (i = 0 ; i < dsize ; i++) {
@@ -1177,6 +1184,7 @@ pp_set_where(Var *id, Var *where, Var *exp)
                 case BYTE:		((u_char *)V_DATA(id))[i] = ival; break;
                 case SHORT:		((short *)V_DATA(id))[i] = ival; break;
                 case INT:		((int *)V_DATA(id))[i] = ival; break;
+                case LONG:		((long *)V_DATA(id))[i] = lval; break;
                 case FLOAT:		((float *)V_DATA(id))[i] = dval; break;
                 case DOUBLE:	((double *)V_DATA(id))[i] = dval; break;
                 }
@@ -1199,6 +1207,9 @@ pp_set_where(Var *id, Var *where, Var *exp)
                     break;
                 case INT:		
                     ((int *)V_DATA(id))[i] = extract_int(exp, k); 
+                    break;
+                case LONG:		
+                    ((long *)V_DATA(id))[i] = extract_long(exp, k); 
                     break;
                 case FLOAT:		
                     ((float *)V_DATA(id))[i] = extract_double(exp, k); 

@@ -121,7 +121,16 @@ ff_dfunc(vfuncptr func, Var * arg)
   /**
    ** figure out if we should be returning float or double.
    **/
-  format = max(FLOAT, V_FORMAT(v));
+  //format = max(FLOAT, V_FORMAT(v));
+  switch(V_FORMAT(v)){
+  case LONG:
+  case DOUBLE:
+  	format = DOUBLE;
+	break;
+  default:
+  	format = FLOAT;
+	break;
+  }
   dsize = V_DSIZE(v);
 
   /**
@@ -287,6 +296,7 @@ ff_binary_op(const char *name,               // Function name, for errors
   u_char *cdata;
   short *sdata;
   int *idata;
+  long *ldata;
   float *fdata;
   double *ddata;
 
@@ -353,6 +363,7 @@ ff_binary_op(const char *name,               // Function name, for errors
   cdata = (u_char *) V_DATA(val);
   sdata = (short *) V_DATA(val);
   idata = (int *) V_DATA(val);
+  ldata = (long *) V_DATA(val);
   fdata = (float *) V_DATA(val);
   ddata = (double *) V_DATA(val);
 
@@ -373,6 +384,9 @@ ff_binary_op(const char *name,               // Function name, for errors
         break;
       case INT:
         idata[i] = saturate_int(v3);
+        break;
+      case LONG:
+        ldata[i] = saturate_long(v3);
         break;
       case FLOAT:
         fdata[i] = saturate_float(v3);
@@ -558,6 +572,16 @@ ff_conv(vfuncptr func, Var * arg)
         }
         break;
       }
+    case LONG:
+      {
+        long d;
+        long *idata = (long *) data;
+        for (i = 0; i < dsize; i++) {
+          d = extract_long(v, i);
+          idata[i] = saturate_long(d);
+        }
+        break;
+      }
     case FLOAT:
       {
         float *idata = (float *) data;
@@ -631,7 +655,7 @@ ff_format(vfuncptr func, Var * arg)
   char *ptr = NULL;
   char *type = NULL;
   char *format_str = NULL;
-  const char *formats[] = { "byte", "short", "int", "float", "double", NULL };
+  const char *formats[] = { "byte", "short", "int", "long", "float", "double", NULL };
 
   Alist alist[4];
   alist[0] = make_alist( "object", ID_UNK,   NULL,        &obj);
@@ -679,6 +703,7 @@ ff_format(vfuncptr func, Var * arg)
     if (!strcasecmp(format_str, "byte")) ptr = (char *)"byte";
     else if (!strcasecmp(format_str, "short")) ptr = (char *)"short";
     else if (!strcasecmp(format_str, "int")) ptr = (char *)"int";
+    else if (!strcasecmp(format_str, "long")) ptr = (char *)"long";
     else if (!strcasecmp(format_str, "float")) ptr = (char *)"float";
     else if (!strcasecmp(format_str, "double")) ptr = (char *)"double";
 
@@ -712,7 +737,7 @@ ff_create(vfuncptr func, Var * arg)
   size_t i, j, k;
   double v;
   const char *orgs[] = { "bsq", "bil", "bip", "xyz", "xzy", "zxy", NULL };
-  const char *formats[] = { "byte", "short", "int", "float", "double", NULL};
+  const char *formats[] = { "byte", "short", "int", "long", "float", "double", NULL};
 
   size_t x = 1, y = 1, z = 1;
   int format = INT;
@@ -725,6 +750,7 @@ ff_create(vfuncptr func, Var * arg)
   u_char *cdata;
   short *sdata;
   int *idata;
+  long *ldata;
   float *fdata;
   double *ddata;
 
@@ -756,10 +782,11 @@ ff_create(vfuncptr func, Var * arg)
     if (!strcasecmp(format_str, "byte")) format = BYTE;
     else if (!strcasecmp(format_str, "short")) format = SHORT;
     else if (!strcasecmp(format_str, "int")) format = INT;
+    else if (!strcasecmp(format_str, "long")) format = LONG;
     else if (!strcasecmp(format_str, "float")) format = FLOAT;
     else if (!strcasecmp(format_str, "double")) format = DOUBLE;
   }
-  if (x <= 0 || y <= 0 || z <=0) {
+  if (x < 0 || y < 0 || z <0 || (x==0 && y==0 && z==0)) {
     parse_error("create(): invalid dimensions: %dx%dx%d\n", x,y,z);
     return(NULL);
   }
@@ -783,6 +810,7 @@ ff_create(vfuncptr func, Var * arg)
   cdata = (u_char *) V_DATA(s);
   sdata = (short *) V_DATA(s);
   idata = (int *) V_DATA(s);
+  ldata = (long *) V_DATA(s);
   fdata = (float *) V_DATA(s);
   ddata = (double *) V_DATA(s);
 
@@ -798,6 +826,7 @@ ff_create(vfuncptr func, Var * arg)
           case BYTE: cdata[0] = saturate_byte(v); break;
           case SHORT: sdata[0] = saturate_short(v); break;
           case INT: idata[0] = saturate_int(v); break;
+          case LONG: ldata[0] = saturate_long(v); break;
           case FLOAT: fdata[0] = saturate_float(v); break;
           case DOUBLE: ddata[0] = v; break;
         }
@@ -821,6 +850,9 @@ ff_create(vfuncptr func, Var * arg)
                 break;
               case INT:
                 idata[c] = saturate_int(v);
+                break;
+              case LONG:
+                ldata[c] = saturate_long(v);
                 break;
               case FLOAT:
                 fdata[c] = saturate_float(v);
@@ -1919,6 +1951,10 @@ compare_vars(Var *a, Var *b)
             if (extract_int(a,i) != extract_int(b,rpos(i,a,b)))
               return(0);
             break;
+          case LONG:
+            if (extract_long(a,i) != extract_long(b,rpos(i,a,b)))
+              return(0);
+            break;
           case FLOAT:
             if (extract_float(a,i) != extract_float(b,rpos(i,a, b)))
               return(0);
@@ -1940,6 +1976,13 @@ newInt(int i)
 {
   Var *v = newVal(BSQ, 1, 1,1, INT, calloc(1, sizeof(int)));
   V_INT(v) = i;
+  return(v);
+}
+Var *
+newLong(long l)
+{
+  Var *v = newVal(BSQ, 1, 1,1, LONG, calloc(1, sizeof(long)));
+  V_LONG(v) = l;
   return(v);
 }
 Var *
@@ -2313,6 +2356,7 @@ ff_contains(vfuncptr func, Var * arg)
   size_t i;
   int ret = 0;
   int vi;
+  long vl;
   double vd;
 
 
@@ -2356,6 +2400,15 @@ ff_contains(vfuncptr func, Var * arg)
       vi = extract_int(value, 0);
       for (i = 0 ; i < dsize ; i++) {
         if (((int *)V_DATA(obj))[i] == vi) {
+          ret = 1;
+          break;
+        }
+      }
+      break;
+    case LONG:
+      vl = extract_long(value, 0);
+      for (i = 0 ; i < dsize ; i++) {
+        if (((long *)V_DATA(obj))[i] == vi) {
           ret = 1;
           break;
         }

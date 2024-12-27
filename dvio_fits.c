@@ -280,6 +280,11 @@ Read_FITS_Image(fitsfile *fptr) {
 		datatype = TBYTE;
 		break;
 
+	case SBYTE_IMG: // TODO is BYTE and TSBYTE the right things to use?
+		format = BYTE;
+		datatype = TSBYTE;
+		break;
+
 	case SHORT_IMG:
 		format = SHORT;
 		datatype = TSHORT;
@@ -716,6 +721,7 @@ Read_FITS_Table(fitsfile *fptr) {
 	char msg[1024];
 	int naxis;
 	long naxes[4];
+	int colcount = 0;
 
 	fits_get_num_rows(fptr, &nrows, &status);  // drd get number of rows, nrows
 	QUERY_FITS_ERROR(status, " getting table rows", NULL);
@@ -723,7 +729,9 @@ Read_FITS_Table(fitsfile *fptr) {
 	QUERY_FITS_ERROR(status, " getting table columns", NULL); // drd get number of cols, ncols
 
 	fits_get_colname(fptr, CASEINSEN, "*", colname, &colnum, &col_status);
-	while (col_status != COL_NOT_FOUND) {
+	while (col_status != COL_NOT_FOUND && colcount < ncols) {
+		colcount++;
+
 		if (data == NULL) {
 			data = new_struct(0);
 		}

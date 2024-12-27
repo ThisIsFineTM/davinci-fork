@@ -1,3 +1,5 @@
+#!/bin/env davinci -fq
+
 #!/opt/local/bin/davinci -fq
 
 printf("Single line comment #\t... ");

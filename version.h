@@ -1,8 +1,15 @@
-char *version = "@(#) daVinci Version #2.30";
+char *version = "@(#) daVinci Version #3.00";
 
 #include "build.h"
 
 /*
+  Version 3.00: Fri Dec 27 08:54:38 MST 2024
+  * Added support for LONG ints.
+  * Injected LONG int data type in basic operations
+  * Fixes to ISIS3 native reader/writer
+  * Fixes related to unsigned integers
+  * Fixes in FITS reader to prevent infinite loop reading SuperCam data
+
   Version 2.30: Tue Feb 21 15:24:35 MST 2023
   * FITS reader now supports LONGLONG_IMG (64-bit integer)
     data type as doubles.

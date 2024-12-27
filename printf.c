@@ -71,6 +71,7 @@ static void	 escape __P((char *));
 static int	 getchr    __P((Var *,char *));
 static int	 getdouble __P((Var *,double *));
 static int	 getint    __P((Var *,int *));
+static long int	 getlong    __P((Var *,long int *));
 static int	 getstr    __P((Var *,char **));
 static char	*mklong __P((char *, int));
 static int dv_asprintf(char **, char *, ...);
@@ -314,7 +315,7 @@ do_sprintf(int ac, Var **av)
         PF(out, start, p);
         break;
       }
-      case 'd': case 'i': case 'o': case 'u': case 'x': case 'X': {
+      case 'd': case 'i': case 'o': {
         int p;
         char *f;
 
@@ -323,6 +324,17 @@ do_sprintf(int ac, Var **av)
           return (NULL);
         }
         PF(out, f, (long)p);
+        break;
+      }
+      case 'u': case 'x': case 'X': {
+        long int p;
+        char *f;
+
+        if ((f = mklong(start, convch)) == NULL || getlong(av[gv++], &p)) {
+          free(out);
+          return (NULL);
+        }
+        PF(out, f, (long int)p);
         break;
       }
       case 'e': case 'E': case 'f': case 'g': case 'G': {
@@ -485,6 +497,28 @@ getint(Var *v, int *ip)
   return (0);
 }
 
+static long int
+getlong(Var *v, long int *ip)
+{
+  Var *e;
+
+  if (v == NULL) return(1);
+  if ((e = eval(v)) == NULL) {
+    sprintf(error_buf, "Variable not found: %s", V_NAME(v));
+    parse_error(NULL);
+    return(1);
+  }
+  v = e;
+
+  if (V_TYPE(v) != ID_VAL) {
+    sprintf(error_buf, "sprintf: Expected a value");
+    parse_error(NULL);
+    return(1);
+  }
+  *ip = extract_long(v, 0);
+  return (0);
+}
+
 static int
 getdouble(Var *v, double *ip)
 {
@@ -591,10 +625,14 @@ dv_int_vasprintf (char **result, char *format, va_list args)
       {
         case 'd':
         case 'i':
+          (void) va_arg (args, int);
+          break;
         case 'o':
         case 'u':
         case 'x':
         case 'X':
+          (void) va_arg (args, unsigned int);
+          break;
         case 'c':
           (void) va_arg (args, int);
           break;

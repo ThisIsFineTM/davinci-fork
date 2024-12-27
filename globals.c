@@ -45,9 +45,19 @@ make_sym(Var * v, int format, char *str)
   V_DATA(v) = calloc(1, NBYTES(format));
 
   switch (format) {
-    case INT:
-      *((int *) (V_DATA(v))) = strtol(str, NULL, 10);
-      break;
+    case INT:{
+	  long l;
+	  l = strtol(str, NULL, 10);
+	  if (((l > MAXINT) || (l < MININT)) && (l != 0)){
+        free(V_DATA(v));
+        V_DATA(v) = calloc(1, NBYTES(LONG));
+        V_FORMAT(v) = LONG;
+        *((long *) (V_DATA(v))) = l;
+	  } else {
+        *((int *) (V_DATA(v))) = l;
+	  }
+	}
+    break;
     case FLOAT:{
       double d;
       d = strtod(str, NULL);

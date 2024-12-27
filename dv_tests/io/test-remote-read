@@ -1,6 +1,6 @@
-lines = read_lines("ftp://ftp.mars.asu.edu/pub/software/davinci/version.txt")
+lines = read_lines("http://oss.mars.asu.edu/svn/davinci/davinci/trunk/version.h")
 if (HasValue(lines)){
-	if(lines[1:7,1]=="daVinci") exit(0);
+	if(strstr(lines[,1],"daVinci") > 0) exit(0);
 }
 
 exit(1);

@@ -87,6 +87,7 @@ is_zero(Var * v)
         case BYTE:
         case SHORT:
         case INT:
+        case LONG:
             return (extract_int(v, 0) == 0);
         case FLOAT:
         case DOUBLE:
@@ -99,6 +100,7 @@ is_zero(Var * v)
             case BYTE:
             case SHORT:
             case INT:
+            case LONG:
                 if (extract_int(v, i) == 0)
                     return (1);
             case FLOAT:
@@ -486,6 +488,8 @@ evaluate(Var * n)
 */
     case ID_INC:                /* increment */
     case ID_DEC:                /* decrement */
+	case ID_DIVSET:
+	case ID_MULSET:
         /* These are supposed to work just like equivalence,
            but in this case, we want to extract the array,
            do some math with it, and put it back
@@ -503,6 +507,8 @@ evaluate(Var * n)
 
             if (type == ID_INC) p5 = pp_math(p3, ID_ADD, p2);
             if (type == ID_DEC) p5 = pp_math(p3, ID_SUB, p2);
+            if (type == ID_DIVSET) p5 = pp_math(p3, ID_DIV, p2);
+            if (type == ID_MULSET) p5 = pp_math(p3, ID_MULT, p2);
             push(scope, pp_set_var(p1, range, p5));
         } else if (V_TYPE(left) == ID_WHERE) {
             /*
@@ -525,6 +531,8 @@ evaluate(Var * n)
 
             if (type == ID_INC) p5 = pp_math(p3, ID_ADD, p2);
             if (type == ID_DEC) p5 = pp_math(p3, ID_SUB, p2);
+            if (type == ID_DIVSET) p5 = pp_math(p3, ID_DIV, p2);
+            if (type == ID_MULSET) p5 = pp_math(p3, ID_MULT, p2);
             push(scope, pp_set_where(p1, where, p5));
         } else if (V_TYPE(left) == ID_DEREF) {
             /*
@@ -546,6 +554,8 @@ evaluate(Var * n)
 
             if (type == ID_INC) p5 = pp_math(p4, ID_ADD, p3);
             if (type == ID_DEC) p5 = pp_math(p4, ID_SUB, p3);
+            if (type == ID_DIVSET) p5 = pp_math(p4, ID_DIV, p3);
+            if (type == ID_MULSET) p5 = pp_math(p4, ID_MULT, p3);
             push(scope, pp_set_struct(p1, p2, p5));
         } else {
             evaluate(left);
@@ -555,6 +565,8 @@ evaluate(Var * n)
 
             if (type == ID_INC) p5 = pp_math(p1, ID_ADD, p2);
             if (type == ID_DEC) p5 = pp_math(p1, ID_SUB, p2);
+            if (type == ID_DIVSET) p5 = pp_math(p1, ID_DIV, p2);
+            if (type == ID_MULSET) p5 = pp_math(p1, ID_MULT, p2);
             push(scope, pp_set_var(p1, NULL, p5));
         }
         break;

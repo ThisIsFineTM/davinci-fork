@@ -159,7 +159,7 @@ pp_math(Var * a, int op, Var * b)
     }
     count = 0;
 	if (math_operable(a,b) == 0) {
-        parse_error("math operation illegal, sizes differ on more than 1 axis");
+        parse_error("math operation illegal, sizes differ on more than 1 axis or an axis is zero");
         return (NULL);
 	}
     /**
@@ -216,6 +216,9 @@ pp_math(Var * a, int op, Var * b)
         case INT:
             DO_RELOP_LOOP(int, u_char, extract_int, (int));
             break;
+        case LONG:
+            DO_RELOP_LOOP(long, u_char, extract_long, (long));
+            break;
         case FLOAT:
             DO_RELOP_LOOP(float, u_char, extract_float, (float));
             break;
@@ -224,7 +227,11 @@ pp_math(Var * a, int op, Var * b)
             break;
         }
     } else if (op == ID_LSHIFT || op == ID_RSHIFT) {
-		if (in_format <= INT) {
+		switch(in_format){
+		case BYTE:
+		case SHORT:
+		case INT:
+		case LONG:
 			switch (V_FORMAT(a)) {
 			case BYTE:
 				DO_SHIFT_LOOP(int, u_char, extract_int, saturate_byte);
@@ -235,8 +242,12 @@ pp_math(Var * a, int op, Var * b)
 			case INT:
 				DO_SHIFT_LOOP(int, int, extract_int, (int));
 				break;
+			case LONG:
+				DO_SHIFT_LOOP(long, long, extract_long, (long));
+				break;
 			}
-		} else {
+			break;
+		default:
 			parse_error("Can only shift ints\n");
 			return(NULL);
 		}
@@ -254,6 +265,9 @@ pp_math(Var * a, int op, Var * b)
             break;
         case INT:
             DO_MATH_LOOP(int, int, extract_int, (int));
+            break;
+        case LONG:
+            DO_MATH_LOOP(long, long, extract_long, (long));
             break;
         case FLOAT:
             DO_MATH_LOOP(float, float, extract_float, (float));
@@ -332,6 +346,10 @@ pp_compare(Var * a, Var * b)
             parse_error("math operation illegal, sizes differ");
             return (0);
         }
+        if (va == 0 || vb == 0) {
+            parse_error("math operation illegal, one or more axes is zero");
+            return (0);
+		}
         if (va != vb) {
             ca *= va;
             cb *= vb;
@@ -372,6 +390,9 @@ pp_compare(Var * a, Var * b)
 		case SHORT:
 		case INT:
 			DO_CMP_LOOP(int, extract_int);
+			break;
+		case LONG:
+			DO_CMP_LOOP(long, extract_long);
 			break;
 		case FLOAT:
 			DO_CMP_LOOP(float, extract_float);
@@ -457,6 +478,9 @@ xpos(size_t i, Var *v, int *x, int *y, int *z)
 int 
 extract_int(const Var * v, const size_t i)
 {
+	int ii;
+	double dd;
+
     switch (V_FORMAT(v)) {
     case BYTE:
         return ((int) ((u_char *) V_DATA(v))[i]);
@@ -464,10 +488,34 @@ extract_int(const Var * v, const size_t i)
         return ((int) ((short *) V_DATA(v))[i]);
     case INT:
         return ((int) ((int *) V_DATA(v))[i]);
+    case LONG:
+        return ((int) ((long *) V_DATA(v))[i]);
     case FLOAT:
         return ((int) ((float *) V_DATA(v))[i]);
     case DOUBLE:
         return ((int) ((double *) V_DATA(v))[i]);
+    }
+    return (0);
+}
+long int 
+extract_long(const Var * v, const size_t i)
+{
+	long int ii;
+	double dd;
+
+    switch (V_FORMAT(v)) {
+    case BYTE:
+        return ((long int) ((u_char *) V_DATA(v))[i]);
+    case SHORT:
+        return ((long int) ((short *) V_DATA(v))[i]);
+    case INT:
+        return ((long int) ((int *) V_DATA(v))[i]);
+    case LONG:
+        return ((long int) ((long *) V_DATA(v))[i]);
+    case FLOAT:
+        return ((long int) ((float *) V_DATA(v))[i]);
+    case DOUBLE:
+        return ((long int) ((double *) V_DATA(v))[i]);
     }
     return (0);
 }
@@ -481,6 +529,8 @@ extract_float(Var * v, size_t i)
         return ((float) ((short *) V_DATA(v))[i]);
     case INT:
         return ((float) ((int *) V_DATA(v))[i]);
+    case LONG:
+        return ((float) ((long *) V_DATA(v))[i]);
     case FLOAT:
         return ((float) ((float *) V_DATA(v))[i]);
     case DOUBLE:
@@ -498,6 +548,8 @@ extract_double(Var * v, size_t i)
         return (((short *) V_DATA(v))[i]);
     case INT:
         return (((int *) V_DATA(v))[i]);
+    case LONG:
+        return (((long *) V_DATA(v))[i]);
     case FLOAT:
         return (((float *) V_DATA(v))[i]);
     case DOUBLE:
@@ -517,7 +569,10 @@ math_operable(Var *a, Var *b)
         va = V_SIZE(a)[orders[V_ORDER(a)][i]];
         vb = V_SIZE(b)[orders[V_ORDER(b)][i]];
         if (va != 1 && vb != 1 && va != vb) {
-			return(0);
+            return(0);
+        }
+        if (va == 0 || vb == 0) {
+            return(0);
         }
         if (va != vb) {
             ca *= va;
@@ -525,7 +580,7 @@ math_operable(Var *a, Var *b)
         }
     }
     if (ca != 1 && cb != 1) {
-		return(0);
+        return(0);
     }
-	return(1);
+    return(1);
 }

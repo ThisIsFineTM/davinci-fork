@@ -61,6 +61,7 @@ struct _vfuncptr vfunclist[] = {
   { "byte",       ff_conv, (void *)BYTE, NULL},
   { "short",      ff_conv, (void *)SHORT, NULL},
   { "int",        ff_conv, (void *)INT, NULL},
+  { "long",       ff_conv, (void *)LONG, NULL},
   { "float",      ff_conv, (void *)FLOAT, NULL},
   { "double",     ff_conv, (void *)DOUBLE, NULL},
 

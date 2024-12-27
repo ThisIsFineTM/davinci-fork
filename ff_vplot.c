@@ -1438,7 +1438,8 @@ int plot_chopper(Var **av, int start_ct, int end_ct, int Onum, char *CommandBuff
               break;
           	  case FLOAT:
           	  case DOUBLE:
-          		  fprintf(fp, "%g\t %g\n", x[k], yval); //Using %f here creates the stair case error. %g creates a smooth curve
+          		  //fprintf(fp, "%g\t %g\n", x[k], yval); //Using %f here creates the stair case error. %g creates a smooth curve
+          		  fprintf(fp, "%23.13f\t %23.13f\n", x[k], yval); //Using %f here creates the stair case error. %g creates a smooth curve
           }
 
 	    } else {

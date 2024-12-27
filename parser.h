@@ -168,7 +168,7 @@ struct _var {
 
 #define V_DATA(v)	V_SYM(v)->data		/* pointer to data */
 #define V_INT(v)	(*((int *)V_DATA(v)))	/* derefernce as a single int */
-/* #define V_INT64(v)	(*((int64 *)V_DATA(v)))	/ * derefernce as a single int64 */
+#define V_LONG(v)	(*((long *)V_DATA(v)))	/* derefernce as a single long int (64-bit) */
 #define V_FLOAT(v)	(*((float *)V_DATA(v)))	/* derefernce as a single float */
 #define V_DOUBLE(v)	(*((double *)V_DATA(v)))	/* derefernce as a single dbl */
 #define V_FORMAT(v)	V_SYM(v)->format
@@ -290,12 +290,13 @@ enum {
 #define FLOAT		4
 #define VAX_FLOAT	5
 #define VAX_INTEGER 6
-#define INT64       7
+#define LONG        7
 #define DOUBLE		8
 #define USHORT      9 // drd Bug 2208 Loading a particular hdf5 file kills davinci
+#define UINT       10 
 
 // drd Bug 2208 Loading a particular hdf5 file kills davinci
-#define NBYTES(a)	((a) == INT ? 4 : ((a) == USHORT ? 2 : ((a) == INT64 ? 8 : ((a) == VAX_FLOAT ? 4 : ((a) == VAX_INTEGER ? 2 : (a))))))
+#define NBYTES(a)	(((a) == INT || (a) == UINT) ? 4 : ((a) == USHORT ? 2 : ((a) == LONG  ? 8 : ((a) == VAX_FLOAT ? 4 : ((a) == VAX_INTEGER ? 2 : (a))))))
 
 /**
  ** Data axis order
@@ -324,6 +325,7 @@ enum {
 #define saturate_byte(v)	saturate(v,0,255)
 #define saturate_short(v)	saturate(v,(MINSHORT),(MAXSHORT))
 #define saturate_int(v)		saturate(v,(MININT), (MAXINT))
+#define saturate_long(v)		saturate(v,(MINLONG), (MAXLONG))
 #define saturate_float(v)	v
 #define saturate_double(v)	v
 

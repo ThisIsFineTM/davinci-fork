@@ -136,6 +136,7 @@ void xpos(size_t i, Var *v, int *x, int *y, int *z);
 extern "C" {
 #endif
 int extract_int (const Var * v, const size_t i);
+long int extract_long (const Var * v, const size_t i);
 float extract_float (Var * v, size_t i);
 double extract_double (Var * v, size_t i);
 #ifdef __cplusplus
@@ -508,6 +509,7 @@ Var *ff_equals(vfuncptr func, Var *arg);
 extern "C" {
 #endif
   Var * newInt(int i);
+  Var * newLong(long l);
   Var * newFloat(float f);
   Var * newDouble(double f);
 #ifdef __cplusplus
