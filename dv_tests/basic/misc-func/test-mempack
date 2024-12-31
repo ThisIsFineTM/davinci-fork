@@ -4,12 +4,12 @@
 # original data set
 
 # Remove packed file
-syscall("ls /tmp/packed.bin && rm /tmp/packed.bin")
+syscall("ls /tmp/packed.bin 2>/dev/null && rm /tmp/packed.bin 2>/dev/null")
 
 data = create(4, 100, 1)
 pack(data, "u4", filename="/tmp/packed.bin", col_names="sma_label")
 
-exists = syscall("ls /tmp/packed.bin")
+exists = syscall("ls /tmp/packed.bin 2>/dev/null")
 if (hasvalue(exists) == 0) {
     exit(1);
 }
