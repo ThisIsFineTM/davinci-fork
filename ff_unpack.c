@@ -1500,6 +1500,7 @@ static int test_signed_short(data* the_data, int rows, int columns)
 }
 
 
+// TODO implement packing a single object without having to first put it in a struct
 // ********************************************* Begin Pack Implementation Functions **************************************************** //
 // JNN:
 // ff_pack(), inverse of ff_unpack().
@@ -1525,7 +1526,7 @@ ff_pack(vfuncptr func, Var* arg)
 	alist[4] = make_alist(ARG_COUNT,     INT,       NULL, &count);
 	alist[5] = make_alist(ARG_COL_NAMES, ID_UNK,    NULL, &column_names);
 	alist[6] = make_alist(ARG_FORCE,     INT,       NULL, &force);
-	alist[8].name = NULL;
+	alist[7].name = NULL;
 
 	// TODO add truncate parameter to truncate at the end of current write
 	// TODO ad reading of data record before pack_row to keep skipped areas intact
