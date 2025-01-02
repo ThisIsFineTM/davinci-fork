@@ -3,7 +3,7 @@ system("ulimit -Sc unlimited")
 a = load("../../data/20170925T042136S764_ote_L0_V001.hdf")
 a = load("../../data/20170925T042136S764_ote_L0_V001.hdf")
 a = load("../../data/20170925T042136S764_ote_L0_V001.hdf")
-b = syscall("ls core.*")
+b = syscall("ls core.* 2>/dev/null")
 if(hasvalue(b)){
 	system("ulimit -Sc 0")
 	syscall("rm -f core.*")
