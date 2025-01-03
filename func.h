@@ -598,6 +598,7 @@ void dump_version();
 double my_round(double);
 int my_isnan(double d);
 int my_isinf(double d);
+int file_exists(const char * filename);
 
 Var * ff_binary_op(const char *name, Var *a, Var *b,
                    double (*)(double, double), int);
