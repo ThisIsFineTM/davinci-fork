@@ -2045,7 +2045,7 @@ convert_to_ext_fmt(char *from, int ffmt, char *to, int tfmt, int tolen){
         case INT:       sprintf(str,"%d",si); break;
         case FLOAT:
         case DOUBLE:    sprintf(str,"%g",d); break;
-        case ID_STRING: sprintf(str,"%.*s",tolen,from); break;
+        case ID_STRING: snprintf(str,tolen,"%.*s",tolen,from); break;
         default:        return 0;
         }
     }
