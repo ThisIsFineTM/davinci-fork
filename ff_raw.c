@@ -18,8 +18,8 @@ ff_raw(vfuncptr func, Var * arg)
 
 	const char *orgs[] = { "bil", "bip", "bsq" ,NULL};
 	const char *formats[] = { 
-		"byte", "msb_short", "msb_int", "msb_float", "msb_double" ,
-		        "lsb_short", "lsb_int", "lsb_float", "lsb_double" , NULL
+		"byte", "msb_short", "msb_int", "msb_long", "msb_float", "msb_double" ,
+		        "lsb_short", "lsb_int", "lsb_long", "lsb_float", "lsb_double" , NULL
 		};
 
 	Alist alist[11];
@@ -71,6 +71,12 @@ ff_raw(vfuncptr func, Var * arg)
 	} else if (!strcmp(format, "lsb_int")) {
 		h.eformat = iom_LSB_INT_4;
 		h.format = iom_INT;
+	} else if (!strcmp(format, "msb_long")) {
+		h.eformat = iom_MSB_INT_8;
+		h.format = iom_LONG;
+	} else if (!strcmp(format, "lsb_long")) {
+		h.eformat = iom_LSB_INT_8;
+		h.format = iom_LONG;
 	} else if (!strcmp(format, "msb_float")) {
 		h.eformat = iom_MSB_IEEE_REAL_4;
 		h.format = iom_FLOAT;

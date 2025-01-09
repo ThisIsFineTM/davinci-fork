@@ -2392,8 +2392,8 @@ Davinci supports the following matrix functions:
 
  ORG must be one of "bil", "bip", "bsq".
  FORMAT must be one of: "byte", 
-            "msb_short", "msb_int", "msb_float", "msb_double" , 
-            "lsb_short", "lsb_int", "lsb_float", "lsb_double".
+            "msb_short", "msb_int", "msb_long", "msb_float", "msb_double" , 
+            "lsb_short", "lsb_int", "lsb_long", "lsb_float", "lsb_double".
 
  The header value specifies the size, in bytes, of any header to be skipped.
 

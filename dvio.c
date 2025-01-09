@@ -123,6 +123,7 @@ ihfmt2vfmt(int ifmt)
     case iom_BYTE:   vfmt = BYTE;   break;
     case iom_SHORT:  vfmt = SHORT;  break;
     case iom_INT:    vfmt = INT;    break;
+    case iom_LONG:   vfmt = LONG;   break;
     case iom_FLOAT:  vfmt = FLOAT;  break;
     case iom_DOUBLE: vfmt = DOUBLE; break;
         /* VAX_INT & VAX_FLOAT are deprecated */
@@ -140,6 +141,7 @@ vfmt2ihfmt(int vfmt)
     case BYTE:   ifmt = iom_BYTE;   break;
     case SHORT:  ifmt = iom_SHORT;  break;
     case INT:    ifmt = iom_INT;    break;
+    case LONG:   ifmt = iom_LONG;   break;
     case FLOAT:  ifmt = iom_FLOAT;  break;
     case DOUBLE: ifmt = iom_DOUBLE; break;
     }
