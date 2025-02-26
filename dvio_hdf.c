@@ -111,6 +111,7 @@ WriteHDF5(hid_t parent, char *name, Var *v, int old_hdf)
         case SHORT: datatype = H5Tcopy(H5T_STD_I16BE); break;
         case USHORT: datatype = H5Tcopy(H5T_STD_U16BE); break; // drd Bug 2208 Loading a particular hdf5 file kills davinci
         case INT:   datatype = H5Tcopy(H5T_STD_I32BE); break;
+        case LONG:   datatype = H5Tcopy(H5T_STD_I64BE); break;
         case FLOAT: datatype = H5Tcopy(H5T_IEEE_F32BE); break;
         case DOUBLE: datatype = H5Tcopy(H5T_IEEE_F64BE); break;
         }
@@ -455,19 +456,19 @@ group_iter(hid_t parent, const char *name, void *iter_data)
             }
 			else if (type == UINT) {
             	int i;
-				databuf = (char *)realloc(databuf, dsize*NBYTES(DOUBLE));
+				databuf = (char *)realloc(databuf, dsize*NBYTES(LONG));
             	for(i = dsize-1; i >= 0; i--) {
-            		((double*)databuf)[i] = ((unsigned int *)databuf)[i];
+            		((long*)databuf)[i] = ((unsigned int *)databuf)[i];
             	}
-            	type = DOUBLE; // TODO change to LONG?
+            	type = LONG;
 			}
 			else if (type == LONG) {
             	int i;
-				databuf = (char *)realloc(databuf, dsize*NBYTES(DOUBLE));
+				databuf = (char *)realloc(databuf, dsize*NBYTES(LONG));
             	for(i = dsize-1; i >= 0; i--) {
-            		((double*)databuf)[i] = (long long)((unsigned short *)databuf)[i];
+            		((long*)databuf)[i] = (long)((long *)databuf)[i];
             	}
-            	type = DOUBLE; // TODO change to LONG?
+            	type = LONG;
 			}
 
 			if (((dv_h5_group_iter_data *)iter_data)->dim_handling == DV_H5_DIM_OLD_HANDLING){
