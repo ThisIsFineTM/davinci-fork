@@ -26,8 +26,10 @@
 #define STRING				'a'
 #define SIGNED_MSB_INT		'I'
 #define UNSIGNED_MSB_INT	'U'
+#define SIGNED_MSB_LONG 	'L'
 #define SIGNED_LSB_INT		'i'
 #define UNSIGNED_LSB_INT	'u'
+#define SIGNED_LSB_LONG	    'l'
 
 #define LSB_REAL			'r'
 #define MSB_REAL			'R'
@@ -217,10 +219,14 @@ static int convert_types(data* thedata, int num_items, int rows)
 		{
 			case SIGNED_LSB_INT:
 			case SIGNED_MSB_INT:
-				if( thedata[i].numbytes == 2 )
-					thedata[i].type = SHORT;
-				else
-					thedata[i].type = INT;
+			case SIGNED_LSB_LONG:
+			case SIGNED_MSB_LONG:
+				switch(thedata[i].numbytes){
+				case 2: thedata[i].type = SHORT; break;
+				default:
+				case 4: thedata[i].type = INT; break;
+				case 8: thedata[i].type = LONG; break;
+				}
 				break;
 
 			case UNSIGNED_LSB_INT:
@@ -558,8 +564,8 @@ static int validate_template(unpack_digest* input)
 			case UNSIGNED_MSB_INT:
 			case SIGNED_LSB_INT:
 			case UNSIGNED_LSB_INT:
-				if( input->attr[i].bytesize < 1 || input->attr[i].bytesize > 4 ) {
-					parse_error("Invalid bytesize (%d) for column %d of type %c\nValid values are 1-4", 
+				if( input->attr[i].bytesize < 1 || input->attr[i].bytesize > 8 ) {
+					parse_error("Invalid bytesize (%d) for column %d of type %c\nValid values are 1,2,3,4 and 8", 
 								input->attr[i].bytesize, i+1, input->attr[i].type);
 					return 0;
 				}
@@ -1002,7 +1008,11 @@ static int print_data(data* the_data, unpack_digest* input)
 
 					case SIGNED_MSB_INT:
 					case SIGNED_LSB_INT:
-						if(bytesize == 4) {
+						if(bytesize == 8) {
+							memcpy(&tempint, &the_data[j].array[(i*columns+k)*8], 8);
+							printf("%ld\t",tempint);
+						}
+						else if(bytesize == 4) {
 							memcpy(&tempint, &the_data[j].array[(i*columns+k)*4], 4);
 							printf("%d\t",tempint);
 						}
@@ -1019,7 +1029,11 @@ static int print_data(data* the_data, unpack_digest* input)
 
 					case UNSIGNED_MSB_INT:
 					case UNSIGNED_LSB_INT:
-						if(bytesize == 4) {
+						if(bytesize == 8) {
+							memcpy(&utempint, &the_data[j].array[(i*columns+k)*8], 8);
+							printf("%lu\t",utempint);
+						}
+						else if(bytesize == 4) {
 							memcpy(&utempint, &the_data[j].array[(i*columns+k)*4], 4);
 							printf("%u\t",utempint);
 						}
@@ -1051,8 +1065,8 @@ static int print_data(data* the_data, unpack_digest* input)
 */
 static int read_data(byte* buffer, data *the_data, unpack_digest* input, FILE* file, int row) 
 {
-	int tempint = 0;
-	unsigned int utempint = 0;
+	long tempint = 0;
+	unsigned long utempint = 0;
 
 	byte* mybyte = NULL;
 	byte* loc = NULL;
@@ -1108,25 +1122,25 @@ static int read_data(byte* buffer, data *the_data, unpack_digest* input, FILE* f
 				#ifdef WORDS_BIGENDIAN	
 					if(letter == SIGNED_LSB_INT) {
 						for(i=0;i<numbytes;i++)
-							mybyte[3-(4-numbytes)-i] = buf[i];
-						tempint = tempint >> ((4-numbytes)*8);
+							mybyte[(sizeof(tempint)-1)-(sizeof(tempint)-numbytes)-i] = buf[i];
+						tempint = tempint >> ((sizeof(tempint)-numbytes)*8);
 					} else {
 						for(i=0;i<numbytes;i++)
 							mybyte[i] = buf[i];	
-						tempint = tempint >> ((4-numbytes)*8);
+						tempint = tempint >> ((sizeof(tempint)-numbytes)*8);
 					}
 					
-					memcpy(loc, &mybyte[4-al_bytes], al_bytes);
+					memcpy(loc, &mybyte[sizeof(tempint)-al_bytes], al_bytes);
 
 				#else
 					if(letter == SIGNED_MSB_INT) {
 						for(i=0;i<numbytes;i++)
-							mybyte[3-i] = buf[i];
-						tempint = tempint >> ((4-numbytes)*8);
+							mybyte[(sizeof(tempint)-1)-i] = buf[i];
+						tempint = tempint >> ((sizeof(tempint)-numbytes)*8);
 					} else {
 						for(i=0;i<numbytes;i++)
-							mybyte[3-(numbytes-1)+i] = buf[i];	
-						tempint = tempint >> ((4-numbytes)*8);
+							mybyte[(sizeof(tempint)-1)-(numbytes-1)+i] = buf[i];	
+						tempint = tempint >> ((sizeof(tempint)-numbytes)*8);
 					}
 					memcpy(loc, mybyte, al_bytes);
 
@@ -1319,7 +1333,7 @@ static int read_mem(byte* buffer, data* unpacked, unpack_digest* digest, int row
 	and signed shorts and ints.  So this checks and possibly converts the following:
 		signed bytes 	->		shorts (required conversion)
 		unsigned shorts	->		ints
-		unsigned ints	->		doubles (floats have inadequate precision)
+		unsigned ints	->		longs  (required conversion)
 */
 
 static int upgrade_types(data* the_data, unpack_digest* input)
@@ -1369,7 +1383,7 @@ static int upgrade_types(data* the_data, unpack_digest* input)
 						if( !resize_array(&the_data[i], rows, columns, 2) )
 							return 0;
 
-						the_data[i].type = LSB_DOUBLE;
+						the_data[i].type = SIGNED_LSB_LONG;
 
 					} else {
 						the_data[i].type = SIGNED_LSB_INT;
@@ -2015,6 +2029,8 @@ convert_to_ext_fmt(char *from, int ffmt, char *to, int tfmt, int tolen){
     unsigned short us;
     char sc;
     unsigned char uc;
+	long sl;
+	unsigned long ul;
     float f;
     double d;
     int big = 0;
@@ -2022,27 +2038,31 @@ convert_to_ext_fmt(char *from, int ffmt, char *to, int tfmt, int tolen){
 
     // convert from type to large internal numeric types
     switch(ffmt){
-    case BYTE:      ui = *(unsigned char *)from; si = (int         )ui; d  = (double)ui; break;
-    case SHORT:     si = *(short         *)from; ui = (unsigned int)si; d  = (double)si; break;
-    case INT:       si = *(int           *)from; ui = (unsigned int)si; d  = (double)si; break;
-    case FLOAT:     d  = *(float         *)from; ui = (unsigned int)d;  si = (int   )d;  break;
-    case DOUBLE:    d  = *(double        *)from; ui = (unsigned int)d;  si = (int   )d;  break;
-    case ID_STRING: d  = atof(from); ui = strtoul(from,NULL,10); si = atoi(from);  break;
+    case BYTE:      ul = *(unsigned char *)from; sl = (int         )ul;  d  = (double)ul;  break;
+    case SHORT:     sl = *(short         *)from; ul = (unsigned int)sl;  d  = (double)sl;  break;
+    case INT:       sl = *(int           *)from; ul = (unsigned int)sl;  d  = (double)sl;  break;
+    case LONG:      sl = *(long          *)from; ul = (unsigned long)sl; d  = (double)sl;  break;
+    case FLOAT:     d  = *(float         *)from; ul = (unsigned long)d;  sl = (long   )d;  break;
+    case DOUBLE:    d  = *(double        *)from; ul = (unsigned long)d;  sl = (long   )d;  break;
+    case ID_STRING: d  = atof(from); ul = strtoul(from,NULL,10); sl = strtol(from,NULL,10);  break;
     default: return 0;
     }
 
     // add conversions for other numeric types
-    us = (unsigned short)ui;
-    ss = (short         )si;
-    uc = (unsigned char )ui;
-    sc = (char          )si;
+    ui = (unsigned int  )ul;
+    si = (int           )sl;
+    us = (unsigned short)ul;
+    ss = (short         )sl;
+    uc = (unsigned char )ul;
+    sc = (char          )sl;
     f  = (float         )d;
 
     if (tfmt == STRING){
         switch(ffmt){
-        case BYTE:      sprintf(str,"%u",ui); break;
+        case BYTE:      sprintf(str,"%lu",ul); break;
         case SHORT:
-        case INT:       sprintf(str,"%d",si); break;
+        case INT:
+        case LONG:      sprintf(str,"%ld",sl); break;
         case FLOAT:
         case DOUBLE:    sprintf(str,"%g",d); break;
         case ID_STRING: snprintf(str,tolen,"%.*s",tolen,from); break;
@@ -2068,6 +2088,7 @@ convert_to_ext_fmt(char *from, int ffmt, char *to, int tfmt, int tolen){
         case 1:      copy(&sc, to, sizeof(sc), big^0); break;
         case 2:      copy(&ss, to, sizeof(ss), big^0); break;
         case 4:      copy(&si, to, sizeof(si), big^0); break;
+        case 8:      copy(&sl, to, sizeof(sl), big^0); break;
         default:     return 0;
         }
         break;
@@ -2076,6 +2097,7 @@ convert_to_ext_fmt(char *from, int ffmt, char *to, int tfmt, int tolen){
         case 1:      copy(&sc, to, sizeof(sc), big^1); break;
         case 2:      copy(&ss, to, sizeof(ss), big^1); break;
         case 4:      copy(&si, to, sizeof(si), big^1); break;
+        case 8:      copy(&sl, to, sizeof(sl), big^1); break;
         default:     return 0;
         }
         break;
@@ -2084,6 +2106,7 @@ convert_to_ext_fmt(char *from, int ffmt, char *to, int tfmt, int tolen){
         case 1:      copy(&uc, to, sizeof(uc), big^0); break;
         case 2:      copy(&us, to, sizeof(us), big^0); break;
         case 4:      copy(&ui, to, sizeof(ui), big^0); break;
+        case 8:      copy(&ul, to, sizeof(ul), big^0); break;
         default:     return 0;
         }
         break;
@@ -2092,6 +2115,7 @@ convert_to_ext_fmt(char *from, int ffmt, char *to, int tfmt, int tolen){
         case 1:      copy(&uc, to, sizeof(uc), big^1); break;
         case 2:      copy(&us, to, sizeof(us), big^1); break;
         case 4:      copy(&ui, to, sizeof(ui), big^1); break;
+        case 8:      copy(&ul, to, sizeof(ul), big^1); break;
         default:     return 0;
         }
         break;

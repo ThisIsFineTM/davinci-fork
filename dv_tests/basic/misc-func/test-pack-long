@@ -1,0 +1,14 @@
+#test the pack function
+#remove existing foo.bin
+syscall("rm -f /tmp/foo.bin")
+
+c={b=create(1000,2,1,bsq,long,start=long(2)^32)}; pack(c,"i8*1000","/tmp/foo.bin",col_names="b",force=1)
+e=unpack("i8*1000","/tmp/foo.bin",col_names="b")
+
+if(hasvalue(e)){
+	if (max(abs(c.b-e.b)) == 0){
+		syscall("rm -f /tmp/foo.bin")
+		exit(0)
+	}
+}
+exit(1) #failure
