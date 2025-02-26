@@ -1,8 +1,12 @@
-char *version = "@(#) daVinci Version #3.00";
+char *version = "@(#) daVinci Version #3.01";
 
 #include "build.h"
 
 /*
+  Version 3.01: Wed Feb 26 13:17:44 MST 2025
+  * Added handling of LONG data type in pack/unpack, RAW and HDF I/O
+  * Bug fix in pack when output length is shorter than the input string
+  
   Version 3.00: Fri Dec 27 08:54:38 MST 2024
   * Added support for LONG ints.
   * Injected LONG int data type in basic operations
