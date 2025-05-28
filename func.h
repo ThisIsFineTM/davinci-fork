@@ -92,6 +92,8 @@ Var * pp_shell(char *cmd);
 void pp_print_struct(Var *v, int indent, int depth);
 int pp_compare(Var *a, Var *b);
 
+void dump_var(Var *v, int indent, int limit);
+
 #ifdef BUILD_MODULE_SUPPORT
 /* Modules related functions */
 void pp_print_module_var(Var *mv);
@@ -104,6 +106,8 @@ Var *ff_list_dv_modules(vfuncptr func, Var *arg);
 Var * ff_insmod(struct _vfuncptr *, Var *);
 Var * ff_rmmod(struct _vfuncptr *, Var *);
 Var * ff_lsmod(struct _vfuncptr *, Var *);
+int unload_dv_module(char *module_name);
+void del_module(Var *mv);
 #endif /* BUILD_MODULE_SUPPORT */
 
 Var *V_DUP (Var *);
@@ -117,6 +121,8 @@ Var *eval (Var *);
 Var * get_global_sym(char *);
 Var * put_global_sym(Var *);
 
+/* globals.c */
+void quit(int);
 
 /* rpos.c */
 size_t __BSQ2BSQ (Var * s1, Var * s2, size_t i);
@@ -154,9 +160,17 @@ int is_file (char *name);
 /* error.c */
 #ifdef __cplusplus
 extern "C" void parse_error(const char *, ...);
+extern "C" void parse_error2(const char *fmt, ...);
 #else
 void parse_error(const char *, ...);
+void parse_error2(const char *fmt, ...);
 #endif
+
+/* scope.c */
+void mem_free(Scope *scope);
+
+/* dvio.c */
+void dv_set_iom_verbosity();
 
 /* reserved.c */
 int is_reserved_var (char *);
@@ -461,7 +475,7 @@ int parse_args(vfuncptr func, Var *args, Alist *alist);
 int make_args(int *ac, Var ***av, vfuncptr func, Var *args);
 void print_history(int i);
 
-/* void save_ufunc(char *filename); */
+void save_ufunc(char *filename);
 void vax_ieee_r(float *from, float *to);
 
 #ifndef HAVE_STRNDUP
@@ -618,5 +632,7 @@ int math_operable(Var *a, Var *b);
 int compare_struct(Var *a, Var *b);
 int get_struct_names(const Var *v, char ***names, const char *prefix);
 Var *ff_create_text(vfuncptr func, Var * arg);
+
+void insert_struct(Var *a, int pos, char *name, Var *data);
 
 #endif

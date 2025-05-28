@@ -250,4 +250,6 @@ typedef char *cptr;
 
 #define ListElement(a, b, c)    ((a*)(b)->ptr)[c]
 
+IFORMAT eformat_to_iformat(EFORMAT e);
+
 #endif /* _HEADER_H */

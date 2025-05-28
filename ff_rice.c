@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "rice.h"
 
 Var *
 ff_rice(vfuncptr func, Var * arg)

@@ -519,7 +519,7 @@ Narray_free(Narray *a, Narray_FuncPtr fptr)
   int count = Darray_count(a->data);
   Nnode *n;
 
-  avl_destroy(a->tree, avl_free_func);
+  avl_destroy(a->tree, (avl_node_func)avl_free_func);
 
   for (i = 0 ; i < count ; i++) {
     Darray_get(a->data, i, (void **)&n);

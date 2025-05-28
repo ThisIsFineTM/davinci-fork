@@ -118,7 +118,8 @@ fix_name(const char *input_name, int locase)
   len =  strlen(name);
   if (len < 1){
     name = (char *)realloc(name, strlen(invalid_pfx)+12);
-    return (sprintf(name, "%s_%d", invalid_pfx, ++invalid_id));
+    sprintf(name, "%s_%d", invalid_pfx, ++invalid_id);
+    return (name);
   }
 
   for(i=0; i<len; i++){

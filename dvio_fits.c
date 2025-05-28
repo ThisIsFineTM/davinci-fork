@@ -1292,8 +1292,8 @@ int WriteSingleStructure(fitsfile *fptr, Var *obj, int index) {
 	Var *element = NULL, *d;
 	static Var *lastVar = NULL;
 	int i;
-	static wroteDataItem = 0;
-	static headerOnly = 0;
+	static int wroteDataItem = 0;
+	static int headerOnly = 0;
 	int count;
 	char *obj_name;
 	int has_data_subel = 0;
@@ -1364,13 +1364,13 @@ int WriteSingleStructure(fitsfile *fptr, Var *obj, int index) {
 		}
 		fits_get_num_hdus(fptr, &numObjects, &hduStatus); // drd how many in there?
 		sprintf(msg," number of  HDU's %d", numObjects);
-		QUERY_FITS_ERROR(hduStatus,msg,NULL);
+		QUERY_FITS_ERROR(hduStatus,msg,0);
 
 		if ((numObjects > 1) && (lastVar != NULL) && (headerOnly == 1) && (wroteDataItem == 1) ) { // Fix up the primary header, get stuff not automatically put in
 			headerOnly = 0;
 			fits_movabs_hdu(fptr, numObjects-1, &hduType, &hduStatus);
 			sprintf(msg," moving to HDU index %d", index);
-			QUERY_FITS_ERROR(hduStatus,msg,NULL);
+			QUERY_FITS_ERROR(hduStatus,msg,0);
 			count = get_struct_count(lastVar);
 			for (i = 0; i < count; i++) {
 				get_struct_element(lastVar, i, &obj_name, &element);

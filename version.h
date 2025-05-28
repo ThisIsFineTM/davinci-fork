@@ -1,8 +1,12 @@
-char *version = "@(#) daVinci Version #3.01";
+char *version = "@(#) daVinci Version #3.02";
 
 #include "build.h"
 
 /*
+  Version 3.02: Wed May 28 14:33:20 MST 2025
+  * Minor fixes for succussful build on MacOS.
+  * Also made changes to davinci_build.
+
   Version 3.01: Wed Feb 26 13:17:44 MST 2025
   * Added handling of LONG data type in pack/unpack, RAW and HDF I/O
   * Bug fix in pack when output length is shorter than the input string

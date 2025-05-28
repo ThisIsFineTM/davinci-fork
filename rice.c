@@ -1,11 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
-
-#define ushort unsigned short
-#define MAX_BUF_LEN 4096
-
-#define uchar  unsigned char
+#include "rice.h"
 
 /*
 ** These treat the msb bit as bit #1
@@ -15,20 +11,6 @@
 #define test_bit(w,n)           (((w) & (1 << (7-(n)))) != 0)
 
 /* int test_bit(ushort w, int n) { return((((w) & (1 << (7-n))) != 0)); }  */
-
-int rice_fs(ushort *in, int npts, uchar *out, int start);
-void write_zeros(uchar *buf, int len, int x);
-void write_bit(uchar *buf, int pos, int value);
-int rice_pack(ushort *in, int npts, int bits, uchar *out, int start);
-int delta_transform(ushort *in, int npts, ushort *out);
-void delta_transform_inverse(ushort *in, int npts, short *out);
-
-int rice_code(ushort *, int, uchar *, int);
-int rice_split(ushort *, int, int, uchar *, int);
-int rice_uncode(uchar *, int, ushort *, int);
-int rice_unfs(uchar *, int, ushort *, int);
-int rice_unpack(uchar *, int, int, ushort *, int);
-int rice_unsplit(uchar *, int, int, int, short *, int);
 
 void write_bit(uchar *buf, int pos, int value)
 {

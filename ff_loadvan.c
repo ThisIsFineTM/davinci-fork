@@ -23,6 +23,7 @@
 #include <ctype.h>
 #include "parser.h"
 #include "system.h"
+#include "iomedley.h"
 
 typedef unsigned char uchar;
 

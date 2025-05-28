@@ -21,6 +21,7 @@
 #define FILE_PREFIX "file:///"
 
 
+int  url_create_file(const char * filename, const char * url);
 
 extern char *make_temp_file_path();
 

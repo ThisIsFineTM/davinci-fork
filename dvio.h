@@ -107,4 +107,6 @@ char *dv_locate_file(const char *fname);
 */
 void dv_set_iom_verbosity();
 
+int isIsis3(FILE *fp);
+
 #endif /* _DVIO_H_ */

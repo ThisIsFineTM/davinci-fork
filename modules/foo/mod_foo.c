@@ -17,6 +17,7 @@ static dvModuleInitStuff is = {
   NULL, 0
 };
 
+int
 dv_module_init(
     const char *name,
     dvModuleInitStuff *init_stuff

@@ -309,7 +309,7 @@ ff_destripe(vfuncptr f, Var *args)
     // Check arguments
     if (detectors <= 0 || obj == NULL)
     {
-	    print_detectors_usage();
+	    print_destripe_usage();
 	    return(NULL);
     }
 
