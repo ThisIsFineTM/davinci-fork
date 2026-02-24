@@ -25,14 +25,29 @@ ff_atoi(vfuncptr func, Var *arg)
     }
 
     if (V_TYPE(v) == ID_STRING){
-		return(newInt(strtod(V_STRING(v), NULL)));
+		if (!strcmp(func->name, "atol")) {
+			return(newLong(strtod(V_STRING(v), NULL)));
+		}
+		else {
+			return(newInt(strtod(V_STRING(v), NULL)));
+		}
     } else {
-        int l;
-        int *data = (int *)calloc(V_TEXT(v).Row, sizeof(int));
-        for (l=0;l<V_TEXT(v).Row;l++){
-            data[l]=strtod(V_TEXT(v).text[l],NULL);
-        }
-		return(newVal(BSQ, 1, l, 1, INT, data));
+		if (!strcmp(func->name, "atol")) {
+			int l;
+			long *data = (long *)calloc(V_TEXT(v).Row, sizeof(long));
+			for (l=0;l<V_TEXT(v).Row;l++){
+				data[l]=strtod(V_TEXT(v).text[l],NULL);
+			}
+			return(newVal(BSQ, 1, l, 1, LONG, data));
+		}
+		else {
+			int l;
+			int *data = (int *)calloc(V_TEXT(v).Row, sizeof(int));
+			for (l=0;l<V_TEXT(v).Row;l++){
+				data[l]=strtod(V_TEXT(v).text[l],NULL);
+			}
+			return(newVal(BSQ, 1, l, 1, INT, data));
+		}
     }
 }
 
