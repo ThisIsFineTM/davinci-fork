@@ -1,8 +1,13 @@
-char *version = "@(#) daVinci Version #3.02";
+char *version = "@(#) daVinci Version #3.03";
 
 #include "build.h"
 
 /*
+  Version 3.03: Tue Nov  3 12:20:55 PM MST 2026
+  * Bug fixes in the hdf reader when reading large datasets that caused SEGV.
+  * Added handling of signed 8-bit integer values from externally generated files.
+  * hdf reader now frees temporary memory allocated during TEXT reading from davinci generated files.
+
   Version 3.02: Wed May 28 14:33:20 MST 2025
   * Minor fixes for succussful build on MacOS.
   * Also made changes to davinci_build.
