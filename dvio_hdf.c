@@ -1,4 +1,5 @@
 #include "parser.h"
+#include <stdlib.h>
 #include <sys/stat.h>
 #include "endian_norm.h"
 
@@ -304,9 +305,9 @@ group_iter(hid_t parent, const char *name, void *iter_data)
 {
     H5G_stat_t buf;
     hid_t child, dataset, dataspace, datatype, attr;
-    int type, size[3],  dsize, i;
+    int type, size[3],  i;
     int var_type;
-    hsize_t datasize[3], maxsize[3];
+    hsize_t datasize[3], maxsize[3], dsize;
     int ndims = 0;
     H5T_class_t classtype;
     Var *v = NULL;
@@ -349,8 +350,10 @@ group_iter(hid_t parent, const char *name, void *iter_data)
         classtype=(H5Tget_class(datatype));
 
         if (classtype==H5T_INTEGER){
-            if (H5Tequal(datatype , H5T_STD_U8BE) || H5Tequal(datatype, H5T_STD_U8LE) || H5Tequal(datatype, H5T_NATIVE_UCHAR)) 
+            if (H5Tequal(datatype , H5T_STD_U8BE) || H5Tequal(datatype, H5T_STD_U8LE) || H5Tequal(datatype, H5T_NATIVE_UCHAR))
                 type = BYTE;
+            else if (H5Tequal(datatype , H5T_STD_I8BE) || H5Tequal(datatype, H5T_STD_I8LE) || H5Tequal(datatype, H5T_NATIVE_SCHAR))
+                type = SHORT;
             else if (H5Tequal(datatype , H5T_STD_I16BE) || H5Tequal(datatype , H5T_STD_I16LE) || H5Tequal(datatype, H5T_NATIVE_SHORT))
                 type = SHORT;
             else if (H5Tequal(datatype , H5T_STD_U16BE) || H5Tequal(datatype , H5T_STD_U16LE)) // drd Bug 2208 Loading a particular hdf5 file kills davinci
@@ -361,17 +364,24 @@ group_iter(hid_t parent, const char *name, void *iter_data)
                 type = UINT;
             else if (H5Tequal(datatype , H5T_STD_I64BE) || H5Tequal(datatype , H5T_STD_I64LE) || H5Tequal(datatype, H5T_NATIVE_LLONG))   
                 type = LONG;
+			else
+				parse_error("Unhandled classtype %d for \"%s\"\n", classtype, name);
         }
         else if (classtype==H5T_FLOAT){
             if (H5Tequal(datatype , H5T_IEEE_F32BE) || H5Tequal(datatype , H5T_IEEE_F32LE) || H5Tequal(datatype, H5T_NATIVE_FLOAT)) 
                 type = FLOAT;
             else if (H5Tequal(datatype , H5T_IEEE_F64BE) || H5Tequal(datatype , H5T_IEEE_F64LE) || H5Tequal(datatype, H5T_NATIVE_DOUBLE)) 
                 type = DOUBLE;
+			else
+				parse_error("Unhandled classtype %d for \"%s\"\n", classtype, name);
         }
 
         else if (classtype==H5T_STRING){
             type=ID_STRING;
         }
+		else {
+			parse_error("Unhandled classtype %d for \"%s\"\n", classtype, name);
+		}
 
 
         if (type!=ID_STRING){
@@ -524,7 +534,7 @@ group_iter(hid_t parent, const char *name, void *iter_data)
 					V_TYPE(v)=ID_STRING;
 					V_STRING(v)=databuf;
 				}
-				else { /*Now we have to dissable to the large block of text*/
+  				else { /*Now we have to dissable to the large block of text*/
 					int lm=0,nm=0;
 					int len=strlen(databuf);
 					int index=0;
@@ -566,19 +576,25 @@ group_iter(hid_t parent, const char *name, void *iter_data)
 							nm++;
 					}
 				}
+				free(databuf);
 			}
 			else {
 				// non-standard davinci file -- Lines attribute does not exist in the file
 				// if we did not find Lines - assume it is equal to size[0]
 				Lines = size[0];
-                parse_error("Unable to get lines for \"%s\" (non-davinci HDF5 text dataset). Assuming %d.\n", name, Lines);
-                V_TYPE(v)=ID_TEXT;
+                parse_error("Unable to get lines for \"%s\" (non-davinci HDF5 text dataset). Assuming %d lines of %d chars.\n", name, Lines, dsize);
+				databuf = (unsigned char *)calloc(Lines*(dsize)+1, sizeof(char));
+				H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, databuf);
+
+                V_TYPE(v)=Lines==1?ID_STRING:ID_TEXT;
                 V_TEXT(v).Row=Lines;
                 V_TEXT(v).text=(char **)calloc(Lines+1,sizeof(char *)); // Lines+1 to handle Lines=0
 				for(i=0;i<Lines;i++){
-					(V_TEXT(v).text)[i] = calloc(dsize+1,sizeof(char *));
+					(V_TEXT(v).text)[i] = calloc(dsize+1,sizeof(char));
+					strncpy((V_TEXT(v).text)[i], databuf+i*dsize, dsize);
 				}
-				H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, V_TEXT(v).text);
+
+				free(databuf);
 			}
 			
             H5Sclose(dataspace);

@@ -375,6 +375,7 @@ dispatch_ufunc(UFUNC *f, Var *arg)
 	 **** a new scope, directly
      **/
 
+	// TODO handle same arg being passed twice ufunc(a,a) -- it counts the args correctly, but does not reference them in $x
 	if (arg) {
 		ac = Narray_count(V_ARGS(arg));
 	}
