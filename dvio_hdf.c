@@ -575,8 +575,8 @@ group_iter(hid_t parent, const char *name, void *iter_data)
 						else 	
 							nm++;
 					}
+					free(databuf);
 				}
-				free(databuf);
 			}
 			else {
 				// non-standard davinci file -- Lines attribute does not exist in the file
