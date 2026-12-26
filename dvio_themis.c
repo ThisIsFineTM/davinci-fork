@@ -1,3 +1,5 @@
+#define _GNU_SOURCE /* for swab() in unistd.h */
+
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>

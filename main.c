@@ -355,7 +355,7 @@ main(int ac, char **av)
       init_history(logfile);
 #ifdef HAVE_LIBREADLINE
     /* JAS FIX */
-    rl_attempted_completion_function = (CPPFunction *)dv_complete_func;
+    rl_attempted_completion_function = (rl_completion_func_t *)dv_complete_func;
 #endif
   }
   if (quick == 0) {
