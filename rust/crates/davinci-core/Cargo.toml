@@ -1,0 +1,11 @@
+[package]
+name = "davinci-core"
+description = "Values, arrays and errors shared by every crate."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

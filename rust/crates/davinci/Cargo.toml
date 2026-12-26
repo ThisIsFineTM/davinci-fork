@@ -1,0 +1,15 @@
+[package]
+name = "davinci"
+description = "The davinci command line program."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+davinci-core.workspace = true
+davinci-funcs.workspace = true
+davinci-io.workspace = true
+davinci-lang.workspace = true
+
+[lints]
+workspace = true

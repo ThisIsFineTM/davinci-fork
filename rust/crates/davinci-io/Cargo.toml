@@ -1,0 +1,12 @@
+[package]
+name = "davinci-io"
+description = "File format readers and writers."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+davinci-core.workspace = true
+
+[lints]
+workspace = true
