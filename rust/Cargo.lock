@@ -17,6 +17,10 @@ name = "davinci-core"
 version = "0.1.0"
 
 [[package]]
+name = "davinci-diff"
+version = "0.1.0"
+
+[[package]]
 name = "davinci-funcs"
 version = "0.1.0"
 dependencies = [

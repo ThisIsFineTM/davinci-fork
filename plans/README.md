@@ -5,7 +5,7 @@ Working plan documents, one file per plan. Issues and pull requests live on
 
 | Plan | Status | Issues | PRs |
 |------|--------|--------|-----|
-| [Port davinci to Rust](port-to-rust.md) | active | none yet | [#1](https://github.com/ThisIsFineTM/davinci-fork/pull/1), [#2](https://github.com/ThisIsFineTM/davinci-fork/pull/2), [#3](https://github.com/ThisIsFineTM/davinci-fork/pull/3), [#4](https://github.com/ThisIsFineTM/davinci-fork/pull/4), [#5](https://github.com/ThisIsFineTM/davinci-fork/pull/5), [#8](https://github.com/ThisIsFineTM/davinci-fork/pull/8), [#9](https://github.com/ThisIsFineTM/davinci-fork/pull/9) |
+| [Port davinci to Rust](port-to-rust.md) | active | none yet | [#1](https://github.com/ThisIsFineTM/davinci-fork/pull/1), [#2](https://github.com/ThisIsFineTM/davinci-fork/pull/2), [#3](https://github.com/ThisIsFineTM/davinci-fork/pull/3), [#4](https://github.com/ThisIsFineTM/davinci-fork/pull/4), [#5](https://github.com/ThisIsFineTM/davinci-fork/pull/5), [#6](https://github.com/ThisIsFineTM/davinci-fork/pull/6), [#7](https://github.com/ThisIsFineTM/davinci-fork/pull/7), [#8](https://github.com/ThisIsFineTM/davinci-fork/pull/8), [#9](https://github.com/ThisIsFineTM/davinci-fork/pull/9) |
 
 ## Conventions
 
