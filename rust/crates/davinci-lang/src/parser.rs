@@ -284,7 +284,7 @@ impl<'a> Parser<'a> {
         } else {
             // C reduces an `if` without `else` only when it reads the next token. At the end of
             // input it never runs. Otherwise that token is read and dropped, and the `if` runs.
-            if *self.peek() == Tok::Eof {
+            if !then_read_ahead && *self.peek() == Tok::Eof {
                 return Err(ParseError::End);
             }
             if !then_read_ahead {
