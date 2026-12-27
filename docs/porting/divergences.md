@@ -30,6 +30,7 @@ No data file in this repo, LFS files included, was found with 5-byte floats.
 |----------|-------|
 | `write_isis` writes double suffix planes as 8-byte items under `SUFFIX_BYTES = 4` | Reject, narrow to float, or support 8 bytes? |
 | `write_isis_planes` (`c/dvio_isis.c`) has no BIL branch | Suffix round trips in BIL gave no result |
+| A user function with its statements on the `define` line: `define f(x){ y=3; z=4; return(y+z); }` gives `Variable not found` and a parse error, both in C before and after #TBD. The same body over several lines works. | Cause suspected, not traced: `c/ufunc.c` stops reading a body line after its first accepted statement (`break`). A fix needs a rule for how the statements of one body combine. Ask the owner. |
 
 ## C parser bugs (fixed entries are marked)
 
@@ -40,7 +41,7 @@ Nothing here is fixed. Line numbers are the C file and line on `davinci-rs`.
 
 ### 1. A token after `if` without `else` is lost
 
-Fixed in [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16](https://github.com/ThisIsFineTM/davinci-fork/pull/16) (`davinci-rs`). The same PRs cover an `if` whose action calls `eval()`. An `if` that ends the input is fixed in [#21](https://github.com/ThisIsFineTM/davinci-fork/pull/21) (`main`), [#22](https://github.com/ThisIsFineTM/davinci-fork/pull/22) (`davinci-rs`); see the last bullet below. Still open: `eval_buffer` (`c/globals.c`, used by `eval()`) and the user-function loader (`c/ufunc.c`) have the same read-ahead loop, and are not changed. So an `eval()` string that ends in an `if` still prints nothing. What follows describes the C before the fix.
+Fixed in [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16](https://github.com/ThisIsFineTM/davinci-fork/pull/16) (`davinci-rs`). The same PRs cover an `if` whose action calls `eval()`. An `if` that ends the input is fixed in [#21](https://github.com/ThisIsFineTM/davinci-fork/pull/21) (`main`), [#22](https://github.com/ThisIsFineTM/davinci-fork/pull/22) (`davinci-rs`); see the last bullet below. `eval()` is fixed in #TBD (`main`) and #TBD (`davinci-rs`). `eval_buffer` (`c/globals.c`) had its own copy of the token loop, and lost the token as the script below does: `eval("if (1) a=1;b=7")` and `eval("if (1) a=1\nb=7")` each lost `b=7` and gave a parse error. It now runs the loop of `parse_buffer` (`parse_tokens` in `c/main.c`). `eval("if (1) a=1")` runs in C both before and after the fix. The user-function loader (`c/ufunc.c`) keeps its own loop, and is not changed: see "Found, awaiting a ruling". What follows describes the C before the fix.
 
 The `if` cannot run until the parser sees the next token, and that token is consumed, not kept. The script
 below loses the `)`:
