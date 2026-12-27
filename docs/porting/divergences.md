@@ -8,7 +8,7 @@ C bugs found during the port, and deliberate differences from C behavior.
 |-----|-----|
 | `iom_NBYTESI` sized float as 5 bytes: ISIS float suffix planes read back wrong, and raw, ISIS, VICAR and ENVI writers wrote 5 bytes per float. Old files: see below. | [#2](https://github.com/ThisIsFineTM/davinci-fork/pull/2) |
 | `pp_math`, `pp_compare` and `compare_vars` took the larger format, so float with long computed in long: `float(1.7)+long(2)` gave 3, and `float(2.7)==long(2)` gave 1. Now float with long, in either order, computes in double. Other promotions are unchanged. | [#8](https://github.com/ThisIsFineTM/davinci-fork/pull/8) |
-| `-f` parse errors gave a line one less than the physical line (`a=1` / `b=2` / `)` gave line 2), and a line after `source()` gave the wrong line. `process_streams` counted each line after parsing it. Now counted before, as the prompt loop does. | Branch `fix-c2-line-number`, no PR yet. Entry 2 below. |
+| `-f` parse errors gave a line one less than the physical line (`a=1` / `b=2` / `)` gave line 2), and a line after `source()` gave the wrong line. `process_streams` counted each line after parsing it. Now counted before, as the prompt loop does. | [#18](https://github.com/ThisIsFineTM/davinci-fork/pull/18) (`main`), [#19](https://github.com/ThisIsFineTM/davinci-fork/pull/19) (`davinci-rs`). Entry 2 below. |
 
 ## Float files written before the fix
 
@@ -73,7 +73,7 @@ q=2
 
 ### 2. File-mode error line numbers were one less than the physical line
 
-Fixed in C on `main` (branch `fix-c2-line-number`, no PR yet). Rust (`port-c2-line-number`) prints the same line
+Fixed in C on `main` ([#18](https://github.com/ThisIsFineTM/davinci-fork/pull/18)). Rust ([#19](https://github.com/ThisIsFineTM/davinci-fork/pull/19)) prints the same line
 numbers as the fixed C. After the fix, a line after `source()` is numbered from the parent's own line, and a
 sourced file from its line 1. What follows describes the C before the fix.
 
