@@ -135,8 +135,8 @@ C4 after C3). C9 is a probe, not a C fix. The table below shows what each depend
 | C7 | Entry 7: long sums (15000+ terms) segfault | none | Rust refuses past 10000 operators |
 | C8 | Entry 8: 300 nested calls abort | none | Rust refuses past its nesting limit |
 | C9 | New candidate, unprobed: `io/hdf5/test-if-davinci-core-dumps` loads a file three times; the test expects no core file. It passes on the oracle here | IO0 | Probe with a core-pattern in a scratch directory before IO0 relies on it |
-| C11 | Entry 10: a `}` in a string or comment ends a function body early. Fixed on `main` (#TBD) and here (#TBD) | none | User functions are not ported in Rust, so no Rust change |
-| C10 | Entry 9: a function body on the define line fails. Fixed on `main` (#TBD) and here (#TBD) | none | User functions are not ported in Rust, so no Rust change |
+| C10 | Entry 9: a function body on the define line fails. Fixed on `main` ([#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28)) and here ([#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29)) | none | User functions are not ported in Rust, so no Rust change |
+| C11 | Entry 10: a `}` in a string or comment ends a function body early. Fixed on `main` ([#30](https://github.com/ThisIsFineTM/davinci-fork/pull/30)) and here (#TBD) | none | User functions are not ported in Rust, so no Rust change |
 
 Open rulings in the same file that block a PR: R8 (Q3 to Q5). R1, R12 and R15 were ruled 2026-12-27 (above). Q1 and Q2 are settled by the tests (above).
 
@@ -237,7 +237,7 @@ PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16]
   `a_last_line_with_no_newline_runs_as_with_one`, `exit_as_the_last_line_with_no_newline_exits`,
   `an_incomplete_expression_at_end_of_input_reports_a_parse_error`. Kani proof of `with_final_newline`: written, not run
   (toolchain missing; see the PR body).
-- [x] `eval()` string (entry 1, `eval_buffer`): the token after an `if` without `else` is kept, as in a script. PRs: #TBD
+- [x] `eval()` string (entry 1, `eval_buffer`): the token after an `if` without `else` is kept, as in a script. PRs: [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28)
   (`main`), [#27](https://github.com/ThisIsFineTM/davinci-fork/pull/27) (`davinci-rs`). Tests: `basic/parse-error/test-eval-if-semicolon-token-kept`,
   `test-eval-if-newline-token-kept`. The user-function loader is not changed: see the "Found, awaiting a ruling" table.
 - [ ] Depends: none (R15 = fix in C, ruled 2026-12-27). Needed before W11.
@@ -297,21 +297,22 @@ PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16]
 - [ ] Result: an error message.
 - [ ] Unit / Live / Perf: as C1.
 
-#### C11 — a `}` in a string or comment ends a function body (entry 10)
-
-PRs: #TBD (`main`), #TBD (`davinci-rs`).
-
-- [x] A body with `";}"` or `# }` is saved whole. Tests: `basic/test-ufunc/test-define-body-string-brace`,
-  `test-define-body-comment-brace`. Both fail on `origin/main` before the fix. Files (C): `c/lexer.l`, `c/lexer.c`
-  (regenerated with flex).
 #### C10 — a function body on the define line fails (entry 9)
 
-PRs: #TBD (`main`), #TBD (`davinci-rs`).
+PRs: [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28) (`main`), [#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29) (`davinci-rs`).
 
 - [x] `define f(x){ y=3; z=4; return(y+z); }` runs as the same body over lines. Tests:
   `basic/test-ufunc/test-define-line-body`, `-no-separator`, `-two-lines`, `-space-before-brace`. The four scripts fail
   on `origin/main` before the fix. Files (C): `c/ufunc.c`.
 - [ ] Still open: a block inside a statement on one line, `if (x) { y=3; }`. Needs an owner ruling (grammar).
+
+#### C11 — a `}` in a string or comment ends a function body (entry 10)
+
+PRs: [#30](https://github.com/ThisIsFineTM/davinci-fork/pull/30) (`main`), #TBD (`davinci-rs`).
+
+- [x] A body with `";}"` or `# }` is saved whole. Tests: `basic/test-ufunc/test-define-body-string-brace`,
+  `test-define-body-comment-brace`. Both fail on `origin/main` before the fix. Files (C): `c/lexer.l`, `c/lexer.c`
+  (regenerated with flex).
 
 ### Language lane (one writer; in this order)
 
