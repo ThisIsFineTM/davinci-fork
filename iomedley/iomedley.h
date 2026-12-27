@@ -73,7 +73,7 @@ typedef enum {
 	iom_DOUBLE = 6
 } iom_idf;             /* daVinci I/O internal data formats */
 
-#define iom_NBYTESI(ifmt) (((ifmt) == 4 || (ifmt) == 6) ? 8 : ((ifmt) == 3 ? 4 : (ifmt)))
+#define iom_NBYTESI(ifmt) (((ifmt) == iom_LONG || (ifmt) == iom_DOUBLE) ? 8 : (((ifmt) == iom_INT || (ifmt) == iom_FLOAT) ? 4 : (ifmt)))
 
 /**
  ** Data axis order

@@ -3,6 +3,12 @@ for(i=1;i<=256;i++) testimg[,,i]=i-1;
 write(testimg, $TMPDIR+"/test.isis",isis,force=1)
 isis=read($TMPDIR+"/test.isis")
 fremove($TMPDIR+"/test.isis")
-if(equals(testimg,isis)) exit(0);
+if(!equals(testimg,isis)) exit(1);
+
+floatimg=create(3,4,5,format=float)
+write(floatimg, $TMPDIR+"/test.isis",isis,force=1)
+isis=read($TMPDIR+"/test.isis")
+fremove($TMPDIR+"/test.isis")
+if(equals(floatimg,isis)) exit(0);
 exit(1);
 
