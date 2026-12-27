@@ -1,0 +1,617 @@
+# Widen by dv_tests, then cover what the tests miss
+
+Status: draft (written; execution starts on the owner's go)
+Mode: poteto-mode, playbook `multi-phase-plan.md`
+Parent: [Port davinci to Rust](port-to-rust.md), step 4
+Issues: none yet
+PRs: this plan's PR (`--base davinci-rs`, not merged). Each PR below gets its number when opened.
+
+## What changes
+
+Step 4 of the port: make the Rust binary run every `dv_tests` script with no differences from the C oracle, then
+add tests for what the suite does not reach. This document is the plan. It implements nothing.
+
+## Measured
+
+Method: the C oracle built from a copy of `c/` (`c/build.sh`), the Rust `davinci` from `rust/` in release mode.
+Every `test-*` and `test64-*` script (150, excluding `dv_tests/data`) was run on both, as the driver runs them, with
+`-q -f NAME`. Parity used `davinci-diff`, one script per run. Tallies: [dv-tests tally](../docs/porting/dv-tests-tally.md).
+Re-run them after every PR with [tally-dv-tests.sh](../docs/porting/tally-dv-tests.sh).
+
+| Measure | Result |
+|---|---|
+| Oracle (C), 150 scripts | 146 pass, 2 skip (`io/isis/test-write-isis-cub`, `modules/test-module-function`), 1 fail (`modules/test-load-module`), 1 timeout past 120 s (`sort/test64-sort-asc`) |
+| Oracle, official `test_driver_32` | 130 passed, 2 failed, 2 skipped, 134 total. Failed: `modules/test-load-module` and `plot/test-for-gnuplot`. The gnuplot test passes when run alone, so it is flaky on the oracle |
+| Rust, 150 scripts | 17 run to completion with no differences; 133 refuse at least once (exit 125) |
+| Parity, all 150 | 17 no differences; 133 differ, and all 133 exit 125 (not ported) |
+| Refusal kinds (parse level) | `keyword argument` 56 scripts, `for statement` 25, `$NAME`/`$n` 25, `[` 21, `define statement` 21, `*` 16, `.` 14, `function equals` 14, `compound statement` 13, `syscall` 10, `/` 9, `cat` 9, `struct constructor` 9, and 26 more |
+| Builtins | 84 of the 267 C builtins (`c/ff.h`) are called by some script; 183 are never called |
+| Rust builtins | `exit` only (`davinci-lang/src/eval.rs`). Every other call is refused |
+| Array evaluation | Refused at eval level (`operations on arrays and non-integer values`, `printing arrays`). These refusals are hidden behind parse refusals, so they will show up only after the parser families land |
+
+Most refusals come from the parser (`davinci-lang/src/parser.rs`), so the first families to land are operators,
+keyword arguments and control flow. The eval-level refusals (arrays, printing, builtins) follow, and the tally
+after each PR shows them.
+
+Dropped measurements: the first sweep ran with an 8 GB address-space cap, which made the 1e9-element `test64`
+scripts fail on allocation. Those were re-run without the cap; the numbers above are from the re-run.
+
+## Dependency graph and file ownership
+
+```
+C-bug PRs (main, cherry-picked to davinci-rs; C1–C8 blocked on R15) ──┬── C1 ─────────────────► W11 (if / compound statement)
+                                                 ├── C2, C3 ──► C4 ─────────────► W22 (parse-error text)
+                                                 └── C5..C8 (no dv_tests blocked)
+
+W1 split parser and evaluator (orchestrator)
+ └─ language lane, serial, one writer (parser/, eval/, ast.rs, lexer.rs, ufunc.rs, scope.rs):
+    W2 ─ W3 ─ W4 ─ W5 ─ W6 ─ W7 ─ W8 ─ W9 ─ W10 ─ W11 ─ W12 ─ W13 ─ W14 ─ W15 ─ W16a ─ W16b
+                                          │         │                        │
+                                          │         └─ W19 (struct) ─ W17 (member .)
+                                          └─ W18 (indexing; blocked by R1) ; W20 (array arithmetic) ─ W21 (printing)
+ └─ builtin lane, one module per family, registry edits by orchestrator (registry.rs):
+    B1 process ─ B2 source ─ B3 text files ─ B4 equals ─ B5 casts ─ B6 reductions ─ B7 create/clone/random
+    B8 printf/grep ─ B9 linalg ─ B10 plot (review-gated) ─ B11 modules ─ B12 math ─ B13 strings/files ─ B14 structs
+ └─ io lane, one format per PR (davinci-io/src/<format>.rs, Cargo.toml by orchestrator):
+    IO0 load/write dispatch (after B7 and B4) ─ IO1..IO15 (independent of each other)
+ └─ test lane (dv_tests only, no Rust): T1 untested formats, T2 xplat tests, T3 driver gates
+ └─ proofs: K1 Kani harnesses (after W20), K2 parser no-panic (after W21), K3 Verus (after owner installs)
+```
+
+Rules that follow from the graph:
+
+- **One writer per file.** Every language PR edits `parser/`, `eval/`, or `ast.rs`, so the language lane runs one PR
+  at a time. `registry.rs`, `Var` (`davinci-core/src/var.rs`) and the workspace manifests stay with the orchestrator.
+  A builtin or format PR that needs a crate asks the orchestrator to add it first.
+- **Builders at most two at a time, each on a small PR.** Lane parallelism is therefore: one language builder,
+  one builtin or io builder. A format PR can be built and unit-tested before IO0 lands, but its dv_tests scripts can
+  only pass once IO0 lets scripts load files. Until then its verification is unit tests and probes against C.
+- **Pin first.** Each builtin, format or operator PR commits its pin script in `dv_tests` before the port commit,
+  and the pin fails on Rust. The pin is the test seam; no PR expects a new behavior without it.
+- **Regression set.** The 17 scripts with no differences today must stay so after every PR. A PR that breaks one
+  is not done.
+
+Landing order: W1 first (no dependencies). C1 to C8 wait for R15; if R15 is answered "fix in C", C1 lands before W11.
+Then the language lane, the builtin lane and the io
+lane as their dependencies allow. Review-gated under the playbook (it changes an interaction): **B10**, because
+plot and xplot start viewers.
+
+## Common boxes
+
+Every PR below carries these boxes. Its own section names the scripts and the files.
+
+- **Unit:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test -p <crate>`, plus the new
+  unit tests of the module.
+- **Live:** `davinci-diff --reference <C davinci> --candidate <Rust davinci> <script>` on each named script, from
+  `dv_tests`, reports `no differences`. The regression set (above) also reports `no differences`.
+- **Perf:** metric = wall time of the named scripts on the Rust binary. Trunk baseline = the Rust time on the parent
+  commit, measured first, and the C oracle time from the tally. Probe = `tally-dv-tests.sh`. Fails when the head is
+  more than 3x the C time for any named script, or more than 2 s slower than trunk.
+
+Acceptance scripts are candidates from the parse-level tally. Eval-level refusals may appear once a script gets past
+its parse refusal. A PR is done only when the named scripts report `no differences`. If one still refuses, the PR
+names the next blocker and stays open.
+
+## Owner questions (block the PRs marked)
+
+| # | Question | Blocks |
+|---|---|---|
+| R1 | Script indexing rules (`array.rs:521` awaits a ruling): `x[i]`, `x[,i]`, `x[::2,::2,::2]`. | W18, B3 subsetting, IO tests that index |
+| R2 | ISIS: reject, narrow to float, or support 8-byte suffix planes for `write_isis` (`SUFFIX_BYTES = 4`); and `write_isis_planes` has no BIL branch. | IO12 |
+| R3 | JPEG: a C wrapper (`turbojpeg`, `mozjpeg`) or pure Rust (`zune-jpeg` is not bit-identical)? Probe, or accept differences? | IO8 |
+| R4 | Gnuplot command set that `plot(string)` must map (`libraries.md` question 1). Plotting goes to `plotters` (owner ruling 2026-12-26). | B10 |
+| R5 | `grep` regex: the `regex` crate (differs from POSIX) or libc `regcomp` (needs an `unsafe` exemption). | B8 |
+| R6 | Eigenvector signs for `eigen` and PCA: an adapter over `nalgebra`/`faer`/`russell`, or port `tred2`/`tqli`. | B9 |
+| R7 | Are C module loading (`load_module`, `libloading` needs an `unsafe` exemption) and `ImageMagick` (`dvio_magic.c`, not built in the oracle) in scope? | B11, IO |
+| R8 | Parser rulings from `divergences.md`: Q3 `while (1) 1` hangs in C (keep the hang?); Q4 deep nesting is nondeterministic in C; Q5 long chained assignment fails at 99 names. | W12, W22, limits |
+| R9 | C5 to C8 are filed under the pre-approval in `AGENTS.md`, and the owner merges. Confirm the fix design for entries 6 to 8, since Rust computes entry 6 today. | C5..C8 |
+| R10 | Are the `test64-*` scripts in the gate? They need up to 8 GB, and `sort/test64-sort-asc` takes over 120 s on the oracle. | Final gate |
+| R11 | Update the `AGENTS.md` baseline (123/1/2) to the measured 130/2/2 on this checkout, with the flaky gnuplot test noted? | Docs only |
+| R12 | Install Kani 0.69.0 and Verus (rolling). Both are external tools. | K1, K2, K3 |
+| R13 | Are GUI and display code in scope (`ff_display.c`, xplot, `pause`)? | B10, parent open question |
+| R14 | Near-zero FFT bins: compare 12 digits per element or relative to the largest value? Drop the unused DCT/DST in `fft2f.c`? | Numerics (not in this plan's first phase) |
+| R15 | The C parser bugs (divergences entries 1 to 8) are documented, not fixed. Fix them in `c/` (each C PR below, then the dependent PR implements the fixed behavior), or reproduce them in Rust (no C PR; the dependent PR matches today's C output)? Per-PR effects: [C bugs](#c-bugs-and-divergences-that-block-a-pr). | C1 to C8, W11, W22 |
+
+Settled by existing tests, so no ruling is needed unless the owner says otherwise: Q1 (names read late,
+`basic/math-op/test-late-name-read` expects `b==0`) and Q2 (unset name in `if` takes the then-branch,
+`basic/control-flow/test-if-unset-name` expects `7 7`).
+
+## C bugs and divergences that block a PR
+
+From [divergences.md](../docs/porting/divergences.md), plus one new candidate. Each C fix is its own PR on `main`
+(branch from `origin/main`, test that fails without the fix), then cherry-picked to `davinci-rs` (AGENTS.md).
+
+**Blocked on R15.** The owner said "document the bugs in the C parser", not fix them. C1 to C8 do not start until R15
+is answered. C9 is a probe, not a C fix, so it is not blocked. The table below shows what each dependent PR does under
+either answer.
+
+| C PR | Bug | Blocks | Why |
+|---|---|---|---|
+| C1 | Entry 1: a token after `if` without `else` is lost | W11 | Rust matches the lost token today; under R15 = fix in C, W11 implements the fixed behavior and C1 lands first |
+| C2 | Entry 2: file-mode error line is one less | W22 | Rust prints C's line today |
+| C3 | Entry 3: a continuation line counts twice | W22 | same |
+| C4 | Entry 4: the caret counts from the statement start | W22 | same |
+| C5 | Entry 5: `x=exit(1)(2)` segfaults | none | Rust refuses (exit 125); fix in C, then W-postfix can call the rule |
+| C6 | Entry 6: long `if` chain loses statements | none | Rust computes exit 6 today, so Rust is wrong against the fixed C |
+| C7 | Entry 7: long sums (15000+ terms) segfault | none | Rust refuses past 10000 operators |
+| C8 | Entry 8: 300 nested calls abort | none | Rust refuses past its nesting limit |
+| C9 | New candidate, unprobed: `io/hdf5/test-if-davinci-core-dumps` loads a file three times; the test expects no core file. It passes on the oracle here | IO0 | Probe with a core-pattern in a scratch directory before IO0 relies on it |
+
+Open rulings in the same file that block a PR: R8 (Q3 to Q5) and R15 (C1 to C8). Q1 and Q2 are settled by the tests (above).
+
+Effect of R15 on the dependent PRs:
+
+| PR | If R15 = fix in C | If R15 = reproduce in Rust |
+|---|---|---|
+| C1 → W11 | C1 lands on `main` and is cherry-picked. W11 implements the fixed behavior (the token after `if` is kept); the C1 script is W11's acceptance. | No C1. W11 keeps the lost token and pins today's C output. Rust matches it today. |
+| C2, C3, C4 → W22 | C2 to C4 land in order. W22 prints the fixed line numbers and caret; the entry 2 to 4 scripts are its acceptance. | No C2 to C4. W22 prints today's C output: line one less under `-f`, the continuation line counted twice, the caret counted from the statement start. Those scripts pin today's output. |
+| C5 | C5 lands. Rust refuses `x=exit(1)(2)` (exit 125) until a later PR calls the rule. No dv_tests script is blocked. | No C5. Rust keeps refusing (exit 125). The C segfault is recorded in `divergences.md` only. |
+| C6 | C6 lands. The fixed C exits 6 for every n, which is what Rust computes today, so Rust needs no change. | No C6. Rust must reproduce the statements C loses for each n, so its exit 6 is a parity difference to fix in W-chain. Probe C for each n first. |
+| C7, C8 | Each lands. Rust's refusals past 10000 operators and past its nesting limit stay until a PR ports the fixed output. | No C7 or C8. A crash is not a parity target, so Rust keeps its refusal and the owner rules whether that counts as a divergence. |
+
+## Libraries per area
+
+From [libraries.md](../docs/porting/libraries.md). "No crate" means port it. Each choice meets the parity rules on probes first.
+
+| Area | Choice | Where |
+|---|---|---|
+| Language (parse, lex, eval) | Port (hand parser in `davinci-lang`; owner ruling: keep it and merge). `davinci-lrpar` (PR #11) stays experimental and is not a dependency | W* |
+| Process, shell (`syscall`, `system`, `putenv`) | `std::process` (no crate) | B1 |
+| Text files (`cat`, `read_lines`, `delim`) | Port | B3 |
+| Random (`random`) | Port glibc `drand48`/`rand`, since `rand` crate streams differ | B7 |
+| Sort (`sort`) | Port `ff_sort.c` quicksort (tie order comes from it) | B6 |
+| Regex (`grep`) | R5 | B8 |
+| Linear algebra (`minvert`, `covar`, `eigen`) | `nalgebra` or `faer` or `russell`, eigenvector adapter (R6); or port `tred2`/`tqli` | B9 |
+| Plotting (`plot`, `xplot`) | `plotters` with a window backend; command mapping by R4 | B10 |
+| Modules | `libloading` (R7) | B11 |
+| FITS | `fitsio` (wraps cfitsio, as C does) | IO9 |
+| HDF5 | `hdf5-metno` | IO13, IO14 |
+| PNG | `png` (EXPAND only) | IO5 |
+| GIF | `gif` read; 3-band write: `giflib-rs` (unverified) | IO6 |
+| TIFF | `tiff` | IO7 |
+| JPEG | R3 | IO8 |
+| PNM | Port (C yields 0/1 for PBM; `image` yields 0/255) | IO4 |
+| CSV | `csv` for tokenizing; keep C's two-pass type scan | IO10 |
+| PDS3, ISIS, VICAR, ENVI, ERS, GRD, GOES, AVIRIS, IMath, THEMIS, SpecPR, TDB | Port (no fitting crate) | IO1..IO12 |
+| PDS4 XML | `roxmltree` or `quick-xml` (DTD and whitespace need probes) | later |
+| Remote read | `curl` (same options as C) | IO15 |
+| Readline | `rustyline` (interactive; not needed for the tests) | later |
+
+## Formal verification placement
+
+From the parent plan's Formal verification section. Harnesses sit beside the code, so `cargo kani` runs with the
+crate and the check.
+
+- **Kani:** `#[cfg(kani)] mod kani_proofs { ... }` at the bottom of the module that holds the function (for example
+  `davinci-core/src/array.rs` for offsets and indexing, `davinci-lang/src/lexer.rs` for no-panic lexing). Each harness
+  calls the real function. Run with `cargo kani -p <crate>`. A harness counts only when a deliberate bug planted in
+  the function makes it fail.
+- **Verus:** the specification is attached with `verus!` blocks in a separate crate, `rust/crates/davinci-verus`,
+  outside the default members, because Verus has its own toolchain. The first target is the array shape and offset
+  arithmetic. Verus starts only when the owner has installed it (R12).
+- **Install:** Kani and Verus are external. The owner installs them (R12). Until then K1 to K3 stay unchecked.
+
+## What the tests miss
+
+The suite is a driver of 150 scripts. It does not cover:
+
+1. **Builtins.** 183 of 267 C builtins are never called. Many are image filters, geometry, statistics, FFT, and
+   struct helpers. Examples: `exp log log10 ln pow ceil round atan2 isnan isinf` (math), `strlen strsub contains
+   basename dirname fsize filetype` (strings and files), `get_struct insert_struct remove_struct struct` (structs),
+   `fft ifft rfft irfft` (FFT), `hstretch convolve gconvolve` (filters), `pack unpack` (binary packing), `getline` and `fexists fremove` (files).
+2. **Formats.** No script loads or writes AVIRIS, GOES, GRD, IMath, SpecPR, BMP, PBM. TDB, THEMIS, ERS, raw and
+   PDS4 appear only in names or comments; check before relying on them. `io/xplat-io-read` and `io/xplat-io-write`
+   are not named `test-*`, so the driver never runs them (T2).
+3. **Error paths.** Parse errors appear in two scripts. Divergences entries 1 to 8 (C bugs) are not in the suite,
+   so the suite cannot catch a regression there.
+4. **Environment.** Tests write to `/tmp` (`test-mempack`), depend on `$TMPDIR`, `ls`, `rm`, `mktemp`, and on
+   gnuplot (`plot/test-for-gnuplot` is flaky on the oracle). Results can differ between machines.
+5. **Interaction.** `xplot` and `pause` start viewers. The suite cannot test them without a display, so B10 is
+   review-gated.
+6. **Scale.** The `test64-*` scripts allocate up to 8 GB and are not in the 32-bit driver. They run only in the
+   64-bit driver, on a machine with the memory (R10).
+
+Each gap gets a test in its own PR (pin first) or in T1 (below).
+
+## PRs in landing order
+
+Each section lists its dependencies, the files it may touch, the one change it builds, the result you see, and its
+boxes. Checkboxes are unchecked until the PR is open and verified.
+
+### C bug fixes (main, then cherry-picked)
+
+#### C1 — `if` without `else` loses a token (C bug, entry 1)
+
+- [ ] Depends: R15 (owner question). Needed before W11.
+- [ ] Files (C): `c/parser.y`, `c/main.c`, `c/parser.c` (regenerate). Test: `dv_tests/basic/parse-error/` new script.
+- [ ] Change: the token that ends an `if` line is kept for the next statement.
+- [ ] Result: `if (1) a=1` / `)` / `q=2` prints `1`, a parse error, `2` (the control case).
+- [ ] Unit: the new script fails on the old C and passes on the fix.
+- [ ] Live: the new script and the 150-script tally show no new differences on C.
+- [ ] Perf: C oracle wall time for the regression set, trunk vs head; fails above 1.5x.
+
+#### C2 — file-mode line numbers (entry 2)
+
+- [ ] Depends: R15 (owner question). Needed before W22. Files (C): `c/main.c`. Test: new parse-error script.
+- [ ] Change: `process_streams` counts the line the same way as the prompt loop.
+- [ ] Result: `a=1` / `b=2` / `)` gives `line 3` under `-f`.
+- [ ] Unit / Live / Perf: as C1.
+
+#### C3 — continuation line counted twice (entry 3)
+
+- [ ] Depends: R15, C2. Files (C): `c/lexer.l`, `c/main.c`. Test: the entry 3 script, expected `line 3`.
+- [ ] Change: `"\\\n"` does not increment `pp_line` again.
+- [ ] Result: `c=1 \` / `  \` / `  + )` gives `line 3`.
+- [ ] Unit / Live / Perf: as C1.
+
+#### C4 — caret counts from the statement start (entry 4)
+
+- [ ] Depends: R15, C3. Files (C): `c/lexer.l`, `c/parser.y`, `c/main.c`. Test: entry 4 script, caret 6.
+- [ ] Change: `pp_count` resets on each line, and comment and continuation text is not counted.
+- [ ] Result: the caret sits in column 6 of line 2.
+- [ ] Unit / Live / Perf: as C1.
+
+#### C5 — `x=exit(1)(2)` segfaults (entry 5)
+
+- [ ] Depends: R15 (owner question). Files (C): `c/parser.y`, `c/p.c`. Test: new script, expects an error, not a signal.
+- [ ] Change: a call on a non-name is an error.
+- [ ] Result: `parse error` or a message, exit status not 139.
+- [ ] Unit / Live / Perf: as C1. Blocks nothing in `dv_tests`.
+
+#### C6 — long `if` chain loses statements (entry 6)
+
+- [ ] Depends: R15 (owner question). Files (C): `c/parser.y`, `c/main.c`. Test: entry 6 script for n = 10 to 400, exit 6 for all n.
+- [ ] Change: the chained `if` keeps both statements.
+- [ ] Result: exit 6 for every n.
+- [ ] Unit / Live / Perf: as C1. Rust computes exit 6 already, so it gets no fix here.
+
+#### C7 — long sums crash (entry 7)
+
+- [ ] Depends: R15 (owner question). Files (C): the evaluator stack path (`c/p.c`). Test: 15000-term sum exits without a signal.
+- [ ] Change: deep operator chains use an explicit stack or report an error.
+- [ ] Result: an error message or the correct sum.
+- [ ] Unit / Live / Perf: as C1.
+
+#### C8 — deep nested calls abort (entry 8)
+
+- [ ] Depends: R15 (owner question). Files (C): `c/p.c`, `c/parser.y`. Test: 300 nested calls exit without an abort.
+- [ ] Change: nesting is bounded with an error.
+- [ ] Result: an error message.
+- [ ] Unit / Live / Perf: as C1.
+
+### Language lane (one writer; in this order)
+
+#### W1 — split parser and evaluator by family (orchestrator)
+
+- [ ] Depends: none. Owner: orchestrator (it touches every language file).
+- [ ] Files: `davinci-lang/src/parser.rs` to `parser/{mod,expr,postfix,stmt}.rs`; `eval.rs` to `eval/{mod,ops,call,stmt}.rs`.
+- [ ] Change: move code, no behavior change. The `binary` and `additive` levels stay as they are.
+- [ ] Result: the tally is unchanged (17 no-difference scripts, the same refusal kinds).
+- [ ] Unit: `cargo test -p davinci-lang` and the existing `davinci/tests/cli.rs` pass.
+- [ ] Live: the 17-script regression set reports `no differences`.
+- [ ] Perf: `basic/` wall time on Rust, trunk vs head; fails above 1.1x.
+
+#### W2 — unary minus
+
+- [ ] Depends: W1. Files: `parser/expr.rs` (unary), `eval/ops.rs` (negate).
+- [ ] Change: `-x` for a scalar integer in the same format rules as C.
+- [ ] Result: `x=-3` prints `-3`.
+- [ ] Acceptance: `basic/math-op/test-uminus`, `test-sub`, `test-combined`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W3 — multiplication `*`
+
+- [ ] Depends: W2. Files: `parser/expr.rs` (`mult` level), `eval/ops.rs`.
+- [ ] Change: `*` on scalar integers, with C's promotion and wrap rules.
+- [ ] Acceptance: `basic/math-op/test-mul`, `test-add`, `test-add-mul`, `test-grouping`, `test-precidence`,
+  `basic/math-func/test-fmt-conv`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W4 — division `/`
+
+- [ ] Depends: W3. Files: as W3. Change: C's integer and float division, division by zero as C prints it.
+- [ ] Acceptance: `basic/math-op/test-div`, `test-sub-div`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W5 — modulus `%`
+
+- [ ] Depends: W4. Files: as W3. Change: C's `%` on integers.
+- [ ] Acceptance: `basic/math-op/test-mod`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W6 — power `^`
+
+- [ ] Depends: W5. Files: as W3. Change: C's `^` (integer and float results per format).
+- [ ] Acceptance: `basic/math-op/test-pow`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W7 — real literals
+
+- [ ] Depends: W6. Files: `lexer.rs`, `eval/mod.rs`. A double constructor in `davinci-core/src/var.rs` is orchestrator-owned: ask before touching it.
+- [ ] Change: a real literal becomes a double value, as C's `real1` and `real2` rules.
+- [ ] Acceptance: `basic/math-func/test-trig`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W8 — concatenation `//` (probe first)
+
+- [ ] Depends: W7, B6 for the scripts that use it. Files: `parser/expr.rs`, `eval/ops.rs`.
+- [ ] Probe: run `//` on strings and numbers on the oracle, record the outputs, pin them in a script.
+- [ ] Change: C's string concatenation.
+- [ ] Acceptance (after B6): `basic/array/test-dim`, `basic/array/text/test-subsetting`, `basic/misc-func/test-length`,
+  `sort/test-sort-asc`, `sort/test-sort-by-asc`, `sort/test-sort-by-dsc`, `sort/test-sort-dsc`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W9 — compound assignment `+= -= *= /= ++ --`
+
+- [ ] Depends: W3, W4, W7. Files: `parser/expr.rs` (`expr_body`), `eval/ops.rs`.
+- [ ] Change: each form as C rewrites it (`x++` is `x=x+1` for names).
+- [ ] Acceptance: none alone. The five scripts that use it are `basic/math-op/test-float-long-promotion` (after B5),
+  `io/fits/test-advanced_fits.dvrc` (after IO9), and `io/hdf5/test-new-org-dump`, `test-old-org-dump`, `test-old-new-org` (after IO14).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W10 — keyword arguments in calls
+
+- [ ] Depends: W9. Files: `ast.rs` (`Expr::Call` gains named arguments), `parser/postfix.rs`, `eval/call.rs`.
+- [ ] Change: `name=value` in a call, as C's `ID_KWARG`.
+- [ ] Acceptance (after B7): the 56 scripts that contain a keyword argument; list in the tally. Start with
+  `basic/array/math-op/test-add`, `test-sub`, `test-mul`, `test-div`, `test-mod`, `test-pow`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W11 — compound statement `{ }`
+
+- [ ] Depends: W10; C1 first only if R15 = fix in C (see the R15 table). Files: `parser/stmt.rs`, `eval/stmt.rs`.
+- [ ] Change: `{ statements }` as one statement; `if (c) { } else { }`.
+- [ ] Acceptance: `basic/control-flow/test-if-test`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W12 — `while`
+
+- [ ] Depends: W11, W9. Files: `parser/stmt.rs`, `eval/stmt.rs`. Blocked for `while (1)` by R8 (Q3).
+- [ ] Change: `while (cond) stmt`, `cond` evaluated each pass.
+- [ ] Acceptance: `basic/control-flow/test-while-loop`.
+- [ ] Unit / Live / Perf: the common boxes. The `while (1)` case stays out until R8 is answered.
+
+#### W13 — `for`
+
+- [ ] Depends: W12. Files: as W12. Change: `for(init; cond; step) stmt`.
+- [ ] Acceptance: `basic/control-flow/test-for-loop`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W14 — `break`
+
+- [ ] Depends: W13. Files: as W12. Change: `break` exits the innermost loop.
+- [ ] Acceptance: `basic/control-flow/test-break`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W15 — user functions (`define`) and calls to them
+
+- [ ] Depends: W11. Files: `ufunc.rs`, `scope.rs`, `parser/stmt.rs`, `eval/call.rs`.
+- [ ] Change: `define name(args) { ... }` saved and called, as C's `save_ufunc`.
+- [ ] Acceptance: `basic/test-user-def-func`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W16a — environment variables `$NAME`
+
+- [ ] Depends: W2. Files: `parser/postfix.rs` (the `$` token), `eval/mod.rs`.
+- [ ] Change: `$NAME` is the environment variable's value as a string, as C reads it. Unset names: probe.
+- [ ] Acceptance: pin with a new script, then the io tests that set `$TMPDIR` after IO0.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W16b — ufunc arguments `$n`, `$argc`, `$ARGV`
+
+- [ ] Depends: W15, B1 (`basic/test-cmd-line-args` runs a child `davinci`). Files: `eval/call.rs`, `scope.rs`.
+- [ ] Change: the arguments of a ufunc, and the command-line arguments.
+- [ ] Acceptance: `basic/test-cmd-line-args`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W19 — struct constructor `{ name=value, ... }`
+
+- [ ] Depends: W11. Files: `parser/expr.rs`, `eval/mod.rs`, `davinci-core/src/structure.rs` (orchestrator; ask).
+- [ ] Change: a `Var::Struct` value, as C's `ID_CONSTRUCT`.
+- [ ] Acceptance (after B14 and IO0): `basic/misc-func/test-fexists`, `io/csv/test-csv`, `io/test-fits-bintable`, `io/test-hdf`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W17 — member access `x.name`
+
+- [ ] Depends: W19. Files: `parser/postfix.rs`, `eval/mod.rs`.
+- [ ] Change: `x.name` reads and assigns a struct member.
+- [ ] Acceptance: `basic/test-ufunc/test-call-by-ref` (after B7). `basic/misc-func/test-mempack` also needs B15.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W18 — indexing `x[i]`, `x[,i]`, slices (blocked by R1)
+
+- [ ] Depends: W20, R1. Files: `parser/postfix.rs`, `eval/index.rs` (new), `davinci-core/src/array.rs` (orchestrator; ask).
+- [ ] Change: the indexing rules the owner rules on.
+- [ ] Acceptance: `basic/array/test-replace`, `basic/array/test64-replace`, `basic/array/test-where` (after B3).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W20 — array arithmetic on numeric cubes
+
+- [ ] Depends: W3 to W6, W7. Files: `eval/ops.rs`, `davinci-core/src/array.rs` (orchestrator reviews).
+- [ ] Change: element-wise `+ - * / % ^` for arrays, with C's type promotion (including the float-with-long rule of #8).
+- [ ] Acceptance: `basic/array/math-op/test-add`, `test-sub`, `test-mul`, `test-div`, `test-mod`, `test-pow` (after W10 and B7).
+- [ ] Unit / Live / Perf: the common boxes. Perf: the 64-bit `test64-*` scripts are in R10's gate; time them separately.
+
+#### W21 — printing arrays
+
+- [ ] Depends: W20. Files: `print.rs`, `lib.rs`. Change: C's array summary line (for example `100x1x1 array of int, bsq format [400 bytes]`).
+- [ ] Acceptance: `basic/array/test64-access` (after W18).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### W22 — parse-error text and caret
+
+- [ ] Depends: R8; C2, C3, C4 only if R15 = fix in C (see the R15 table). Files: `lib.rs`, `lexer.rs`.
+- [ ] Change: line numbers and the caret as the fixed C prints them.
+- [ ] Acceptance: `basic/parse-error/test-continuation-recovery`, `basic/parse-error/test-unclosed-brace`, plus the entry 2 to 4 scripts from C2 to C4.
+- [ ] Unit / Live / Perf: the common boxes.
+
+### Builtin lane (one module per family; orchestrator adds the registry lines)
+
+Each builtin PR also adds its own pin script (pin first). Its unit tests call the family function directly.
+
+#### B1 — process: `syscall`, `system`, `putenv`
+
+- [ ] Depends: W1. Also W18 (indexing `result[,1]`, blocked by R1) for the acceptance scripts. Files: `davinci-funcs/src/system.rs`, registry (orchestrator).
+- [ ] Change: run `sh -c` with `std::process`, return the output as text lines as C does.
+- [ ] Acceptance: `basic/output/test-output-1`, `test-output-2`, `test-output-3`, `basic/control-flow/test-nested-if-at-eof` (after W18).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B2 — `source("file")`
+
+- [ ] Depends: W15. Files: `davinci-funcs/src/system.rs` (or `modules.rs`), `davinci-lang/src/lib.rs`.
+- [ ] Change: run another file in the same interpreter.
+- [ ] Acceptance: `pca/test-pcs` (with B9 and B7).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B3 — text files: `cat`, `delim`, `read_lines`, `read`
+
+- [ ] Depends: W20, W18 (the text tests index with `[,i]`). Files: `davinci-funcs/src/strings.rs`, `davinci-io/src/ascii.rs`.
+- [ ] Acceptance: `basic/array/text/test-cat`, `basic/array/text/test-delim` (after W18); `io/test-read-lines` (after IO0).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B4 — `equals`
+
+- [ ] Depends: W20. Files: `davinci-funcs/src/stats.rs` (or a new `compare.rs`).
+- [ ] Change: element-wise equality as C's `equals`.
+- [ ] Acceptance: none alone. Named after IO0 with the io tests that use it.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B5 — casts: `float long double int atof atoi`
+
+- [ ] Depends: W7, W20. Files: `davinci-funcs/src/math.rs`, `strings.rs`.
+- [ ] Acceptance: `basic/array/text/test-atof`, `basic/array/text/test-atoi`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B6 — reductions: `length sum avg sort HasValue`
+
+- [ ] Depends: W20. Files: `davinci-funcs/src/stats.rs`, `fill.rs`. `sort` ports `ff_sort.c` (tie order).
+- [ ] Acceptance: `basic/misc-func/test-length`, `basic/array/text/test-length`, `basic/string-op/test-add`,
+  `sort/test-sort-txt-asc`, `sort/test-sort-txt-dsc`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B7 — `create`, `clone`, `random`
+
+- [ ] Depends: W10, W20, W21. Files: `davinci-funcs/src/generate.rs`. `random` ports glibc `drand48`.
+- [ ] Acceptance: `basic/math-func/test-sum`, `basic/math-func/test-avg`, `pca/test-corr`, `pca/test-covar`, `basic/array/math-op/test-add` (with W10 and W20).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### IO0 — load and write dispatch, format detection
+
+- [ ] Depends: B7, B4. Files: `davinci-io/src/detect.rs`, `davinci-io/src/lib.rs`, registry (orchestrator).
+- [ ] Change: `load`, `write`, `load_*` names dispatch to the format modules; detection as C's `ff_filetype`.
+- [ ] Probe first: `io/hdf5/test-if-davinci-core-dumps` (C9).
+- [ ] Acceptance: none alone. Each format PR names its own scripts.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B8 — text: `printf sprintf strstr grep translate`
+
+- [ ] Depends: W20, R5 (grep). Files: `davinci-funcs/src/strings.rs`, `davinci-lang/src/print.rs`.
+- [ ] Acceptance: `basic/printf/test-int`, `basic/array/text/test-strstr`, `basic/array/text/test-grep` (after R5).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B9 — linear algebra: `minvert covar eigen`
+
+- [ ] Depends: B7, R6. Files: `davinci-funcs/src/linalg.rs`. Crate per R6.
+- [ ] Acceptance: `matrix/test-invert`, `pca/test-eigen`.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B10 — plot: `plot xplot` (review-gated)
+
+- [ ] Depends: R4, R13. Files: `davinci-funcs/src/plot.rs`. Crate: `plotters` with a window backend.
+- [ ] Change: the gnuplot commands R4 lists; others return `not ported`. `xplot` launches a viewer (interaction).
+- [ ] Acceptance: `plot/test-for-gnuplot` (flaky on the oracle; see Measured).
+- [ ] Unit / Live / Perf: the common boxes. Review-gated: the owner reviews the interaction before merge.
+
+#### B11 — modules: `load_module`, `unload_module`, `load_module` functions
+
+- [ ] Depends: R7. Files: `davinci-funcs/src/modules.rs`. Crate: `libloading` (needs an `unsafe` exemption).
+- [ ] Acceptance: none. `modules/test-load-module` fails on the oracle itself (environment).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B12 — math functions (no test covers them today)
+
+- [ ] Depends: W20. Files: `davinci-funcs/src/math.rs`. Pin first: T1 pins `exp log log10 ln pow ceil round atan2 isnan isinf`.
+- [ ] Acceptance: the T1 pins.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B13 — strings and files (no test covers them today)
+
+- [ ] Depends: B3. Files: `davinci-funcs/src/strings.rs`, `system.rs`. Pin first: T1 pins `strlen strsub contains basename dirname fsize filetype`.
+- [ ] Acceptance: the T1 pins.
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B15 — binary packing: `pack`, `unpack`
+
+- [ ] Depends: W17, B13 (`fexists`, `fremove`). Files: `davinci-funcs/src/fill.rs` or a new `pack.rs`.
+- [ ] Change: `pack(data, "u4*4", filename=..., col_names=...)` and `unpack(...)`, as C's formats.
+- [ ] Acceptance: `basic/misc-func/test-pack`, `basic/misc-func/test-pack-long`, `basic/misc-func/test-mempack`. Tests write to `/tmp` (see What the tests miss).
+- [ ] Unit / Live / Perf: the common boxes.
+
+#### B14 — structs (no test covers them today)
+
+- [ ] Depends: W19. Files: `davinci-funcs/src/fill.rs` or a new `structs.rs`. Pin first: T1 pins `get_struct insert_struct remove_struct struct`.
+- [ ] Acceptance: the T1 pins.
+- [ ] Unit / Live / Perf: the common boxes.
+
+### Format lane (one format per PR; each after IO0; files `davinci-io/src/<format>.rs`)
+
+Every format PR has the same boxes. Acceptance is the named scripts. The C bug list in libraries.md (for example
+`io_gif.c` NULL dereference, `io_bmp.c` stride) is probed first, not assumed.
+
+| PR | Format | Crate or port | Acceptance (dv_tests) | Depends on |
+|---|---|---|---|---|
+| IO1 | ASCII | port | `io/test-ascii` | IO0, B4 |
+| IO2 | VICAR | port | `io/test-vicar`, `io/test64-vicar` | IO0, B4 |
+| IO3 | ENVI | port | `io/test-envi` | IO0, B4 |
+| IO4 | PNM | port (PBM gives 0/1) | `io/test-pnm`, `io/test64-pnm` | IO0, B4 |
+| IO5 | PNG | `png` (EXPAND only) | `io/test-png`, `io/test64-png` | IO0, B4 |
+| IO6 | GIF | `gif` read; write per libraries.md | `io/test-gif` | IO0, B4 |
+| IO7 | TIFF | `tiff` | `io/test-tif` | IO0, B4 |
+| IO8 | JPEG | R3 | `io/test-jpg` | IO0, B4, R3 |
+| IO9 | FITS | `fitsio` | `io/test-fits`, `io/test-fits-bintable`, `io/test-empty-val-fits`, `io/fits/test-advanced_fits.dvrc` | IO0, B4, W19 |
+| IO10 | CSV | `csv` (tokenizing), C type scan kept | `io/csv/test-csv`, `io/csv/test-write-csv` | IO0, B4, W16b |
+| IO11 | PDS3 | port | `io/pds/test-pds`, `io/pds/test-pds-with-character-return-and-newline` | IO0, W17 |
+| IO12 | ISIS2 | port; blocked by R2 | `io/test-basic-isis`, `io/test-basic-isis-with-planes`, `io/test64-basic-isis`, `io/test64-basic-isis-with-planes` | IO0, R2 |
+| IO13 | HDF5 read | `hdf5-metno` | `io/hdf5/test-1..5` reads, `io/hdf5/test-compare-internal-external-img.dv`, `io/test-hdf` | IO0, W17, W19 |
+| IO14 | HDF5 write | `hdf5-metno` | `io/hdf5/test-new-org-dump`, `io/hdf5/test-old-org-dump`, `io/hdf5/test-old-new-org` | IO13, W9 |
+| IO15 | Remote read | `curl` (C options) | `io/test-remote-read` | IO0 |
+
+Each row is one section with the common boxes, its files (`davinci-io/src/<format>.rs`, its unit tests, and the
+registry line by the orchestrator), and its Live scripts. The `io/isis/test-write-isis-cub` script is skipped by
+the oracle (`write_isis_cub` not found), so it is not an acceptance target.
+
+### Tests lane (dv_tests only)
+
+- [ ] **T1 — pin the untested builtins.** Scripts for the 183 uncalled builtins, grouped by family (math, strings,
+  structs, FFT, filters, image, geometry). Each script passes on C and fails on Rust. This PR adds only scripts; the
+  family PRs (B12 to B14) and later ports consume them. Acceptance: each new script passes on C (`davinci -q -f`
+  exit 0 or 99) and reports a difference on Rust.
+- [ ] **T2 — `xplat-io` scripts run by the driver.** `io/xplat-io-read` and `io/xplat-io-write` are not named
+  `test-*`. Rename them, or add a driver entry (owner: R10). Acceptance: both pass on C.
+- [ ] **T3 — formats with no script.** Scripts for AVIRIS, GOES, GRD, IMath, SpecPR, BMP, PBM, TDB and THEMIS, one per
+  format, pinned before their port. Acceptance: each passes on C.
+- [ ] **T4 — gate.** `test_driver_32` runs on the Rust binary as the last check; expected: the oracle's result
+  (130 passed, 2 failed, 2 skipped) until the failures are fixed. Acceptance: no new failures.
+
+### C-bug-independent proofs
+
+- [ ] **K1 — Kani harnesses for array offsets and indexing.** After W20. Files: `davinci-core/src/array.rs`
+  (`#[cfg(kani)]`). Install: R12. Acceptance: `cargo kani -p davinci-core` passes; a planted off-by-one fails.
+- [ ] **K2 — no-panic lexer and parser.** After W21. Files: `davinci-lang/src/lexer.rs`, `parser/`. Acceptance: harnesses
+  on bounded input pass; a planted panic fails.
+- [ ] **K3 — Verus specs for array shape and offsets.** After K1 and R12. Files: `rust/crates/davinci-verus` (new).
+  Acceptance: the spec verifies; a planted bug fails.
+
+## Final gate
+
+When every PR above lands: `test_driver_32` and the `test64-*` scripts (R10) report `no differences` against the
+oracle, except scripts the oracle itself fails or skips. The tally shows no refusal kinds left.
+
+## Reply
+
+- Plan: `plans/widen-by-tests.md`.
+- PRs with dependencies: see the graph and the sections above. Review-gated: B10.
+- Owner questions: R1 to R15, listed above.
+- Unproven: the parse-level tally hides eval-level refusals (arrays, printing, builtins) until the parser families
+  land. The acceptance lists are candidates. `plot/test-for-gnuplot` is flaky on the oracle. The C9 core-dump
+  candidate is not probed. The `.`/`$`/`//` semantics need probes (W8, W16a, W17).
