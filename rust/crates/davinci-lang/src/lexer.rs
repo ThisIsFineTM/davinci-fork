@@ -5,8 +5,9 @@
 //! Each token records its `width`: the bytes from the end of the previous token to the end of this
 //! one, so skipped blanks, comments and continuations count. The C lexer adds every match's length
 //! to `pp_count` (`YY_USER_ACTION`), and a parse error prints its caret at that count
-//! (`yyerror`, `c/globals.c`). `line` is the physical line the token starts on, counted from 0,
-//! as `pp_line` is.
+//! (`yyerror`, `c/globals.c`). `line` is C's `pp_line` at the token: the newlines before it, plus one
+//! more for each continuation before it (`c/lexer.l` bumps `pp_line` on a continuation, and the
+//! line itself is counted once more by `c/main.c`).
 
 /// Reserved words (`c/lexer.l`). The slice runs `if` and `else`; the others are refused by the parser.
 const KEYWORDS: [&str; 11] = [
@@ -99,16 +100,21 @@ impl Lexer<'_> {
                 }
                 (Some(b'\\'), Some(b'\n')) => {
                     self.pos += 2;
-                    self.line += 1;
+                    self.continuation();
                 }
                 (Some(b'\\'), Some(b'\r')) if self.at(2) == Some(b'\n') => {
                     self.pos += 3;
-                    self.line += 1;
+                    self.continuation();
                 }
                 (Some(b'/'), Some(b'*')) => self.block_comment(),
                 _ => return,
             }
         }
+    }
+
+    /// A `\`-newline. It is a line end, and C counts a continuation once more on top of it.
+    fn continuation(&mut self) {
+        self.line += 2;
     }
 
     /// Skips a `/* */` comment. An unterminated one runs to the end of input.
@@ -306,10 +312,11 @@ mod tests {
 
     #[test]
     fn continuation_joins_lines_and_counts_the_line() {
-        // Tokens: x = 3 + 1 NEWLINE y EOF. The continuation puts `+` on line 1 and `y` on line 2.
+        // Tokens: x = 3 + 1 NEWLINE y EOF. C's line for `+` is the one newline before it plus the
+        // continuation, so 2; for `y` it is two newlines plus the continuation, so 3.
         let tokens = lex(b"x=3 \\\n+1\ny");
         assert_eq!(tokens[3].tok, Tok::Punct(b'+'));
-        assert_eq!(tokens[3].line, 1);
-        assert_eq!(tokens[6].line, 2);
+        assert_eq!(tokens[3].line, 2);
+        assert_eq!(tokens[6].line, 3);
     }
 }

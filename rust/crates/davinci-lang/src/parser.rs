@@ -62,7 +62,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword("if") => self.if_statement(),
             Tok::Keyword("else") => Err(self.syntax()),
             Tok::Keyword(word) => Err(ParseError::NotPorted(format!("{word} statement"))),
-            Tok::Punct(b'{') => Err(ParseError::NotPorted("compound statement".into())),
+            Tok::Punct(b'{') => Err(self.brace()),
             Tok::Shell => Err(ParseError::NotPorted("shell command".into())),
             _ => {
                 let expr = self.expr()?;
@@ -142,6 +142,81 @@ impl<'a> Parser<'a> {
         self.bump();
         if line_end {
             self.column_start = self.pos;
+        }
+    }
+
+    /// A statement that starts with `{`. C's grammar reads it as a compound statement `{ statements }`
+    /// or as a constructor `{ args }` (`c/parser.y`). The two share a prefix, so the constructor is
+    /// committed to by a `,` or by `name =`. Until then a line end or `;` after the first
+    /// expression means a compound statement, and the parser starts it over from the `{`.
+    fn brace(&mut self) -> ParseError {
+        let start = self.pos;
+        let mut committed = false;
+        match self.constructor(&mut committed) {
+            ParseError::Syntax { at }
+                if !committed && matches!(self.toks[at].tok, Tok::Newline | Tok::Punct(b';')) =>
+            {
+                self.pos = start;
+                self.compound()
+            }
+            err => err,
+        }
+    }
+
+    /// `{ args }`, a constructor (C `ID_CONSTRUCT`). Building the value is not ported, so a complete
+    /// constructor is `NotPorted`. An unclosed one fails at the token that cannot continue it, as C
+    /// reports it. `committed` is set once the reading is settled to be a constructor.
+    fn constructor(&mut self, committed: &mut bool) -> ParseError {
+        self.bump();
+        if *self.peek() == Tok::Punct(b'}') {
+            self.bump();
+            return ParseError::NotPorted("struct constructor".into());
+        }
+        loop {
+            let named =
+                matches!(self.peek(), Tok::Ident(_)) && *self.peek_second() == Tok::Punct(b'=');
+            let arg = if named {
+                *committed = true;
+                self.bump();
+                self.bump();
+                self.expr().map(|_| ())
+            } else {
+                self.concat().map(|_| ())
+            };
+            if let Err(err) = arg {
+                return err;
+            }
+            match self.peek() {
+                Tok::Punct(b',') => {
+                    *committed = true;
+                    self.bump();
+                }
+                Tok::Punct(b'}') => {
+                    self.bump();
+                    return ParseError::NotPorted("struct constructor".into());
+                }
+                _ => return self.syntax(),
+            }
+        }
+    }
+
+    /// A compound statement `{ statements }`, from its `{`. It runs to the `}`, which is valid C and
+    /// not ported, or to the end of input, where C discards it silently.
+    fn compound(&mut self) -> ParseError {
+        self.bump();
+        loop {
+            match self.peek() {
+                Tok::Punct(b'}') => {
+                    self.bump();
+                    return ParseError::NotPorted("compound statement".into());
+                }
+                Tok::Eof => return ParseError::End,
+                _ => {
+                    if let Err(err) = self.statement() {
+                        return err;
+                    }
+                }
+            }
         }
     }
 
@@ -334,7 +409,8 @@ impl<'a> Parser<'a> {
                 self.expect(b')')?;
                 Ok(inner)
             }
-            Tok::Punct(b'$' | b'@' | b'{') => Err(ParseError::NotPorted(self.peek_text())),
+            Tok::Punct(b'{') => Err(self.constructor(&mut false)),
+            Tok::Punct(b'$' | b'@') => Err(ParseError::NotPorted(self.peek_text())),
             _ => Err(self.syntax()),
         }
     }
