@@ -79,6 +79,8 @@ static void end_input(void);
 /* Set while the statement being parsed contains an "if" (cleared when the
 ** parser accepts a statement). See end_input(). */
 static int if_in_stmt = 0;
+/* Set when the last line parsed had no newline at its end. See end_input(). */
+static int last_unfinished = 0;
 
 
 void init_history(char *fname);
@@ -653,11 +655,14 @@ static void
 end_input(void)
 {
   static char nl[] = "\n";
+  int unfinished = last_unfinished;
 
   if (!if_in_stmt || indent != 0) return;
-  yy_quiet = 1;
-  parse_buffer(nl);
-  yy_quiet = 0;
+  if (unfinished) {
+    yy_quiet = 1;
+    parse_buffer(nl);
+    yy_quiet = 0;
+  }
   parse_buffer(nl);
 }
 
@@ -680,6 +685,7 @@ parse_buffer(char *buf)
   extern void yy_delete_buffer(void *);
   extern void yy_switch_to_buffer(void *);
 
+  last_unfinished = (buf[0] == '\0' || buf[strlen(buf) - 1] != '\n');
   parent_buffer = (void *) get_current_buffer();
   buffer = (void *) yy_scan_string(buf);
   pp_str = buf;
