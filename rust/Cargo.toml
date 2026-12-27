@@ -6,6 +6,7 @@ members = [
     "crates/davinci-io",
     "crates/davinci-funcs",
     "crates/davinci-lang",
+    "crates/davinci-lrpar",
     "crates/davinci",
 ]
 
