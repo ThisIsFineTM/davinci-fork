@@ -642,8 +642,13 @@ parse_buffer(char *buf)
 
   while((i = yylex()) != 0) {
     /*
-    ** if this is a function definition, do no further parsing yet.
-    **
+    ** Keep this token's text before any evaluate(): eval() runs a nested
+    ** scan, which resets yytext and the lookahead flag below.
+    */
+    char *tok_text = yytext;
+    int unshifted;
+
+    /*
     ** "if (c) s" reads one token past its end to see whether an else
     ** follows. If the parser accepts without taking that token, the token
     ** starts the next statement, so it is given to the parser once more.
@@ -651,8 +656,12 @@ parse_buffer(char *buf)
     for (pass = 0; pass < 2; pass++) {
       curnode = NULL;
       yy_lookahead_unshifted = 0;
-      j = yyparse(i, (Var *)yytext);
+      yytext = tok_text;
+      j = yyparse(i, (Var *)tok_text);
       if (j == -1) quit(0);
+
+      /* Read the flag now: a nested parse in evaluate() resets it. */
+      unshifted = (j == 1 && yy_lookahead_unshifted);
 
       if (j == 1 && curnode != NULL) {
         node = curnode;
@@ -663,7 +672,7 @@ parse_buffer(char *buf)
         indent = 0;
         cleanup(scope_tos());
       }
-      if (j != 1 || !yy_lookahead_unshifted) break;
+      if (!unshifted) break;
     }
   }
 
