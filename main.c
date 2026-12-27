@@ -673,8 +673,15 @@ end_input(void)
 
 extern Var *curnode;
 
+/*
+** Parses buf one statement at a time, evaluating each statement when the
+** parser accepts it. With print (parse_buffer), the value is printed and the
+** scope is cleaned up. Without it (eval_buffer), the value stays on the scope
+** stack for the caller, and pp_str stays as the caller set it, so a parse
+** error in an eval() string reports the line that called eval().
+*/
 void
-parse_buffer(char *buf)
+parse_tokens(char *buf, int print)
 {
   int i,j = 0, pass;
   extern char *yytext;
@@ -690,10 +697,9 @@ parse_buffer(char *buf)
   extern void yy_delete_buffer(void *);
   extern void yy_switch_to_buffer(void *);
 
-  last_unfinished = (buf[0] == '\0' || buf[strlen(buf) - 1] != '\n');
   parent_buffer = (void *) get_current_buffer();
   buffer = (void *) yy_scan_string(buf);
-  pp_str = buf;
+  if (print) pp_str = buf;
 
   curnode = NULL;
 
@@ -725,11 +731,15 @@ parse_buffer(char *buf)
       if (j == 1 && curnode != NULL) {
         node = curnode;
         evaluate(node);
-        v = pop(scope_tos());
-        pp_print(v);
+        if (print) {
+          v = pop(scope_tos());
+          pp_print(v);
+        }
         free_tree(node);
-        indent = 0;
-        cleanup(scope_tos());
+        if (print) {
+          indent = 0;
+          cleanup(scope_tos());
+        }
       }
       if (!unshifted) break;
     }
@@ -737,6 +747,13 @@ parse_buffer(char *buf)
 
   yy_delete_buffer((struct yy_buffer_state *)buffer);
   if (parent_buffer) yy_switch_to_buffer(parent_buffer);
+}
+
+void
+parse_buffer(char *buf)
+{
+  last_unfinished = (buf[0] == '\0' || buf[strlen(buf) - 1] != '\n');
+  parse_tokens(buf, 1);
 }
 
 void
