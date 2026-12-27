@@ -23,24 +23,6 @@ leftover program memory. Tested with 3x4x5 float images written by the old build
 
 No data file in this repo, LFS files included, was found with 5-byte floats.
 
-## C parser: limits and crashes
-
-Found while porting the thin slice (`rust/crates/davinci-lang`). Each row was run on the C binary built from
-`c/` with `c/build.sh`. Not fixed in C yet; no C fix PR is filed.
-
-| Input | C | Rust (this port) |
-|-------|---|------------------|
-| `x=` then 200 or 300 nested `(` `)` around `1` | Prints nothing, and the statement is lost, on every run | Computes `1` up to 500 levels (`MAX_NESTING`) |
-| `x=` then 600 to 4000 nested `(` `)` | Parse error; the message after it changes from run to run | Refused as not ported (exit 125) past 500 levels |
-| `x=a=a=` ... `1` with 300 `a=` | Parse error (long caret) | Computes `1` |
-| `if (1)` repeated n times, then `exit(6);` and `exit(7);` | Exit 6 for n up to 45; exit 7 for n from 49 to 70; no exit (status 0) from n = 80 | Exit 6 for every n tested: 10 to 100, and 400 |
-| `x=1+1+` ... with 15000 or 20000 terms | Segmentation fault (exit 139). 10000 terms runs | Runs up to 10000 operators per statement (`MAX_OPERATORS`); refused beyond |
-| 300 nested `f(` ... `)` calls | Aborts (exit 134) | Refused as not ported (exit 125) past the nesting limit |
-
-Where C fails or gives a result that differs run to run, the port has no C output to match. It refuses
-the input (exit 125, "not ported") or computes the value, as above. `rust/crates/davinci/tests/cli.rs`
-pins the refusals.
-
 ## Found, awaiting a ruling
 
 | Behavior | Notes |
@@ -146,6 +128,46 @@ x=exit(1)(2)
   and its `name` is NULL. The grammar allows it: `c/parser.y:270` takes any `postfix_expr` on the left of `(`.
 - Rust (`a1ce7ef`): `parse error, line 0`, exit status 0. No crash.
 
+### 6. A long chain of `if` loses statements
+
+```
+if (1) if (1) ... if (1) exit(6);
+exit(7);
+```
+
+The `if (1)` is repeated n times, then `exit(6);` and `exit(7);` follow.
+
+- C: exit 6 for n up to 45; exit 7 for n from 49 to 70, so `exit(6);` is lost; no exit (status 0) from n = 80,
+  so both are lost.
+- Rust: exit 6 for every n tested: 10 to 100, and 400.
+- Expected: exit 6 for every n, as Rust gives.
+- Related to entry 1 (the token after `if` without `else`), but the chain length matters here.
+- Cause not traced.
+
+### 7. Long sums crash
+
+```
+x=1+1+ ... (N terms)
+```
+
+- C: with 15000 or 20000 terms, segmentation fault, exit status 139. 10000 terms runs.
+- Rust: runs up to 10000 operators per statement (`MAX_OPERATORS`); refused beyond, as not ported.
+- Expected: an error message, not a crash.
+- Cause not traced.
+
+### 8. Deep nested function calls abort
+
+300 nested `f(` ... `)` calls.
+
+- C: aborts, exit status 134.
+- Rust: refused as not ported (exit 125) past the nesting limit.
+- Expected: an error message, not an abort.
+- Cause not traced.
+
+Where C fails, or gives a result that differs from run to run, the port has no C output to match. It refuses
+the input (exit 125, "not ported") or computes the value, as entries 6 to 8 and the questions below say.
+`rust/crates/davinci/tests/cli.rs` pins the refusals.
+
 ## C parser questions (not decided)
 
 These may be intended. Each is listed for the owner to rule on; none is a bug entry above.
@@ -159,16 +181,19 @@ These may be intended. Each is listed for the owner to rule on; none is a bug en
    exit status 125.
 4. **Deep nesting.** The script is `x=` then N `(`, then `1`, then N `)`, then a newline and `y=2`.
    - C prints `1`, `2` for N = 100, 150, 180, 190, 400, 500.
-   - C prints nothing for N = 200, 250, 300. The `y=2` line is lost too, with no message.
-   - C reports a parse error for N = 520, 600, 800, 1000, 1200. So the parse error starts between 500 and 520
+   - C prints nothing for N = 200, 250, 300, on every run. The `y=2` line is lost too, with no message.
+   - C reports a parse error for N = 520, 600, 800, 1000, 1200, and for N from 600 to 4000 (the values tested).
+     The message after the error changes from run to run. So the parse error starts between 500 and 520
      pairs, not near 1000.
    - Whether `2` prints after that error changes between runs: at 600 it printed in 5 of 5 runs; at 1200 in 1 of 5.
      That suggests reads of uninitialized state (hypothesis, not checked).
    - Rust (`a1ce7ef`): `1`, `2` for N = 100, 150, 180, 190, 200, 250, 300, 400 and 500. At 200, 250 and 300 C
-     prints nothing, and Rust prints `1`, `2`. For N = 520 and above Rust refuses the statement (`not ported`,
-     exit status 125) and prints only `2`.
+     prints nothing, and Rust prints `1`, `2`. Rust computes up to 500 pairs (`MAX_NESTING`). For N = 520 and
+     above Rust refuses the statement (`not ported`, exit status 125) and prints only `2`.
    - Cause not traced.
 5. **Long chained assignment.** `v0=v1=...=vN=1` then `v0`, where N is the number of `=` signs. C prints `1`, `1`
    for N up to 98. At 99 it prints `Unable to find variable: v0` and `1`. At 200 it reports a parse error at line 0.
    Rust (`a1ce7ef`) prints `1`, `1` at 200.
+   - The single-name form, `x=a=a=...=1` with 300 `a=`: C reports a parse error with a long caret. Rust
+     computes `1`.
    - Cause not traced.
