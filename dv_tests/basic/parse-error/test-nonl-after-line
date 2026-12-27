@@ -1,0 +1,5 @@
+# A file "a=1" then "q" with no newline: q runs and prints as it does with one.
+cmd = "d=$(mktemp -d) && cd $d && printf 'a=1\\nq' | davinci -q -f /dev/stdin > a.out 2>&1; printf 'a=1\\nq\\n' | davinci -q -f /dev/stdin > b.out 2>&1; cmp -s a.out b.out && test -s b.out && echo same || echo differ; cd /; rm -rf $d";
+result = syscall(cmd);
+if (result[,1]=="same") exit(0);
+exit(1);

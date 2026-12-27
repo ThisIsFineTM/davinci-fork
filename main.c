@@ -616,7 +616,10 @@ process_streams(void)
 
   while (nfstack) {
     int depth;
+    size_t n;
 
+    /* Each input is judged by its own last line (see end_input()). */
+    last_unfinished = 0;
     while (fgets(buf, 1024, ftos) != NULL) {
       /*
       ** Count the line before parsing it, as lhandler does, so that
@@ -626,6 +629,17 @@ process_streams(void)
       ** file.
       */
       pp_line++;
+      /*
+      ** A last line with no newline is given one here, so that it lexes as
+      ** the same line with one does (a CR at its end, for instance, is part
+      ** of a CR LF pair only in the same buffer). A line that fills the
+      ** buffer is left to end_input().
+      */
+      n = strlen(buf);
+      if (n > 0 && n < sizeof(buf) - 1 && buf[n - 1] != '\n' && feof(ftos)) {
+        buf[n] = '\n';
+        buf[n + 1] = '\0';
+      }
       parse_buffer(buf);
     }
 
@@ -640,30 +654,21 @@ process_streams(void)
 }
 
 /*
-** The end of an input (a script, a sourced file, or stdin). An "if" with no
-** else waits for the token after it, and at the end of the input nothing
-** comes, so the statement is never run. Here the input ends as if the last
-** line were followed by Enter and then a blank line: the newline ends a last
-** line that has none, and the blank line is the lookahead that lets the "if"
-** run. Only an "if" statement is finished this way. A statement that is not
-** an "if" is left as it was, and so is anything inside an open block. A last
-** line that is an incomplete expression stays silent, as it was before.
+** The end of an input (a script, a sourced file, or stdin). Its last line may
+** have no newline, and an "if" with no else waits for the token after it, which
+** at the end of the input never comes. Here the input ends as if its last line
+** were followed by a newline, and then by a blank line when an "if" is still
+** waiting. The newline is what a last line with one gets, so the same parse
+** errors and output follow. The blank line is the lookahead that lets the "if"
+** run; it is not given inside an open block.
 */
-extern int yy_quiet;
-
 static void
 end_input(void)
 {
   static char nl[] = "\n";
-  int unfinished = last_unfinished;
 
-  if (!if_in_stmt || indent != 0) return;
-  if (unfinished) {
-    yy_quiet = 1;
-    parse_buffer(nl);
-    yy_quiet = 0;
-  }
-  parse_buffer(nl);
+  if (last_unfinished) parse_buffer(nl);
+  if (if_in_stmt && indent == 0) parse_buffer(nl);
 }
 
 extern Var *curnode;

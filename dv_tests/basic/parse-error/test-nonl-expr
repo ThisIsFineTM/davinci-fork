@@ -1,0 +1,6 @@
+# A last line with no newline runs as it does with one. The script "q" with no
+# newline must print the same output as "q" with one, not nothing.
+cmd = "d=$(mktemp -d) && cd $d && printf 'q' | davinci -q -f /dev/stdin > a.out 2>&1; printf 'q\\n' | davinci -q -f /dev/stdin > b.out 2>&1; cmp -s a.out b.out && test -s b.out && echo same || echo differ; cd /; rm -rf $d";
+result = syscall(cmd);
+if (result[,1]=="same") exit(0);
+exit(1);
