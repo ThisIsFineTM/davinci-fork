@@ -37,7 +37,7 @@ void start_save()
     if (tmp == NULL || (save_fp = fopen(tmp, "w")) == NULL ) {
         parse_error("define: unable to open temp file");
         if (tmp) free(tmp);
-        return(NULL);
+        return;
     }
     strcpy(save_file, tmp);
 }
@@ -144,7 +144,8 @@ comment #.*
 <ufunc>"\r\n"      { MYECHO; };
 <ufunc>"\n"        { MYECHO; };
 <ufunc>{comment}   { MYECHO; }
-<ufunc>[^{}]*      { MYECHO; };
+<ufunc>[^{}\"'#/]+ { MYECHO; };
+<ufunc>[\"'#/]     { MYECHO; };
 
 
 <comment>[^*\r\n]*      { MYECHO; /* eat anything that's not a '*' */ }
