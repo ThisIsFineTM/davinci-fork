@@ -1,0 +1,7 @@
+define s1(x){
+ s=";}"
+ return(s)
+}
+a=s1(x=1)
+if (a==";}") exit(0)
+exit(1)
