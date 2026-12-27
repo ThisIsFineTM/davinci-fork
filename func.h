@@ -91,6 +91,7 @@ Var *pp_get_cvar (char *);		/* get control variable */
 Var * pp_shell(char *cmd);
 void pp_print_struct(Var *v, int indent, int depth);
 int pp_compare(Var *a, Var *b);
+int promote_format(int a, int b);
 
 void dump_var(Var *v, int indent, int limit);
 

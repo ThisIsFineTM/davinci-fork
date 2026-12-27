@@ -1941,7 +1941,7 @@ compare_vars(Var *a, Var *b)
         return(0);
       }
 
-      format = max(V_FORMAT(a), V_FORMAT(b));
+      format = promote_format(V_FORMAT(a), V_FORMAT(b));
 
       for (i = 0 ; i < V_DSIZE(a) ; i++) {
         switch(format) {

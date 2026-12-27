@@ -104,6 +104,22 @@ is_relop(int op)
 
 
 /**
+ ** promote_format()   - format in which math and comparisons compute
+ **
+ ** float with long computes in double. The larger-format rule alone
+ ** picked LONG (7 > FLOAT 4), which truncated float operands.
+ ** All other pairs take the larger format.
+ **/
+
+int
+promote_format(int a, int b)
+{
+    if ((a == FLOAT && b == LONG) || (a == LONG && b == FLOAT))
+        return DOUBLE;
+    return max(a, b);
+}
+
+/**
  ** pp_math()   - perform requested math operation
  **/
 
@@ -170,6 +186,9 @@ pp_math(Var * a, int op, Var * b)
     **/
 
     in_format = out_format =  max(V_FORMAT(a), V_FORMAT(b));
+    if (op != ID_LSHIFT && op != ID_RSHIFT) {	/* shifts keep the old format */
+        in_format = out_format = promote_format(V_FORMAT(a), V_FORMAT(b));
+    }
 
     if (is_relop(op)) {
         out_format = BYTE;
@@ -371,7 +390,7 @@ pp_compare(Var * a, Var * b)
     if (dsize == 0)
         dsize = 1;	/* impossible? */
 
-    in_format = max(V_FORMAT(a), V_FORMAT(b));
+    in_format = promote_format(V_FORMAT(a), V_FORMAT(b));
 
     V_TYPE(val) = ID_VAL;
     V_FORMAT(val) = V_FORMAT(a);
