@@ -130,13 +130,24 @@ impl Format {
         }
     }
 
-    /// Result format of a binary operation: the operand with the larger code.
-    /// C: `in_format = out_format = max(V_FORMAT(a), V_FORMAT(b))` (`c/pp_math.c:172`).
+    /// Result format of a binary operation.
     ///
-    /// So `float + long` is `long` (7 > 4) and the fraction is lost. This
-    /// reproduces C; see `docs/porting/value-type.md`.
+    /// Otherwise the operand with the larger C code, which is `max(V_FORMAT(a),
+    /// V_FORMAT(b))` at `c/pp_math.c:172`. The exception is float with long, in either
+    /// order, which gives double. That is the owner's ruling, matching the fixed C
+    /// (a separate C PR). The old binary gave long, so `c/` still differs until that lands.
+    /// See `docs/porting/value-type.md`, section 3.
     pub const fn promote(a: Format, b: Format) -> Format {
-        if a.code() >= b.code() { a } else { b }
+        match (a, b) {
+            (Format::Float, Format::Long) | (Format::Long, Format::Float) => Format::Double,
+            _ => {
+                if a.code() >= b.code() {
+                    a
+                } else {
+                    b
+                }
+            }
+        }
     }
 }
 
@@ -701,12 +712,12 @@ mod tests {
             ("long", "short", "long"),
             ("long", "int", "long"),
             ("long", "long", "long"),
-            ("long", "float", "long"),
+            ("long", "float", "double"),
             ("long", "double", "double"),
             ("float", "byte", "float"),
             ("float", "short", "float"),
             ("float", "int", "float"),
-            ("float", "long", "long"),
+            ("float", "long", "double"),
             ("float", "float", "float"),
             ("float", "double", "double"),
             ("double", "byte", "double"),
@@ -740,10 +751,27 @@ mod tests {
         }
     }
 
+    // Owner ruling: float with long, in either order, promotes to double. This matches the
+    // fixed C (a separate C PR), not the old binary, which gave long.
     #[test]
-    fn long_plus_float_is_long_in_c() {
-        // The surprising pair, observed: long wins because 7 > 4.
-        assert_eq!(Format::promote(Format::Float, Format::Long), Format::Long);
-        assert_eq!(Format::promote(Format::Long, Format::Float), Format::Long);
+    fn float_with_long_promotes_to_double_in_either_order() {
+        assert_eq!(Format::promote(Format::Float, Format::Long), Format::Double);
+        assert_eq!(Format::promote(Format::Long, Format::Float), Format::Double);
+    }
+
+    // Every other pair keeps the larger-code rule.
+    #[test]
+    fn other_promotions_are_unchanged() {
+        assert_eq!(Format::promote(Format::Float, Format::Int), Format::Float);
+        assert_eq!(Format::promote(Format::Long, Format::Int), Format::Long);
+        assert_eq!(
+            Format::promote(Format::Double, Format::Long),
+            Format::Double
+        );
+        assert_eq!(
+            Format::promote(Format::Long, Format::Double),
+            Format::Double
+        );
+        assert_eq!(Format::promote(Format::Byte, Format::Short), Format::Short);
     }
 }

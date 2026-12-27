@@ -103,7 +103,11 @@ show layout. The raw dump and `load_raw` are what show it.
 `pp_math` (`c/pp_math.c:111`) takes the result format as
 `max(V_FORMAT(a), V_FORMAT(b))` on the **C codes** (`c/pp_math.c:172`). Codes are
 `BYTE=1 SHORT=2 INT=3 FLOAT=4 VAX_FLOAT=5 VAX_INTEGER=6 LONG=7 DOUBLE=8 USHORT=9 UINT=10`.
-Probe of all 36 pairs of the six creatable formats, `format(a+b)` with `create(1,1,1,format=…)`:
+The function's return type is `Var *` (`c/pp_math.c:111`). The result format is the `V_FORMAT` of
+the `val` it builds (`c/pp_math.c:201`).
+
+Probe of all 36 pairs of the six creatable formats, `format(a+b)` with `create(1,1,1,format=…)`,
+on the **old** C binary:
 
 | a \ b | byte | short | int | long | float | double |
 |---|---|---|---|---|---|---|
@@ -114,13 +118,26 @@ Probe of all 36 pairs of the six creatable formats, `format(a+b)` with `create(1
 | float | float | float | float | **long** | float | double |
 | double | double | double | double | double | double | double |
 
-Bold cells are the surprise. `float + long` is `long`, so the fraction is lost. Observed:
-`a=create(1,1,1,format=long,start=1.7,step=0); b=create(1,1,1,format=float,start=2.6,step=0); c=a+b`
-gives `format(c)` = `long` and `c[1]` = `3`, where a float result would be `3.600000`. `b+a` is the
-same. Relational operators give `byte` (`a < b` → `byte`).
+**Owner ruling: float with long, in either order, promotes to double.** Every other pair keeps the
+larger-code rule. The bold cells are the ruled change: old C gave `long`, which dropped the fraction.
+Observed on the old binary: `a=create(1,1,1,format=long,start=1.7,step=0); b=create(1,1,1,format=float,start=2.6,step=0); c=a+b`
+gave `format(c)` = `long` and `c[1]` = `3`, where the ruled result is `double` with `3.6`.
+Relational operators give `byte` (`a < b` → `byte`), unchanged.
 
-`Format::promote` reproduces this. Parity is the default, and the rule is one line. The
-ruling is open (section 8).
+Ruled table (what `Format::promote` implements):
+
+| a \ b | byte | short | int | long | float | double |
+|---|---|---|---|---|---|---|
+| byte | byte | short | int | long | float | double |
+| short | short | short | int | long | float | double |
+| int | int | int | int | long | float | double |
+| long | long | long | long | long | **double** | double |
+| float | float | float | float | **double** | float | double |
+| double | double | double | double | double | double | double |
+
+The ruled table matches the **fixed C**, which is being changed in a separate PR. The old binary
+still gives `long` in the bold cells, so `c/` and the Rust port disagree there until that PR lands.
+The rule is in `Format::promote` (tested for all 36 pairs and for the other-pair cases).
 
 Not probed: `USHORT` (9) and `UINT` (10) have codes above `DOUBLE` (8), so `max()` would pick them
 over any other format. `VAX_FLOAT` (5) beats `FLOAT` (4) the same way. Read from `c/pp_math.c:252-277`:
@@ -193,14 +210,14 @@ C bugs found (**reported, not fixed**: the brief keeps `c/` as the oracle):
 1. **`create(-1,2,2)` never returns.** `dsize = (size_t)x*(size_t)y*(size_t)z` (`c/ff.c:770`) runs
    before the sign check (`c/ff.c:789`). Observed: `timeout 20` killed it, exit 124. Not a crash in
    the probe, but a hang. Obvious bug, to be fixed on `main` with a test (AGENTS.md "C bugs").
-2. **`float + long` truncates to long.** `max()` on codes (`c/pp_math.c:172`). Shown in section 3.
-   Plausibly a bug: a float result loses its fraction. Needs a ruling (section 8).
+2. **`float + long` truncates to long** (old binary). `max()` on codes (`c/pp_math.c:172`). Shown in
+   section 3. **Ruled**: float with long promotes to double (section 8); the C fix is a separate PR.
 3. **`FORMAT2STR` out of range for `UINT`** (`c/init.c:2`, code 10, ten entries). Read only.
 
 ## 8. Open questions for the owner
 
-1. **Promotion.** Keep C's code-`max` (float + long → long), or change to a float-preserving rule?
-   This port keeps C for now (`Format::promote`, tested against all 36 pairs). A change needs your ruling.
+1. **Promotion.** Ruled (section 3): float with long gives double; other promotions unchanged.
+   The C fix lands in a separate PR.
 2. **C bug 1.** File the `create` fix against `main` now? The brief says report only.
 3. **Unnamed struct fields.** `create_struct` can leave a field unnamed (`c/ff_struct.c:402`). Kept as
    `Option<name>`.
@@ -211,8 +228,8 @@ C bugs found (**reported, not fixed**: the brief keeps `c/` as the oracle):
 Commands run in `rust/` on branch `port-value-type` (from `origin/davinci-rs` 87fd19d):
 
 ```
-cargo test -p davinci-core          # 31 passed, 0 failed
-cargo test                          # whole workspace: all crates pass (31 + 0 each)
+cargo test -p davinci-core          # 32 passed, 0 failed
+cargo test                          # whole workspace: all crates pass (32 + 0 each)
 cargo fmt --check                   # exit 0 (after cargo fmt)
 cargo clippy --all-targets -- -D warnings   # exit 0
 ```
