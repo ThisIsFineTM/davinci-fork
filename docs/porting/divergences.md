@@ -6,7 +6,21 @@ C bugs found during the port, and deliberate differences from C behavior.
 
 | Bug | Fix |
 |-----|-----|
-| `iom_NBYTESI` sized float as 5 bytes: ISIS float suffix planes read back wrong, and raw, ISIS, VICAR and ENVI writers wrote 5 bytes per float. Files written with float data before the fix may not read correctly (not checked). | [#2](https://github.com/ThisIsFineTM/davinci-fork/pull/2) |
+| `iom_NBYTESI` sized float as 5 bytes: ISIS float suffix planes read back wrong, and raw, ISIS, VICAR and ENVI writers wrote 5 bytes per float. Old files: see below. | [#2](https://github.com/ThisIsFineTM/davinci-fork/pull/2) |
+
+## Float files written before the fix
+
+The values are correct 4-byte floats, followed by junk read past the end of the writer's buffer, which may include
+leftover program memory. Tested with 3x4x5 float images written by the old build:
+
+| File | With the fixed build |
+|------|----------------------|
+| VICAR, ENVI | Read correctly. The VICAR `RECSIZE` is still wrong, so other tools may misread it (not tested). |
+| Raw | Data intact at the start, with extra trailing bytes. |
+| ISIS suffix planes | Read correctly; only the old reader was wrong. |
+| ISIS core | Unreadable until the label's `CORE_ITEM_BYTES = 5` is changed to `4`. |
+
+No data file in this repo, LFS files included, was found with 5-byte floats.
 
 ## Found, awaiting a ruling
 
