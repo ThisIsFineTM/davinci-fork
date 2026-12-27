@@ -128,11 +128,52 @@ fn an_if_without_else_keeps_the_token_after_it() {
 }
 
 #[test]
-fn an_if_at_end_of_input_never_runs() {
+fn an_if_at_end_of_input_runs() {
+    // C: the input's end is read as the token after the `if`, so the `if` runs and exits 4.
     let path = script("if-at-eof", "if (1) exit(4)\n");
     let out = davinci(&path);
     assert!(out.stdout.is_empty());
+    assert_eq!(out.status.code(), Some(4));
+}
+
+#[test]
+fn an_if_with_no_newline_at_end_of_input_runs() {
+    // C: the last line is ended as if by a newline, then the `if` runs. The else branch too.
+    let path = script("if-no-newline-at-eof", "if (1) a=1");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"1\t\n".as_slice());
     assert_eq!(out.status.code(), Some(0));
+
+    let path = script("if-else-no-newline-at-eof", "if (0) a=1\nelse q=2");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"2\t\n".as_slice());
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn a_plain_statement_with_no_newline_at_end_of_input_is_dropped() {
+    // C: `a=1` with no newline is never reduced, so it never runs and prints nothing.
+    let path = script("plain-no-newline-at-eof", "a=1");
+    let out = davinci(&path);
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn an_incomplete_if_at_end_of_input_stays_silent() {
+    // C: the last line ends inside an expression, and an open brace is never closed. Neither prints.
+    for (name, text) in [
+        ("if-incomplete-expr", "if (1) a=1 +"),
+        ("if-open-brace", "if (1) {a=1"),
+        ("if-no-body", "if (1)"),
+    ] {
+        let path = script(name, text);
+        let out = davinci(&path);
+        assert!(out.stdout.is_empty(), "{name} stdout: {:?}", out.stdout);
+        assert!(out.stderr.is_empty(), "{name} stderr: {:?}", out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{name}");
+    }
 }
 
 #[test]

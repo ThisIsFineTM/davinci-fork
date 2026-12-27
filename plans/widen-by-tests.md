@@ -226,6 +226,10 @@ boxes. Checkboxes are unchecked until the PR is open and verified.
 
 PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16](https://github.com/ThisIsFineTM/davinci-fork/pull/16) (`davinci-rs`).
 
+- [x] End of input (entry 1, last bullet): an `if` that is the last line of a script, sourced file or stdin runs.
+  PRs: [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`main`), [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`davinci-rs`). Tests:
+  `basic/parse-error/test-if-last-line`, `test-if-else-last-line`, `test-if-sourced-no-else`. Rust: `an_if_at_end_of_input_runs`
+  and the other end-of-input CLI tests in `rust/crates/davinci/tests/cli.rs`.
 - [ ] Depends: none (R15 = fix in C, ruled 2026-12-27). Needed before W11.
 - [ ] Files (C): `c/parser.y`, `c/main.c`, `c/parser.c` (regenerate). Test: `dv_tests/basic/parse-error/` new script.
 - [ ] Change: the token that ends an `if` line is kept for the next statement.
