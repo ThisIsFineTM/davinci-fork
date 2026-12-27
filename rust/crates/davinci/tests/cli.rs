@@ -137,8 +137,126 @@ fn an_if_at_end_of_input_never_runs() {
 }
 
 #[test]
+fn a_nested_if_at_end_of_input_runs() {
+    // C: the inner `if` reads the newline, the outer `if` sees end of input and still runs.
+    let path = script("nested-if-at-eof", "if (1) if (1) 7;\n");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"7\t\n".as_slice());
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
 fn integer_literals_above_int_are_long() {
     let path = script("long-literal", "exit(4294967300)\n");
     let out = davinci(&path);
     assert_eq!(out.status.code(), Some(4));
+}
+
+#[test]
+fn a_left_operand_name_is_read_when_the_operation_runs() {
+    // C reads `a` after the right operand has run, so the assignment `a=5` inside it is seen: 5-5.
+    let path = script("late-name-read", "a=1\nb=a-(a=5)\nb\n");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"1\t\n0\t\n0\t\n".as_slice());
+    assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn a_left_operand_string_is_read_when_the_operation_runs() {
+    let path = script("late-string-read", "s=\"x\"\nt=s+(s=\"y\")\nt\n");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"\"x\"\n\"yy\"\n\"yy\"\n".as_slice());
+    assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn byte_results_saturate_at_zero_and_255() {
+    // C: `saturate_byte` clamps the difference to 0..=255, so 0-1 is 0, where a wrap gives 255.
+    let path = script("byte-saturates", "x=(1==0)-(1==1)\nx\n");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"0\t\n0\t\n".as_slice());
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn int_results_wrap_at_the_int_limit() {
+    // C: int arithmetic wraps. Only bytes and shorts saturate.
+    let path = script("int-wraps", "x=2147483647\ny=x+1\ny\n");
+    let out = davinci(&path);
+    assert_eq!(
+        out.stdout,
+        b"2147483647\t\n-2147483648\t\n-2147483648\t\n".as_slice()
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn an_unset_name_in_if_takes_the_then_branch() {
+    // C: `is_zero` on an unset name is false, so the then-branch runs. No message is printed.
+    let path = script("unset-if", "if (y) exit(3);\nexit(4);\n");
+    let out = davinci(&path);
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
+    assert_eq!(out.status.code(), Some(3));
+}
+
+#[test]
+fn a_failed_right_operand_ends_the_operation_without_a_message_for_the_left() {
+    // C: the right operand fails first, so `pp_math` returns before it looks at the unset `y`.
+    let path = script("failed-right", "b=y-(1+z)\nb\n");
+    let out = davinci(&path);
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert_eq!(
+        out.stderr,
+        b"error: Variable not found: z\nUnable to find variable: b\n".as_slice()
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn deep_parentheses_are_refused_without_a_crash() {
+    // C gives parse errors or nothing at this depth, and the result changes from run to run, so
+    // there is no C output to match. The port refuses it: a not-ported status, and no signal.
+    let text = format!("x={}1{};\nexit(0)\n", "(".repeat(1500), ")".repeat(1500));
+    let out = davinci(&script("deep-parens", &text));
+    assert_eq!(out.status.code(), Some(125), "status: {:?}", out.status);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("not ported"),
+        "stderr: {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn long_sums_do_not_crash() {
+    // C runs 10000 terms and segfaults at 15000. The port must end with a status, not a signal.
+    let text = format!("x={}1;\nx\n", "1+".repeat(20000));
+    let out = davinci(&script("long-sum", &text));
+    assert!(
+        out.status.code().is_some(),
+        "killed by signal: {:?}",
+        out.status
+    );
+}
+
+#[test]
+fn a_chain_of_ifs_reads_one_token_past_it_in_all() {
+    // C reads the token after an `if` without `else` once, for the whole chain. With eight levels a
+    // read per level would drop past `exit(6);` and the statement would be lost.
+    let text = format!("{}exit(6);\nexit(7);\n", "if (1) ".repeat(8));
+    let out = davinci(&script("if-chain-8", &text));
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert_eq!(out.status.code(), Some(6));
+}
+
+#[test]
+fn a_chain_of_two_ifs_drops_one_token_like_c() {
+    // C: `if (1) if (1) x=1` reads `y` once and drops it. The `=2` that follows is a parse error.
+    let path = script("if-chain-lookahead", "if (1) if (1) x=1\ny=2\ny\n");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"1\t\n***  ^ parse error, line 1\n".as_slice());
+    assert_eq!(out.stderr, b"Unable to find variable: y\n".as_slice());
+    assert_eq!(out.status.code(), Some(0));
 }

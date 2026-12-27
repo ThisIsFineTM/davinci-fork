@@ -23,6 +23,16 @@ pub enum ParseError {
 
 type Result<T> = std::result::Result<T, ParseError>;
 
+/// Deepest nesting of statements, expressions and primaries that the parser follows. A parenthesis
+/// takes two levels (`expr`, then `primary`), so this allows about 500 of them. Input nested deeper
+/// is refused as not ported. C's parser fails erratically from a few hundred levels (its output
+/// changes from run to run), so there is no C result to match.
+pub const MAX_NESTING: usize = 1024;
+
+/// Most operators in one statement. Evaluation recurses once per operator along a chain, so this
+/// bounds the stack the interpreter needs. C runs chains of 10000 terms and crashes at 15000.
+pub const MAX_OPERATORS: usize = 10_000;
+
 /// Parses a token list one statement at a time.
 pub struct Parser<'a> {
     toks: &'a [Token],
@@ -30,6 +40,12 @@ pub struct Parser<'a> {
     /// The first token counted for the parse-error caret. C resets its column counter when a line
     /// end is reduced as a separator (`pp_count = 0` in `c/parser.y`).
     column_start: usize,
+    /// Levels of `statement`, `expr` and `primary` currently open.
+    nesting: usize,
+    /// Operators built so far in the current top-level statement.
+    operators: usize,
+    /// Set when an `if` without `else` has read the token after it, as the enclosing `if` checks.
+    read_ahead: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -38,6 +54,9 @@ impl<'a> Parser<'a> {
             toks,
             pos: 0,
             column_start: 0,
+            nesting: 0,
+            operators: 0,
+            read_ahead: false,
         }
     }
 
@@ -53,6 +72,35 @@ impl<'a> Parser<'a> {
 
     /// Parses one statement and consumes its separator.
     pub fn statement(&mut self) -> Result<Stmt> {
+        if self.nesting == 0 {
+            self.operators = 0;
+        }
+        self.nested(Self::statement_body)
+    }
+
+    /// Runs one level of the grammar, refusing input nested past [`MAX_NESTING`].
+    fn nested<T>(&mut self, parse: fn(&mut Self) -> Result<T>) -> Result<T> {
+        if self.nesting == MAX_NESTING {
+            return Err(ParseError::NotPorted("expression nested too deeply".into()));
+        }
+        self.nesting += 1;
+        let result = parse(self);
+        self.nesting -= 1;
+        result
+    }
+
+    /// Counts one operator node and refuses the statement once it has too many.
+    fn count_operator(&mut self) -> Result<()> {
+        self.operators += 1;
+        if self.operators > MAX_OPERATORS {
+            return Err(ParseError::NotPorted(
+                "statement with too many operators".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn statement_body(&mut self) -> Result<Stmt> {
         match self.peek() {
             Tok::Eof => Err(ParseError::End),
             Tok::Newline | Tok::Punct(b';') => {
@@ -225,17 +273,24 @@ impl<'a> Parser<'a> {
         self.expect(b'(')?;
         let cond = self.expr()?;
         self.expect(b')')?;
+        self.read_ahead = false;
         let then = Box::new(self.statement()?);
+        // An `if` without `else` in the then-branch has already read the token after it. C reads
+        // that token once for the whole chain of `if`s, so this `if` does not read another.
+        let then_read_ahead = std::mem::take(&mut self.read_ahead);
         let otherwise = if *self.peek() == Tok::Keyword("else") {
             self.bump();
             Some(Box::new(self.statement()?))
         } else {
             // C reduces an `if` without `else` only when it reads the next token. At the end of
             // input it never runs. Otherwise that token is read and dropped, and the `if` runs.
-            if *self.peek() == Tok::Eof {
+            if !then_read_ahead && *self.peek() == Tok::Eof {
                 return Err(ParseError::End);
             }
-            self.bump();
+            if !then_read_ahead {
+                self.bump();
+            }
+            self.read_ahead = true;
             None
         };
         Ok(Stmt::If {
@@ -247,6 +302,10 @@ impl<'a> Parser<'a> {
 
     /// `expr: concat | assignment_expr`. Only a plain name may be assigned to.
     fn expr(&mut self) -> Result<Expr> {
+        self.nested(Self::expr_body)
+    }
+
+    fn expr_body(&mut self) -> Result<Expr> {
         let lhs = self.concat()?;
         match self.peek() {
             Tok::Punct(b'=') => {
@@ -314,6 +373,7 @@ impl<'a> Parser<'a> {
             };
             self.bump();
             let rhs = self.unary()?;
+            self.count_operator()?;
             lhs = binary_node(op, lhs, rhs);
         }
     }
@@ -328,6 +388,7 @@ impl<'a> Parser<'a> {
         while let Some(&(_, op)) = ops.iter().find(|(tok, _)| tok == self.peek()) {
             self.bump();
             let rhs = operand(self)?;
+            self.count_operator()?;
             lhs = binary_node(op, lhs, rhs);
         }
         Ok(lhs)
@@ -383,6 +444,10 @@ impl<'a> Parser<'a> {
     }
 
     fn primary(&mut self) -> Result<Expr> {
+        self.nested(Self::primary_body)
+    }
+
+    fn primary_body(&mut self) -> Result<Expr> {
         let tok = self.peek().clone();
         match tok {
             Tok::Ident(name) => {

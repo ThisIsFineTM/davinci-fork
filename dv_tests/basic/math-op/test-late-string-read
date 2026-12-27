@@ -1,0 +1,4 @@
+s="x"
+t=s+(s="y")
+if (t=="yy") exit(0);
+exit(1);
