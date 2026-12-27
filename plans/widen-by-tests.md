@@ -4,7 +4,7 @@ Status: draft (written; execution starts on the owner's go)
 Mode: poteto-mode, playbook `multi-phase-plan.md`
 Parent: [Port davinci to Rust](port-to-rust.md), step 4
 Issues: none yet
-PRs: this plan's PR (`--base davinci-rs`, not merged). Each PR below gets its number when opened.
+PRs: [#13](https://github.com/ThisIsFineTM/davinci-fork/pull/13) (merged, `davinci-rs`, this plan and the tallies); [#14](https://github.com/ThisIsFineTM/davinci-fork/pull/14) (rulings R1, R12, R15, open, not merged). Each PR below gets its number when opened.
 
 ## What changes
 
@@ -39,7 +39,7 @@ scripts fail on allocation. Those were re-run without the cap; the numbers above
 ## Dependency graph and file ownership
 
 ```
-C-bug PRs (main, cherry-picked to davinci-rs; C1–C8 blocked on R15) ──┬── C1 ─────────────────► W11 (if / compound statement)
+C-bug PRs (main, cherry-picked to davinci-rs; C1–C8 unblocked, R15 = fix in C) ──┬── C1 ─────────────────► W11 (if / compound statement)
                                                  ├── C2, C3 ──► C4 ─────────────► W22 (parse-error text)
                                                  └── C5..C8 (no dv_tests blocked)
 
@@ -48,14 +48,14 @@ W1 split parser and evaluator (orchestrator)
     W2 ─ W3 ─ W4 ─ W5 ─ W6 ─ W7 ─ W8 ─ W9 ─ W10 ─ W11 ─ W12 ─ W13 ─ W14 ─ W15 ─ W16a ─ W16b
                                           │         │                        │
                                           │         └─ W19 (struct) ─ W17 (member .)
-                                          └─ W18 (indexing; blocked by R1) ; W20 (array arithmetic) ─ W21 (printing)
+                                          └─ W18 (indexing; R1 = match C) ; W20 (array arithmetic) ─ W21 (printing)
  └─ builtin lane, one module per family, registry edits by orchestrator (registry.rs):
     B1 process ─ B2 source ─ B3 text files ─ B4 equals ─ B5 casts ─ B6 reductions ─ B7 create/clone/random
     B8 printf/grep ─ B9 linalg ─ B10 plot (review-gated) ─ B11 modules ─ B12 math ─ B13 strings/files ─ B14 structs
  └─ io lane, one format per PR (davinci-io/src/<format>.rs, Cargo.toml by orchestrator):
     IO0 load/write dispatch (after B7 and B4) ─ IO1..IO15 (independent of each other)
  └─ test lane (dv_tests only, no Rust): T1 untested formats, T2 xplat tests, T3 driver gates
- └─ proofs: K1 Kani harnesses (after W20), K2 parser no-panic (after W21), K3 Verus (after owner installs)
+ └─ proofs: K1 Kani harnesses (after W20), K2 parser no-panic (after W21), K3 Verus (after K1)
 ```
 
 Rules that follow from the graph:
@@ -71,7 +71,7 @@ Rules that follow from the graph:
 - **Regression set.** The 17 scripts with no differences today must stay so after every PR. A PR that breaks one
   is not done.
 
-Landing order: W1 first (no dependencies). C1 to C8 wait for R15; if R15 is answered "fix in C", C1 lands before W11.
+Landing order: W1 first (no dependencies). C1 to C8 land first, in their own order (R15 = fix in C, ruled 2026-12-27); C1 lands before W11.
 Then the language lane, the builtin lane and the io
 lane as their dependencies allow. Review-gated under the playbook (it changes an interaction): **B10**, because
 plot and xplot start viewers.
@@ -96,7 +96,7 @@ names the next blocker and stays open.
 
 | # | Question | Blocks |
 |---|---|---|
-| R1 | Script indexing rules (`array.rs:521` awaits a ruling): `x[i]`, `x[,i]`, `x[::2,::2,::2]`. | W18, B3 subsetting, IO tests that index |
+| R1 | Script indexing rules (`array.rs:521` awaits a ruling): `x[i]`, `x[,i]`, `x[::2,::2,::2]`. **Ruled 2026-12-27: Rust matches C script indexing exactly, including what index 0 does** (`a[0]` returns the whole array, `a[0,1,1]` returns a whole row, and `a[9]` or `a[-1,1,1]` prints `Illegal range value.` and carries on). | none (resolved); W18 keeps its dependency on W20 |
 | R2 | ISIS: reject, narrow to float, or support 8-byte suffix planes for `write_isis` (`SUFFIX_BYTES = 4`); and `write_isis_planes` has no BIL branch. | IO12 |
 | R3 | JPEG: a C wrapper (`turbojpeg`, `mozjpeg`) or pure Rust (`zune-jpeg` is not bit-identical)? Probe, or accept differences? | IO8 |
 | R4 | Gnuplot command set that `plot(string)` must map (`libraries.md` question 1). Plotting goes to `plotters` (owner ruling 2026-12-26). | B10 |
@@ -107,10 +107,10 @@ names the next blocker and stays open.
 | R9 | C5 to C8 are filed under the pre-approval in `AGENTS.md`, and the owner merges. Confirm the fix design for entries 6 to 8, since Rust computes entry 6 today. | C5..C8 |
 | R10 | Are the `test64-*` scripts in the gate? They need up to 8 GB, and `sort/test64-sort-asc` takes over 120 s on the oracle. | Final gate |
 | R11 | Update the `AGENTS.md` baseline (123/1/2) to the measured 130/2/2 on this checkout, with the flaky gnuplot test noted? | Docs only |
-| R12 | Install Kani 0.69.0 and Verus (rolling). Both are external tools. | K1, K2, K3 |
+| R12 | Install Kani 0.69.0 and Verus (rolling). Both are external tools. **Ruled 2026-12-27: installed.** Kani 0.69.0 at `~/.kani`; Verus 0.2026.12.20.7c69201 at `~/verus/verus` (toolchain 1.100.1). The `verus` in `~/.cargo/bin` is a crates.io placeholder, so call `~/verus/verus` by path. | none (resolved); K1 to K3 keep their other dependencies |
 | R13 | Are GUI and display code in scope (`ff_display.c`, xplot, `pause`)? | B10, parent open question |
 | R14 | Near-zero FFT bins: compare 12 digits per element or relative to the largest value? Drop the unused DCT/DST in `fft2f.c`? | Numerics (not in this plan's first phase) |
-| R15 | The C parser bugs (divergences entries 1 to 8) are documented, not fixed. Fix them in `c/` (each C PR below, then the dependent PR implements the fixed behavior), or reproduce them in Rust (no C PR; the dependent PR matches today's C output)? Per-PR effects: [C bugs](#c-bugs-and-divergences-that-block-a-pr). | C1 to C8, W11, W22 |
+| R15 | The C parser bugs (divergences entries 1 to 8) are documented, not fixed. Fix them in `c/` (each C PR below, then the dependent PR implements the fixed behavior), or reproduce them in Rust (no C PR; the dependent PR matches today's C output)? **Ruled 2026-12-27: fix them in `c/`**, one PR to `main` per bug, then cherry-pick to `davinci-rs`. Per-PR effects: [C bugs](#c-bugs-and-divergences-that-block-a-pr). | none (resolved); C1 to C8 keep their order dependencies |
 
 Settled by existing tests, so no ruling is needed unless the owner says otherwise: Q1 (names read late,
 `basic/math-op/test-late-name-read` expects `b==0`) and Q2 (unset name in `if` takes the then-branch,
@@ -121,33 +121,32 @@ Settled by existing tests, so no ruling is needed unless the owner says otherwis
 From [divergences.md](../docs/porting/divergences.md), plus one new candidate. Each C fix is its own PR on `main`
 (branch from `origin/main`, test that fails without the fix), then cherry-picked to `davinci-rs` (AGENTS.md).
 
-**Blocked on R15.** The owner said "document the bugs in the C parser", not fix them. C1 to C8 do not start until R15
-is answered. C9 is a probe, not a C fix, so it is not blocked. The table below shows what each dependent PR does under
-either answer.
+**Ruled 2026-12-27: fix them in `c/` (R15).** C1 to C8 are not blocked. Their order dependencies remain (C3 after C2,
+C4 after C3). C9 is a probe, not a C fix. The table below shows what each dependent PR does.
 
 | C PR | Bug | Blocks | Why |
 |---|---|---|---|
-| C1 | Entry 1: a token after `if` without `else` is lost | W11 | Rust matches the lost token today; under R15 = fix in C, W11 implements the fixed behavior and C1 lands first |
-| C2 | Entry 2: file-mode error line is one less | W22 | Rust prints C's line today |
-| C3 | Entry 3: a continuation line counts twice | W22 | same |
-| C4 | Entry 4: the caret counts from the statement start | W22 | same |
+| C1 | Entry 1: a token after `if` without `else` is lost | W11 | Rust matches the lost token today; W11 implements the fixed behavior and C1 lands first |
+| C2 | Entry 2: file-mode error line is one less | W22 | Rust prints the line one less today; W22 prints the fixed line |
+| C3 | Entry 3: a continuation line counts twice | W22 | Rust counts it twice today; W22 prints the fixed line |
+| C4 | Entry 4: the caret counts from the statement start | W22 | Rust counts from the statement start today; W22 prints the fixed caret |
 | C5 | Entry 5: `x=exit(1)(2)` segfaults | none | Rust refuses (exit 125); fix in C, then W-postfix can call the rule |
 | C6 | Entry 6: long `if` chain loses statements | none | Rust computes exit 6 today, so Rust is wrong against the fixed C |
 | C7 | Entry 7: long sums (15000+ terms) segfault | none | Rust refuses past 10000 operators |
 | C8 | Entry 8: 300 nested calls abort | none | Rust refuses past its nesting limit |
 | C9 | New candidate, unprobed: `io/hdf5/test-if-davinci-core-dumps` loads a file three times; the test expects no core file. It passes on the oracle here | IO0 | Probe with a core-pattern in a scratch directory before IO0 relies on it |
 
-Open rulings in the same file that block a PR: R8 (Q3 to Q5) and R15 (C1 to C8). Q1 and Q2 are settled by the tests (above).
+Open rulings in the same file that block a PR: R8 (Q3 to Q5). R1, R12 and R15 were ruled 2026-12-27 (above). Q1 and Q2 are settled by the tests (above).
 
-Effect of R15 on the dependent PRs:
+Effect of the R15 ruling (fix in C) on the dependent PRs:
 
-| PR | If R15 = fix in C | If R15 = reproduce in Rust |
-|---|---|---|
-| C1 → W11 | C1 lands on `main` and is cherry-picked. W11 implements the fixed behavior (the token after `if` is kept); the C1 script is W11's acceptance. | No C1. W11 keeps the lost token and pins today's C output. Rust matches it today. |
-| C2, C3, C4 → W22 | C2 to C4 land in order. W22 prints the fixed line numbers and caret; the entry 2 to 4 scripts are its acceptance. | No C2 to C4. W22 prints today's C output: line one less under `-f`, the continuation line counted twice, the caret counted from the statement start. Those scripts pin today's output. |
-| C5 | C5 lands. Rust refuses `x=exit(1)(2)` (exit 125) until a later PR calls the rule. No dv_tests script is blocked. | No C5. Rust keeps refusing (exit 125). The C segfault is recorded in `divergences.md` only. |
-| C6 | C6 lands. The fixed C exits 6 for every n, which is what Rust computes today, so Rust needs no change. | No C6. Rust must reproduce the statements C loses for each n, so its exit 6 is a parity difference to fix in W-chain. Probe C for each n first. |
-| C7, C8 | Each lands. Rust's refusals past 10000 operators and past its nesting limit stay until a PR ports the fixed output. | No C7 or C8. A crash is not a parity target, so Rust keeps its refusal and the owner rules whether that counts as a divergence. |
+| PR | Effect |
+|---|---|
+| C1 → W11 | C1 lands on `main` and is cherry-picked. W11 implements the fixed behavior (the token after `if` is kept); the C1 script is W11's acceptance. |
+| C2, C3, C4 → W22 | C2 to C4 land in order. W22 prints the fixed line numbers and caret; the entry 2 to 4 scripts are its acceptance. |
+| C5 | C5 lands. Rust refuses `x=exit(1)(2)` (exit 125) until a later PR calls the rule. No dv_tests script is blocked. |
+| C6 | C6 lands. The fixed C exits 6 for every n, which is what Rust computes today, so Rust needs no change. |
+| C7, C8 | Each lands. Rust's refusals past 10000 operators and past its nesting limit stay until a PR ports the fixed output. |
 
 ## Libraries per area
 
@@ -188,8 +187,10 @@ crate and the check.
   the function makes it fail.
 - **Verus:** the specification is attached with `verus!` blocks in a separate crate, `rust/crates/davinci-verus`,
   outside the default members, because Verus has its own toolchain. The first target is the array shape and offset
-  arithmetic. Verus starts only when the owner has installed it (R12).
-- **Install:** Kani and Verus are external. The owner installs them (R12). Until then K1 to K3 stay unchecked.
+  arithmetic. Verus is installed (R12, ruled 2026-12-27) at `~/verus/verus`.
+- **Install:** done (R12, 2026-12-27). Kani 0.69.0 is at `~/.kani`; Verus 0.2026.12.20.7c69201 is at `~/verus/verus`
+  (toolchain 1.100.1). The `verus` in `~/.cargo/bin` is a crates.io placeholder, so call `~/verus/verus` by path.
+  K1 to K3 keep their other dependencies.
 
 ## What the tests miss
 
@@ -222,7 +223,7 @@ boxes. Checkboxes are unchecked until the PR is open and verified.
 
 #### C1 — `if` without `else` loses a token (C bug, entry 1)
 
-- [ ] Depends: R15 (owner question). Needed before W11.
+- [ ] Depends: none (R15 = fix in C, ruled 2026-12-27). Needed before W11.
 - [ ] Files (C): `c/parser.y`, `c/main.c`, `c/parser.c` (regenerate). Test: `dv_tests/basic/parse-error/` new script.
 - [ ] Change: the token that ends an `if` line is kept for the next statement.
 - [ ] Result: `if (1) a=1` / `)` / `q=2` prints `1`, a parse error, `2` (the control case).
@@ -232,49 +233,49 @@ boxes. Checkboxes are unchecked until the PR is open and verified.
 
 #### C2 — file-mode line numbers (entry 2)
 
-- [ ] Depends: R15 (owner question). Needed before W22. Files (C): `c/main.c`. Test: new parse-error script.
+- [ ] Depends: none. Needed before W22. Files (C): `c/main.c`. Test: new parse-error script.
 - [ ] Change: `process_streams` counts the line the same way as the prompt loop.
 - [ ] Result: `a=1` / `b=2` / `)` gives `line 3` under `-f`.
 - [ ] Unit / Live / Perf: as C1.
 
 #### C3 — continuation line counted twice (entry 3)
 
-- [ ] Depends: R15, C2. Files (C): `c/lexer.l`, `c/main.c`. Test: the entry 3 script, expected `line 3`.
+- [ ] Depends: C2. Files (C): `c/lexer.l`, `c/main.c`. Test: the entry 3 script, expected `line 3`.
 - [ ] Change: `"\\\n"` does not increment `pp_line` again.
 - [ ] Result: `c=1 \` / `  \` / `  + )` gives `line 3`.
 - [ ] Unit / Live / Perf: as C1.
 
 #### C4 — caret counts from the statement start (entry 4)
 
-- [ ] Depends: R15, C3. Files (C): `c/lexer.l`, `c/parser.y`, `c/main.c`. Test: entry 4 script, caret 6.
+- [ ] Depends: C3. Files (C): `c/lexer.l`, `c/parser.y`, `c/main.c`. Test: entry 4 script, caret 6.
 - [ ] Change: `pp_count` resets on each line, and comment and continuation text is not counted.
 - [ ] Result: the caret sits in column 6 of line 2.
 - [ ] Unit / Live / Perf: as C1.
 
 #### C5 — `x=exit(1)(2)` segfaults (entry 5)
 
-- [ ] Depends: R15 (owner question). Files (C): `c/parser.y`, `c/p.c`. Test: new script, expects an error, not a signal.
+- [ ] Depends: none. Files (C): `c/parser.y`, `c/p.c`. Test: new script, expects an error, not a signal.
 - [ ] Change: a call on a non-name is an error.
 - [ ] Result: `parse error` or a message, exit status not 139.
 - [ ] Unit / Live / Perf: as C1. Blocks nothing in `dv_tests`.
 
 #### C6 — long `if` chain loses statements (entry 6)
 
-- [ ] Depends: R15 (owner question). Files (C): `c/parser.y`, `c/main.c`. Test: entry 6 script for n = 10 to 400, exit 6 for all n.
+- [ ] Depends: none. Files (C): `c/parser.y`, `c/main.c`. Test: entry 6 script for n = 10 to 400, exit 6 for all n.
 - [ ] Change: the chained `if` keeps both statements.
 - [ ] Result: exit 6 for every n.
 - [ ] Unit / Live / Perf: as C1. Rust computes exit 6 already, so it gets no fix here.
 
 #### C7 — long sums crash (entry 7)
 
-- [ ] Depends: R15 (owner question). Files (C): the evaluator stack path (`c/p.c`). Test: 15000-term sum exits without a signal.
+- [ ] Depends: none. Files (C): the evaluator stack path (`c/p.c`). Test: 15000-term sum exits without a signal.
 - [ ] Change: deep operator chains use an explicit stack or report an error.
 - [ ] Result: an error message or the correct sum.
 - [ ] Unit / Live / Perf: as C1.
 
 #### C8 — deep nested calls abort (entry 8)
 
-- [ ] Depends: R15 (owner question). Files (C): `c/p.c`, `c/parser.y`. Test: 300 nested calls exit without an abort.
+- [ ] Depends: none. Files (C): `c/p.c`, `c/parser.y`. Test: 300 nested calls exit without an abort.
 - [ ] Change: nesting is bounded with an error.
 - [ ] Result: an error message.
 - [ ] Unit / Live / Perf: as C1.
@@ -359,7 +360,7 @@ boxes. Checkboxes are unchecked until the PR is open and verified.
 
 #### W11 — compound statement `{ }`
 
-- [ ] Depends: W10; C1 first only if R15 = fix in C (see the R15 table). Files: `parser/stmt.rs`, `eval/stmt.rs`.
+- [ ] Depends: W10; C1 first (R15 = fix in C, ruled 2026-12-27). Files: `parser/stmt.rs`, `eval/stmt.rs`.
 - [ ] Change: `{ statements }` as one statement; `if (c) { } else { }`.
 - [ ] Acceptance: `basic/control-flow/test-if-test`.
 - [ ] Unit / Live / Perf: the common boxes.
@@ -418,9 +419,9 @@ boxes. Checkboxes are unchecked until the PR is open and verified.
 - [ ] Acceptance: `basic/test-ufunc/test-call-by-ref` (after B7). `basic/misc-func/test-mempack` also needs B15.
 - [ ] Unit / Live / Perf: the common boxes.
 
-#### W18 — indexing `x[i]`, `x[,i]`, slices (blocked by R1)
+#### W18 — indexing `x[i]`, `x[,i]`, slices (R1 ruled: match C exactly)
 
-- [ ] Depends: W20, R1. Files: `parser/postfix.rs`, `eval/index.rs` (new), `davinci-core/src/array.rs` (orchestrator; ask).
+- [ ] Depends: W20. Files: `parser/postfix.rs`, `eval/index.rs` (new), `davinci-core/src/array.rs` (orchestrator; ask).
 - [ ] Change: the indexing rules the owner rules on.
 - [ ] Acceptance: `basic/array/test-replace`, `basic/array/test64-replace`, `basic/array/test-where` (after B3).
 - [ ] Unit / Live / Perf: the common boxes.
@@ -440,7 +441,7 @@ boxes. Checkboxes are unchecked until the PR is open and verified.
 
 #### W22 — parse-error text and caret
 
-- [ ] Depends: R8; C2, C3, C4 only if R15 = fix in C (see the R15 table). Files: `lib.rs`, `lexer.rs`.
+- [ ] Depends: R8; C2, C3, C4 first (R15 = fix in C, ruled 2026-12-27). Files: `lib.rs`, `lexer.rs`.
 - [ ] Change: line numbers and the caret as the fixed C prints them.
 - [ ] Acceptance: `basic/parse-error/test-continuation-recovery`, `basic/parse-error/test-unclosed-brace`, plus the entry 2 to 4 scripts from C2 to C4.
 - [ ] Unit / Live / Perf: the common boxes.
@@ -451,7 +452,7 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
 
 #### B1 — process: `syscall`, `system`, `putenv`
 
-- [ ] Depends: W1. Also W18 (indexing `result[,1]`, blocked by R1) for the acceptance scripts. Files: `davinci-funcs/src/system.rs`, registry (orchestrator).
+- [ ] Depends: W1. Also W18 (indexing `result[,1]`, R1 ruled: match C) for the acceptance scripts. Files: `davinci-funcs/src/system.rs`, registry (orchestrator).
 - [ ] Change: run `sh -c` with `std::process`, return the output as text lines as C does.
 - [ ] Acceptance: `basic/output/test-output-1`, `test-output-2`, `test-output-3`, `basic/control-flow/test-nested-if-at-eof` (after W18).
 - [ ] Unit / Live / Perf: the common boxes.
@@ -596,10 +597,10 @@ the oracle (`write_isis_cub` not found), so it is not an acceptance target.
 ### C-bug-independent proofs
 
 - [ ] **K1 — Kani harnesses for array offsets and indexing.** After W20. Files: `davinci-core/src/array.rs`
-  (`#[cfg(kani)]`). Install: R12. Acceptance: `cargo kani -p davinci-core` passes; a planted off-by-one fails.
+  (`#[cfg(kani)]`). Install: done (R12, 2026-12-27). Acceptance: `cargo kani -p davinci-core` passes; a planted off-by-one fails.
 - [ ] **K2 — no-panic lexer and parser.** After W21. Files: `davinci-lang/src/lexer.rs`, `parser/`. Acceptance: harnesses
   on bounded input pass; a planted panic fails.
-- [ ] **K3 — Verus specs for array shape and offsets.** After K1 and R12. Files: `rust/crates/davinci-verus` (new).
+- [ ] **K3 — Verus specs for array shape and offsets.** After K1. Verus installed (R12, 2026-12-27). Files: `rust/crates/davinci-verus` (new).
   Acceptance: the spec verifies; a planted bug fails.
 
 ## Final gate
@@ -611,7 +612,7 @@ oracle, except scripts the oracle itself fails or skips. The tally shows no refu
 
 - Plan: `plans/widen-by-tests.md`.
 - PRs with dependencies: see the graph and the sections above. Review-gated: B10.
-- Owner questions: R1 to R15, listed above.
+- Owner questions: R1 to R15, listed above. Ruled 2026-12-27: R1, R12 and R15.
 - Unproven: the parse-level tally hides eval-level refusals (arrays, printing, builtins) until the parser families
   land. The acceptance lists are candidates. `plot/test-for-gnuplot` is flaky on the oracle. The C9 core-dump
   candidate is not probed. The `.`/`$`/`//` semantics need probes (W8, W16a, W17).
