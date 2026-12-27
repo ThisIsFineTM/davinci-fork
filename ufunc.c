@@ -90,6 +90,70 @@ save_ufunc(char *filename)
     store_ufunc(f);
 }
 
+/**
+ ** A body is fed to the parser one line at a time. "{ y=3; z=4; }" on one
+ ** line fails: the parser reads "{ y=3" as the start of a constructor and
+ ** errors at the ';'. The same body split as "{", "y=3; z=4;", "}" parses.
+ ** Give the body those line breaks: one after the opening brace and one
+ ** before the closing brace, where text shares their line. "{}" keeps its
+ ** constructor meaning and gets no breaks.
+ **
+ ** Returns a new string, or NULL when the body needs no change. *open_nl and
+ ** *close_nl get the offsets of the added breaks in that string, or -1.
+ **/
+static char *
+split_define_line_body(const char *body, long *open_nl, long *close_nl)
+{
+    size_t n = strlen(body);
+    size_t open, close, k, line_start, seg_start, o;
+    int do_open = 0, do_close = 0;
+    char *out;
+
+    *open_nl = -1;
+    *close_nl = -1;
+
+    open = strspn(body, " \t");
+    if (body[open] != '{') return(NULL);
+
+    k = open + 1;
+    while (body[k] == ' ' || body[k] == '\t') k++;
+    if (body[k] != '\n' && body[k] != '}' && body[k] != '\0') do_open = 1;
+
+    k = n;
+    while (k > 0 && isspace((unsigned char)body[k-1])) k--;
+    if (k == 0 || body[k-1] != '}') return(NULL);
+    close = k - 1;
+
+    line_start = close;
+    while (line_start > 0 && body[line_start-1] != '\n') line_start--;
+    seg_start = line_start;
+    if (seg_start <= open) seg_start = open + 1;
+    for (k = seg_start; k < close; k++) {
+        if (!isspace((unsigned char)body[k])) do_close = 1;
+    }
+
+    if (!do_open && !do_close) return(NULL);
+
+    out = (char *)malloc(n + 3);
+    if (out == NULL) return(NULL);
+    o = 0;
+    for (k = 0; k < n; k++) {
+        if (do_close && k == close) {
+            out[o] = '\n';
+            *close_nl = (long)o;
+            o++;
+        }
+        out[o++] = body[k];
+        if (do_open && k == open) {
+            out[o] = '\n';
+            *open_nl = (long)o;
+            o++;
+        }
+    }
+    out[o] = '\0';
+    return(out);
+}
+
 UFUNC *
 load_function(char *filename)
 {
@@ -120,6 +184,9 @@ load_function(char *filename)
 
 	char *fname;
 	int fline;
+	char *split, *base;
+	long open_nl, close_nl;
+	int continued;
 
 
     /**
@@ -295,7 +362,10 @@ load_function(char *filename)
 	}
 
 	pp_line = local_line;
-	p = str;
+	split = split_define_line_body(str, &open_nl, &close_nl);
+	base = split ? split : str;
+	p = base;
+	continued = 0;
 
 	parent_buffer = (void *)get_current_buffer();
 
@@ -310,7 +380,13 @@ load_function(char *filename)
 		}
 		handle = (void *)yy_scan_string(line);
 		pp_str = line;
-		pp_line++;
+		/*
+		** A break added by split_define_line_body continues the define
+		** line, so it does not count as a line of the body.
+		*/
+		if (!continued) pp_line++;
+		continued = split != NULL &&
+			((long)(q - base) == open_nl || (long)(q - base) == close_nl);
 		while((i = yylex()) != 0) {
 			j = yyparse(i, (Var *)yytext);
 
@@ -322,6 +398,7 @@ load_function(char *filename)
 		yy_delete_buffer((struct yy_buffer_state *)handle);
 		p = q+1;
 	}
+	free(split);
 	yy_switch_to_buffer((struct yy_buffer_state *)parent_buffer);
 	f->ready = 1;
 	pp_str = NULL;
