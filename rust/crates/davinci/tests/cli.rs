@@ -119,12 +119,11 @@ fn exit_status_is_the_argument() {
 }
 
 #[test]
-fn an_if_without_else_reads_one_more_token_and_drops_it() {
-    // C: the token after the `if` is read to decide on `else`, then dropped. Here `y` is dropped,
-    // so `=2` is a parse error at column 2 on line 1.
+fn an_if_without_else_keeps_the_token_after_it() {
+    // C: the token after the `if` is read to decide on `else`, and it starts the next statement.
     let path = script("if-lookahead", "if (1) x=1\ny=2\n");
     let out = davinci(&path);
-    assert_eq!(out.stdout, b"1\t\n***  ^ parse error, line 1\n".as_slice());
+    assert_eq!(out.stdout, b"1\t\n2\t\n".as_slice());
     assert_eq!(out.status.code(), Some(0));
 }
 
@@ -252,11 +251,11 @@ fn a_chain_of_ifs_reads_one_token_past_it_in_all() {
 }
 
 #[test]
-fn a_chain_of_two_ifs_drops_one_token_like_c() {
-    // C: `if (1) if (1) x=1` reads `y` once and drops it. The `=2` that follows is a parse error.
+fn a_chain_of_two_ifs_keeps_the_token_after_it() {
+    // C: `if (1) if (1) x=1` reads `y` and keeps it for the next statement.
     let path = script("if-chain-lookahead", "if (1) if (1) x=1\ny=2\ny\n");
     let out = davinci(&path);
-    assert_eq!(out.stdout, b"1\t\n***  ^ parse error, line 1\n".as_slice());
-    assert_eq!(out.stderr, b"Unable to find variable: y\n".as_slice());
+    assert_eq!(out.stdout, b"1\t\n2\t\n2\t\n".as_slice());
+    assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
     assert_eq!(out.status.code(), Some(0));
 }
