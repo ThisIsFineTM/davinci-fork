@@ -620,8 +620,9 @@ extern Var *curnode;
 void
 parse_buffer(char *buf)
 {
-  int i,j = 0;
+  int i,j = 0, pass;
   extern char *yytext;
+  extern int yy_lookahead_unshifted;
   Var *v = NULL;
   void *parent_buffer;
   void *buffer;
@@ -642,18 +643,27 @@ parse_buffer(char *buf)
   while((i = yylex()) != 0) {
     /*
     ** if this is a function definition, do no further parsing yet.
+    **
+    ** "if (c) s" reads one token past its end to see whether an else
+    ** follows. If the parser accepts without taking that token, the token
+    ** starts the next statement, so it is given to the parser once more.
     */
-    j = yyparse(i, (Var *)yytext);
-    if (j == -1) quit(0);
+    for (pass = 0; pass < 2; pass++) {
+      curnode = NULL;
+      yy_lookahead_unshifted = 0;
+      j = yyparse(i, (Var *)yytext);
+      if (j == -1) quit(0);
 
-    if (j == 1 && curnode != NULL) {
-      node = curnode;
-      evaluate(node);
-      v = pop(scope_tos());
-      pp_print(v);
-      free_tree(node);
-      indent = 0;
-      cleanup(scope_tos());
+      if (j == 1 && curnode != NULL) {
+        node = curnode;
+        evaluate(node);
+        v = pop(scope_tos());
+        pp_print(v);
+        free_tree(node);
+        indent = 0;
+        cleanup(scope_tos());
+      }
+      if (j != 1 || !yy_lookahead_unshifted) break;
     }
   }
 
