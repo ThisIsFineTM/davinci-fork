@@ -1,0 +1,6 @@
+# A sourced file whose last line has no newline runs its last line, then the
+# parent's lines follow, as when the file has a newline.
+cmd = "d=$(mktemp -d) && cd $d && printf 'q' > c.dv && printf 'source(\\042c.dv\\042)\\nq\\n' > p.dv && davinci -q -f p.dv > a.out 2>&1; printf 'q\\n' > c.dv && davinci -q -f p.dv > b.out 2>&1; cmp -s a.out b.out && test -s b.out && echo same || echo differ; cd /; rm -rf $d";
+result = syscall(cmd);
+if (result[,1]=="same") exit(0);
+exit(1);

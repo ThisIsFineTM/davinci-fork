@@ -1,0 +1,6 @@
+# A last line longer than the 1023-byte read buffer, with no newline, runs as
+# it does with one. The line is 1100 spaces and then q.
+cmd = "d=$(mktemp -d) && cd $d && { head -c 1100 /dev/zero | tr '\\0' ' '; printf 'q'; } > a.dv && { head -c 1100 /dev/zero | tr '\\0' ' '; printf 'q\\n'; } > b.dv && davinci -q -f a.dv > a.out 2>&1; davinci -q -f b.dv > b.out 2>&1; cmp -s a.out b.out && test -s b.out && echo same || echo differ; cd /; rm -rf $d";
+result = syscall(cmd);
+if (result[,1]=="same") exit(0);
+exit(1);

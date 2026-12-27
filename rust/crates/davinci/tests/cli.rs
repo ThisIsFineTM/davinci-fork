@@ -151,29 +151,81 @@ fn an_if_with_no_newline_at_end_of_input_runs() {
 }
 
 #[test]
-fn a_plain_statement_with_no_newline_at_end_of_input_is_dropped() {
-    // C: `a=1` with no newline is never reduced, so it never runs and prints nothing.
+fn a_plain_statement_with_no_newline_at_end_of_input_runs() {
+    // C with the newline: `a=1` prints its value. With no newline the same.
     let path = script("plain-no-newline-at-eof", "a=1");
     let out = davinci(&path);
-    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert_eq!(out.stdout, b"1\t\n".as_slice());
     assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
     assert_eq!(out.status.code(), Some(0));
 }
 
 #[test]
-fn an_incomplete_if_at_end_of_input_stays_silent() {
-    // C: the last line ends inside an expression, and an open brace is never closed. Neither prints.
-    for (name, text) in [
-        ("if-incomplete-expr", "if (1) a=1 +"),
-        ("if-open-brace", "if (1) {a=1"),
-        ("if-no-body", "if (1)"),
+fn a_last_line_with_no_newline_runs_as_with_one() {
+    // C: `q` as the last line, with no newline, is evaluated and reports an unknown variable.
+    let path = script("last-no-newline", "a=1\nq");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"1\t\n".as_slice());
+    assert_eq!(out.stderr, b"Unable to find variable: q\n".as_slice());
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn a_cr_at_the_end_of_input_with_no_newline_is_a_cr_lf_pair() {
+    // C: "q\r" with no newline runs as "q\r\n" does, so the CR is not a parse error.
+    let path = script("cr-no-newline", "q\r");
+    let out = davinci(&path);
+    assert_eq!(out.stderr, b"Unable to find variable: q\n".as_slice());
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn exit_as_the_last_line_with_no_newline_exits() {
+    // C: `exit(4)` with no newline exits 4, as with one.
+    let path = script("exit-no-newline", "exit(4)");
+    let out = davinci(&path);
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert_eq!(out.status.code(), Some(4));
+}
+
+#[test]
+fn an_incomplete_expression_at_end_of_input_reports_a_parse_error() {
+    // C: `x=1 +` with no newline reports the parse error that the newline gives, at the caret column
+    // C computes (the 9th byte). Same for an `if` whose body is incomplete.
+    for (name, text, expected) in [
+        (
+            "incomplete-expr",
+            "x=1 +",
+            "***      ^ parse error, line 1\n",
+        ),
+        (
+            "if-incomplete-expr",
+            "if (1) a=1 +",
+            "***             ^ parse error, line 1\n",
+        ),
+        (
+            "if-open-brace",
+            "if (1) {a=1",
+            "***            ^ parse error, line 1\n",
+        ),
     ] {
         let path = script(name, text);
         let out = davinci(&path);
-        assert!(out.stdout.is_empty(), "{name} stdout: {:?}", out.stdout);
+        assert_eq!(out.stdout, expected.as_bytes(), "{name} stdout");
         assert!(out.stderr.is_empty(), "{name} stderr: {:?}", out.stderr);
         assert_eq!(out.status.code(), Some(0), "{name}");
     }
+}
+
+#[test]
+fn an_if_with_no_body_at_end_of_input_stays_silent() {
+    // C: `if (1)` with nothing after it prints nothing, with or without a newline.
+    let path = script("if-no-body", "if (1)");
+    let out = davinci(&path);
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
+    assert_eq!(out.status.code(), Some(0));
 }
 
 #[test]

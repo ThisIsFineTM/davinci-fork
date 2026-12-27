@@ -23,3 +23,5 @@ davinci-lang = { path = "crates/davinci-lang" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# `cfg(kani)` is set by `cargo kani`, which builds the proofs in davinci-lang.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
