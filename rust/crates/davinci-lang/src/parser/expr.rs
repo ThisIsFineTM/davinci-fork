@@ -1,0 +1,111 @@
+//! Expressions: assignment, and the binary levels from `concat` down to `additive`.
+//!
+//! To port from: `c/parser.y` (`expr`, `concat`, the operator precedence table).
+
+use super::{ParseError, Parser, Result};
+use crate::ast::{BinOp, Expr};
+use crate::lexer::Tok;
+
+impl<'a> Parser<'a> {
+    /// `expr: concat | assignment_expr`. Only a plain name may be assigned to.
+    pub(super) fn expr(&mut self) -> Result<Expr> {
+        self.nested(Self::expr_body)
+    }
+
+    fn expr_body(&mut self) -> Result<Expr> {
+        let lhs = self.concat()?;
+        match self.peek() {
+            Tok::Punct(b'=') => {
+                let Expr::Name(name) = lhs else {
+                    return Err(self.syntax());
+                };
+                self.bump();
+                let value = Box::new(self.expr()?);
+                Ok(Expr::Assign { name, value })
+            }
+            Tok::Op("+=" | "-=" | "*=" | "/=" | "++" | "--") => {
+                Err(ParseError::NotPorted("compound assignment".into()))
+            }
+            _ => Ok(lhs),
+        }
+    }
+
+    /// `concat: logical_OR | concat "//" logical_OR`. The concatenation operator is not ported.
+    pub(super) fn concat(&mut self) -> Result<Expr> {
+        let expr = self.binary(Self::logical_and, &[(Tok::Op("||"), BinOp::Or)])?;
+        if *self.peek() == Tok::Op("//") {
+            return Err(ParseError::NotPorted("operator //".into()));
+        }
+        Ok(expr)
+    }
+
+    fn logical_and(&mut self) -> Result<Expr> {
+        self.binary(Self::equality, &[(Tok::Op("&&"), BinOp::And)])
+    }
+
+    fn equality(&mut self) -> Result<Expr> {
+        self.binary(
+            Self::relation,
+            &[(Tok::Op("=="), BinOp::Eq), (Tok::Op("!="), BinOp::Ne)],
+        )
+    }
+
+    fn relation(&mut self) -> Result<Expr> {
+        self.binary(
+            Self::additive,
+            &[
+                (Tok::Punct(b'<'), BinOp::Lt),
+                (Tok::Punct(b'>'), BinOp::Gt),
+                (Tok::Op("<="), BinOp::Le),
+                (Tok::Op(">="), BinOp::Ge),
+            ],
+        )
+    }
+
+    /// `additive: mult | additive '+' mult | additive '-' mult`. Multiplication, division,
+    /// modulus, power and shifts are not ported, so they stop here with `NotPorted`.
+    fn additive(&mut self) -> Result<Expr> {
+        let mut lhs = self.unary()?;
+        loop {
+            let op = match self.peek() {
+                Tok::Punct(b'+') => BinOp::Add,
+                Tok::Punct(b'-') => BinOp::Sub,
+                Tok::Punct(b'*' | b'/' | b'%' | b'^') | Tok::Op("<<" | ">>") => {
+                    return Err(ParseError::NotPorted(format!(
+                        "operator {}",
+                        self.peek_text()
+                    )));
+                }
+                _ => return Ok(lhs),
+            };
+            self.bump();
+            let rhs = self.unary()?;
+            self.count_operator()?;
+            lhs = binary_node(op, lhs, rhs);
+        }
+    }
+
+    /// Left-associative level: `operand (op operand)*`, where `op` is one of `ops`.
+    fn binary(
+        &mut self,
+        operand: fn(&mut Self) -> Result<Expr>,
+        ops: &[(Tok, BinOp)],
+    ) -> Result<Expr> {
+        let mut lhs = operand(self)?;
+        while let Some(&(_, op)) = ops.iter().find(|(tok, _)| tok == self.peek()) {
+            self.bump();
+            let rhs = operand(self)?;
+            self.count_operator()?;
+            lhs = binary_node(op, lhs, rhs);
+        }
+        Ok(lhs)
+    }
+}
+
+fn binary_node(op: BinOp, lhs: Expr, rhs: Expr) -> Expr {
+    Expr::Binary {
+        op,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+    }
+}
