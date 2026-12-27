@@ -1,0 +1,5 @@
+# Under -f, a parse error reports the physical line: the ")" is on line 3.
+cmd = "printf 'a=1\\nb=2\\n)\\n' | davinci -q -f /dev/stdin 2>&1 | grep -c 'parse error, line 3'";
+result = syscall(cmd);
+if (result[,1]=="1") exit(0);
+exit(1);
