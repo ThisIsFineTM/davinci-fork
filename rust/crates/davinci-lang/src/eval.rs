@@ -17,8 +17,10 @@ use crate::scope::{RESERVED, Scope};
 pub enum Value {
     /// A value.
     Set(Var),
-    /// A name with no value. C pushes the unresolved name and fails where it is used (`ID_UNK`).
-    Unbound(String),
+    /// A name, not read yet. C pushes the name (`ID_ID`) and reads it when the operation that uses
+    /// it runs, so an assignment in the other operand is seen. A name that is unset when it is read
+    /// fails there (`ID_UNK`).
+    Name(String),
     /// The operation already reported why it failed (C returns NULL).
     Failed,
 }
@@ -69,19 +71,18 @@ impl Interp {
             }
             Expr::Real(_) => self.not_ported("real numbers"),
             Expr::Str(bytes) => Value::Set(Var::Str(bytes.clone())),
-            Expr::Name(name) => match self.scope.get(name) {
-                Some(var) => Value::Set(var.clone()),
-                None => Value::Unbound(name.clone()),
-            },
+            Expr::Name(name) => Value::Name(name.clone()),
             Expr::Assign { name, value } => return self.assign(name, value),
             Expr::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs),
             Expr::Call { name, args } => return self.call(name, args),
         })
     }
 
-    /// `pp_set_var`: stores a copy and yields it.
+    /// `pp_set_var`: stores a copy and yields it. The source name is read here, after the value
+    /// has been evaluated.
     fn assign(&mut self, name: &str, value: &Expr) -> Eval {
-        Ok(match self.eval(value)? {
+        let value = self.eval(value)?;
+        Ok(match self.resolve(value) {
             Value::Set(var) => {
                 if RESERVED.contains(&name) {
                     return Ok(self.not_ported(&format!("assigning {name}")));
@@ -89,33 +90,63 @@ impl Interp {
                 self.scope.put(name, var.clone());
                 Value::Set(var)
             }
-            Value::Unbound(source) => self.fail(format!("Variable not found: {source}")),
+            Value::Name(source) => self.fail(format!("Variable not found: {source}")),
             Value::Failed => Value::Failed,
         })
     }
 
     /// `evaluate` on a binary node, then `pp_math`. Both operands run before the operation, so an
-    /// `exit` in either one still runs.
+    /// `exit` in either one still runs, and names are read only after that.
     fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Eval {
         let a = self.eval(lhs)?;
         let b = self.eval(rhs)?;
         // C's `pp_math` takes a NULL left operand as the byte zero `VZERO` and goes on.
         let a = match a {
-            Value::Set(var) => var,
-            Value::Unbound(name) => {
-                return Ok(self.fail(format!("error: Variable not found: {name}")));
-            }
-            Value::Failed => int_var(Format::Byte, 0),
+            Value::Failed => Value::Set(int_var(Format::Byte, 0)),
+            other => other,
         };
-        // A NULL right operand ends the operation with no further message.
-        let b = match b {
-            Value::Set(var) => var,
-            Value::Unbound(name) => {
-                return Ok(self.fail(format!("error: Variable not found: {name}")));
-            }
-            Value::Failed => return Ok(Value::Failed),
+        // A NULL right operand ends the operation before the left one is looked at, so no message
+        // is printed for an unset left name.
+        if matches!(b, Value::Failed) {
+            return Ok(Value::Failed);
+        }
+        let a = match self.operand(a) {
+            Ok(var) => var,
+            Err(failed) => return Ok(failed),
+        };
+        let b = match self.operand(b) {
+            Ok(var) => var,
+            Err(failed) => return Ok(failed),
         };
         Ok(self.apply(op, &a, &b))
+    }
+
+    /// An operand of `pp_math`, read now. An unset name reports itself and the operation fails.
+    fn operand(&mut self, value: Value) -> Result<Var, Value> {
+        match self.resolve(value) {
+            Value::Set(var) => Ok(var),
+            Value::Name(name) => Err(self.fail(format!("error: Variable not found: {name}"))),
+            Value::Failed => Err(Value::Failed),
+        }
+    }
+
+    /// Evaluates an expression and reads its name, if it is one, now. For a consumer that reads
+    /// its operand straight away (`exit`, `if`, a bare statement).
+    fn eval_now(&mut self, expr: &Expr) -> Eval {
+        let value = self.eval(expr)?;
+        Ok(self.resolve(value))
+    }
+
+    /// C's `eval` on a pushed value: a name that is set becomes its value. An unset name stays a
+    /// name, and the caller decides what that means.
+    fn resolve(&self, value: Value) -> Value {
+        match value {
+            Value::Name(name) => match self.scope.get(&name) {
+                Some(var) => Value::Set(var.clone()),
+                None => Value::Name(name),
+            },
+            other => other,
+        }
     }
 
     fn apply(&mut self, op: BinOp, a: &Var, b: &Var) -> Value {
@@ -127,8 +158,8 @@ impl Interp {
         };
         let boolean = |t: bool| Value::Set(int_var(Format::Byte, i64::from(t)));
         match op {
-            BinOp::Add => Value::Set(int_var(Format::promote(fa, fb), x.wrapping_add(y))),
-            BinOp::Sub => Value::Set(int_var(Format::promote(fa, fb), x.wrapping_sub(y))),
+            BinOp::Add => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_add(y))),
+            BinOp::Sub => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_sub(y))),
             BinOp::Or => boolean(x != 0 || y != 0),
             BinOp::And => boolean(x != 0 && y != 0),
             BinOp::Eq => boolean(x == y),
@@ -173,7 +204,7 @@ impl Interp {
         }
         match args {
             [] => Err(Quit(0)),
-            [arg] => match self.eval(arg)? {
+            [arg] => match self.eval_now(arg)? {
                 Value::Set(var) => match int_scalar(&var) {
                     // C `quit(extract_int(obj, 0))`: the value is truncated to int.
                     Some((_, code)) => Err(Quit(code as i32)),
@@ -181,7 +212,7 @@ impl Interp {
                 },
                 // C passes NULL to `ff_exit`, which quits with 0.
                 Value::Failed => Err(Quit(0)),
-                Value::Unbound(_) => Ok(self.not_ported("exit with an unset variable")),
+                Value::Name(_) => Ok(self.not_ported("exit with an unset variable")),
             },
             _ => Ok(self.not_ported("exit with more than one argument")),
         }
@@ -191,9 +222,9 @@ impl Interp {
     pub fn stmt(&mut self, stmt: &Stmt) -> Result<Option<Var>, Quit> {
         match stmt {
             Stmt::Empty => Ok(None),
-            Stmt::Expr(expr) => Ok(match self.eval(expr)? {
+            Stmt::Expr(expr) => Ok(match self.eval_now(expr)? {
                 Value::Set(var) => Some(var),
-                Value::Unbound(name) => {
+                Value::Name(name) => {
                     self.messages
                         .push(format!("Unable to find variable: {name}"));
                     None
@@ -205,7 +236,7 @@ impl Interp {
                 then,
                 otherwise,
             } => {
-                let take_then = match self.eval(cond)? {
+                let take_then = match self.eval_now(cond)? {
                     Value::Set(var) => match int_scalar(&var) {
                         Some((_, value)) => value != 0,
                         None => {
@@ -213,9 +244,11 @@ impl Interp {
                             return Ok(None);
                         }
                     },
-                    // C takes the else branch for an unset name and for a failed condition
-                    // (`is_zero(NULL)` is true), with no message for the unset name.
-                    Value::Unbound(_) | Value::Failed => false,
+                    // C's `is_zero` on an unset name is false, so the then-branch runs. No message
+                    // is printed for it.
+                    Value::Name(_) => true,
+                    // C's `is_zero(NULL)` is true, so the else branch runs.
+                    Value::Failed => false,
                 };
                 match (take_then, otherwise) {
                     (true, _) => self.stmt(then),
@@ -242,6 +275,18 @@ fn int_scalar(var: &Var) -> Option<(Format, i64)> {
         ArrayData::Long(d) => Some((Format::Long, *d.first()?)),
         ArrayData::Float(_) | ArrayData::Double(_) => None,
     }
+}
+
+/// The stored result of `+` or `-` in `format`. C computes it in the promoted format and stores it
+/// with `saturate_byte` or `saturate_short` (`c/pp_math.c`, `DO_MATH_LOOP`): a byte result clamps to
+/// 0..=255 and a short one to the short range. Int and long wrap, as C's stores do.
+fn arithmetic(format: Format, value: i64) -> Var {
+    let stored = match format {
+        Format::Byte => value.clamp(0, 255),
+        Format::Short => value.clamp(i64::from(i16::MIN), i64::from(i16::MAX)),
+        _ => value,
+    };
+    int_var(format, stored)
 }
 
 /// A 1x1x1 integer array. The value is truncated to the format, as C's stores are.
@@ -307,6 +352,21 @@ mod tests {
         assert_eq!(
             run_line(&mut i, "x=(1+y)+2;"),
             Some(int_var(Format::Int, 2))
+        );
+    }
+
+    #[test]
+    fn byte_and_short_results_saturate_and_int_wraps() {
+        // C `saturate_byte` and `saturate_short` clamp; int stores wrap.
+        assert_eq!(arithmetic(Format::Byte, -1), int_var(Format::Byte, 0));
+        assert_eq!(arithmetic(Format::Byte, 256), int_var(Format::Byte, 255));
+        assert_eq!(
+            arithmetic(Format::Short, -40000),
+            int_var(Format::Short, -32768)
+        );
+        assert_eq!(
+            arithmetic(Format::Int, 2_147_483_648),
+            int_var(Format::Int, -2_147_483_648)
         );
     }
 

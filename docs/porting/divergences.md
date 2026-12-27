@@ -23,6 +23,24 @@ leftover program memory. Tested with 3x4x5 float images written by the old build
 
 No data file in this repo, LFS files included, was found with 5-byte floats.
 
+## C parser: limits and crashes
+
+Found while porting the thin slice (`rust/crates/davinci-lang`). Each row was run on the C binary built from
+`c/` with `c/build.sh`. Not fixed in C yet; no C fix PR is filed.
+
+| Input | C | Rust (this port) |
+|-------|---|------------------|
+| `x=` then 200 or 300 nested `(` `)` around `1` | Prints nothing, and the statement is lost, on every run | Computes `1` up to 500 levels (`MAX_NESTING`) |
+| `x=` then 600 to 4000 nested `(` `)` | Parse error; the message after it changes from run to run | Refused as not ported (exit 125) past 500 levels |
+| `x=a=a=` ... `1` with 300 `a=` | Parse error (long caret) | Computes `1` |
+| `if (1)` repeated n times, then `exit(6);` and `exit(7);` | Exit 6 for n up to 45; exit 7 for n from 49 to 70; no exit (status 0) from n = 80 | Exit 6 for every n tested: 10 to 100, and 400 |
+| `x=1+1+` ... with 15000 or 20000 terms | Segmentation fault (exit 139). 10000 terms runs | Runs up to 10000 operators per statement (`MAX_OPERATORS`); refused beyond |
+| 300 nested `f(` ... `)` calls | Aborts (exit 134) | Refused as not ported (exit 125) past the nesting limit |
+
+Where C fails or gives a result that differs run to run, the port has no C output to match. It refuses
+the input (exit 125, "not ported") or computes the value, as above. `rust/crates/davinci/tests/cli.rs`
+pins the refusals.
+
 ## Found, awaiting a ruling
 
 | Behavior | Notes |

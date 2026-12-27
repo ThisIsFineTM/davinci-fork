@@ -46,13 +46,20 @@ fn main() -> ExitCode {
         }
     };
 
-    let stdout = io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
-    let mut err = io::stderr().lock();
-    let status = davinci_lang::run(&source, &mut out, &mut err);
-    if out.flush().is_err() {
-        return ExitCode::FAILURE;
-    }
+    // Evaluation recurses along operator chains and nesting, so it runs on a thread with a stack
+    // sized for the largest input the parser accepts (`davinci_lang::MAX_OPERATORS`). If that thread
+    // cannot be made, the script runs on this one.
+    let status = std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .stack_size(INTERPRETER_STACK_BYTES)
+            .spawn_scoped(scope, || run_script(&source));
+        match worker {
+            Ok(handle) => handle
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("the interpreter thread panicked"))),
+            Err(_) => run_script(&source),
+        }
+    });
     match status {
         // The OS keeps the low 8 bits of an exit status, as C's `exit` does.
         // A refused option also makes the status nonzero, whatever the script does.
@@ -61,3 +68,15 @@ fn main() -> ExitCode {
         Err(_) => ExitCode::FAILURE,
     }
 }
+
+/// Runs a script, writing its values and messages to the standard streams. Returns its status.
+fn run_script(source: &[u8]) -> io::Result<i32> {
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    let mut err = io::stderr().lock();
+    let status = davinci_lang::run(source, &mut out, &mut err);
+    out.flush().and(status)
+}
+
+/// Stack for the interpreter thread. Address space is reserved, not committed, so this costs little.
+const INTERPRETER_STACK_BYTES: usize = 256 << 20;
