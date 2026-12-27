@@ -286,6 +286,8 @@ PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16]
 
 #### W1 — split parser and evaluator by family (orchestrator)
 
+PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
+
 - [ ] Depends: none. Owner: orchestrator (it touches every language file).
 - [ ] Files: `davinci-lang/src/parser.rs` to `parser/{mod,expr,postfix,stmt}.rs`; `eval.rs` to `eval/{mod,ops,call,stmt}.rs`.
 - [ ] Change: move code, no behavior change. The `binary` and `additive` levels stay as they are.
