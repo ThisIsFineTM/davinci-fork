@@ -137,6 +137,15 @@ fn an_if_at_end_of_input_never_runs() {
 }
 
 #[test]
+fn a_nested_if_at_end_of_input_runs() {
+    // C: the inner `if` reads the newline, the outer `if` sees end of input and still runs.
+    let path = script("nested-if-at-eof", "if (1) if (1) 7;\n");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"7\t\n".as_slice());
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
 fn integer_literals_above_int_are_long() {
     let path = script("long-literal", "exit(4294967300)\n");
     let out = davinci(&path);
