@@ -30,7 +30,7 @@ No data file in this repo, LFS files included, was found with 5-byte floats.
 |----------|-------|
 | `write_isis` writes double suffix planes as 8-byte items under `SUFFIX_BYTES = 4` | Reject, narrow to float, or support 8 bytes? |
 | `write_isis_planes` (`c/dvio_isis.c`) has no BIL branch | Suffix round trips in BIL gave no result |
-| A user function with its statements on the `define` line: `define f(x){ y=3; z=4; return(y+z); }` gives `Variable not found` and a parse error, both in C before and after #TBD. The same body over several lines works. | Cause suspected, not traced: `c/ufunc.c` stops reading a body line after its first accepted statement (`break`). A fix needs a rule for how the statements of one body combine. Ask the owner. |
+| A user function with its statements on the `define` line: `define f(x){ y=3; z=4; return(y+z); }` gives `Variable not found` and a parse error, both in C before and after [#26](https://github.com/ThisIsFineTM/davinci-fork/pull/26). The same body over several lines works. | Cause suspected, not traced: `c/ufunc.c` stops reading a body line after its first accepted statement (`break`). A fix needs a rule for how the statements of one body combine. Ask the owner. |
 
 ## C parser bugs (fixed entries are marked)
 
