@@ -1,0 +1,11 @@
+[package]
+name = "davinci-diff"
+description = "Differential runner: runs one davinci script on two binaries and reports differences under the parity rules."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

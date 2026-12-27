@@ -3,7 +3,7 @@
 Status: active
 Mode: poteto-mode
 Issues: none yet
-PRs: [#1 Fix the build with GCC 16](https://github.com/ThisIsFineTM/davinci-fork/pull/1) (merged, `main`), [#2 Size internal float as 4 bytes](https://github.com/ThisIsFineTM/davinci-fork/pull/2) (merged, `main`), [#3 Agent guidance and plans](https://github.com/ThisIsFineTM/davinci-fork/pull/3) (merged, `davinci-rs`), [#4 Mark #2 and #3 merged](https://github.com/ThisIsFineTM/davinci-fork/pull/4) (merged, `davinci-rs`), [#5 Library survey, verification and idempotency](https://github.com/ThisIsFineTM/davinci-fork/pull/5) (open, `davinci-rs`)
+PRs: [#1 Fix the build with GCC 16](https://github.com/ThisIsFineTM/davinci-fork/pull/1) (merged, `main`), [#2 Size internal float as 4 bytes](https://github.com/ThisIsFineTM/davinci-fork/pull/2) (merged, `main`), [#3 Agent guidance and plans](https://github.com/ThisIsFineTM/davinci-fork/pull/3) (merged, `davinci-rs`), [#4 Mark #2 and #3 merged](https://github.com/ThisIsFineTM/davinci-fork/pull/4) (merged, `davinci-rs`), [#5 Library survey, verification and idempotency](https://github.com/ThisIsFineTM/davinci-fork/pull/5) (open, `davinci-rs`), [#6 Differential runner](https://github.com/ThisIsFineTM/davinci-fork/pull/6) (open, `davinci-rs`)
 
 The goal and rules are in [AGENTS.md](../AGENTS.md).
 
@@ -11,7 +11,7 @@ The goal and rules are in [AGENTS.md](../AGENTS.md).
 
 | # | Step | Playbook | Status | Issue / PR |
 |---|------|----------|--------|------------|
-| 1 | A differential runner: same script, both binaries, report the differences under the parity rules | Feature | not started | none yet |
+| 1 | A differential runner: same script, both binaries, report the differences under the parity rules | Feature | in review | [#6](https://github.com/ThisIsFineTM/davinci-fork/pull/6) |
 | 2 | The value type (`Var`, `c/parser.h`) and array storage. Hard to reverse: design it before porting on it | Feature | not started | none yet |
 | 3 | A thin end-to-end slice: lexer, parser and evaluator running `dv_tests/basic/test-assign` | Feature | not started | none yet |
 | 4 | Widen by `dv_tests` directory, then cover what the tests miss | Multi-phase plan | not started | none yet |
