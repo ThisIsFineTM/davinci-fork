@@ -79,7 +79,7 @@ Several `pstack` skills name Cursor-only agent types or models that this environ
 | no-comments | SKIP | Review of a finished Rust diff, later. | Spawns `comment-sicko`, which is not an agent type here. Revisit at review time. |
 | automate-me | SKIP | Not repo guidance. | Builds a personal `-mode` skill from Cursor transcripts. |
 | setup-pstack | SKIP | Not used in Claude Code. | Writes `~/.cursor/rules/pstack-models.mdc`, a Cursor config. Changes persistent configuration. |
-| poteto-mode | SKIP | Personal Cursor style, not repo policy. | `disable-model-invocation: true`. Playbooks and `worker.md` are missing from the synced copy. Other skills cite its principles. |
+| poteto-mode | REQUIRED (owner's rule) | Every session and subagent; see AGENTS.md. | `disable-model-invocation: true`, so agents read the file. Cursor-specific agent types, models and tools. |
 | poteto-help | SKIP | Routing help for the pstack plugin. | `disable-model-invocation: true`. Cursor install guidance. |
 
 ## Engineering, mattpocock and atlas

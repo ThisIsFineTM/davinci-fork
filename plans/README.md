@@ -5,12 +5,15 @@ Working plan documents, one file per plan. Issues and pull requests live on
 
 | Plan | Status | Issues | PRs |
 |------|--------|--------|-----|
-| [Port davinci to Rust](port-to-rust.md) | active | none yet | [#1](https://github.com/ThisIsFineTM/davinci-fork/pull/1) |
+| [Port davinci to Rust](port-to-rust.md) | active | none yet | [#1](https://github.com/ThisIsFineTM/davinci-fork/pull/1), [#2](https://github.com/ThisIsFineTM/davinci-fork/pull/2) |
 
 ## Conventions
 
 - Name a plan for its outcome, in lowercase with hyphens: `value-type.md`.
-- Start each plan with `Status:` (draft, active, done or dropped), `Issues:` and `PRs:`.
+- Every plan is written and run in poteto-mode, as required by [AGENTS.md](../AGENTS.md).
+- Start each plan with `Status:` (draft, active, done or dropped), `Mode: poteto-mode`, `Issues:` and `PRs:`.
+- Name the poteto-mode playbook for each step. A plan spanning several PRs follows its Multi-phase plan playbook,
+  and execution starts on the owner's go.
 - Link issues and PRs by full URL, as `[#12](...)`. Write `none yet` where there is none.
 - When an issue or PR is opened or closed, update the plan and the table above in the same change.
 - A finished plan stays here, marked `done`.

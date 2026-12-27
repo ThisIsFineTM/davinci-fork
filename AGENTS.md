@@ -3,6 +3,27 @@
 davinci is being ported from C (`c/`) to Rust (`rust/`). **Parity** is the goal: the same script shows the same
 observable behavior under both binaries. Observed behavior matters; bit-for-bit floating point does not.
 
+## Working mode: poteto-mode (required)
+
+Every session and subagent in this repo works in `/poteto-mode:poteto-mode`. It cannot be invoked as a skill by an
+agent, so read it as a file before the first action:
+
+```bash
+find ~/.claude/plugins -path '*poteto-mode/skills/poteto-mode/SKILL.md'
+```
+
+Then open the playbook that matches the task (`playbooks/`, beside that file) and copy its steps into the task
+list. If the file is not found, stop and tell the owner.
+
+This document wins where the two differ:
+
+- **Ask the owner** where this document says to, whatever poteto-mode says about not blocking. Apart from C bug-fix
+  PRs, external actions need the owner's approval. The owner merges.
+- **Parity holds.** Redesign from First Principles, Outcome-Oriented Execution, Experience First and Migrate
+  Callers Then Delete apply only to Rust internals that no script can observe. `c/` and `dv_tests/` stay.
+- **This is Claude Code.** Use `general-purpose` for `poteto-agent` and available models for its model names.
+  Where it needs a tool that is absent (`/deslop`, `control-cli`, `comment-sicko`), say the step was skipped.
+
 ## The oracle
 
 The C binary decides what correct means. `c/` is reference: it changes only through a C bug fix (below).
@@ -21,8 +42,8 @@ Run the tests with the binary under test first on `PATH` (test scripts call `dav
 cd "$SCRATCH/dv_tests" && PATH="$SCRATCH/c:$PATH" davinci -q -f test_driver_32
 ```
 
-C baseline: 122 passed, 2 failed, 2 skipped. The failures are `io/test-basic-isis-with-planes` (float suffix
-planes mismatch) and `modules/test-load-module` (needs installed modules). `test_driver` is the large-memory
+C baseline: 123 passed, 1 failed, 2 skipped. The failure is `modules/test-load-module` (needs installed
+modules). `test_driver` is the large-memory
 64-bit driver; on a workstation it can hang, so give it a timeout.
 
 `dv_tests` leaves much untested: most `ff_*` functions, the GUI, and many file formats. A green run covers only
@@ -105,6 +126,8 @@ Ratings for every skill: [docs/porting/skills.md](docs/porting/skills.md).
 
 ## Delegating
 
+- Start each kickoff with `Read <poteto-mode folder>/worker.md before anything else.`, then: `AGENTS.md overrides
+  worker.md where they differ: read it, meet its checks, and return questions for the owner to the orchestrator.`
 - Give each subagent one unit, its C files, the Rust files it owns, and the check in step 5.
 - One writer per file. `registry.rs`, `Var` and the workspace manifests stay with the orchestrator.
 - Treat a report as a claim: rerun the check before accepting the unit.
