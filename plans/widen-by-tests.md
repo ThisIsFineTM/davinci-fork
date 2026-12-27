@@ -236,7 +236,7 @@ PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16]
   `an_incomplete_expression_at_end_of_input_reports_a_parse_error`. Kani proof of `with_final_newline`: written, not run
   (toolchain missing; see the PR body).
 - [x] `eval()` string (entry 1, `eval_buffer`): the token after an `if` without `else` is kept, as in a script. PRs: #TBD
-  (`main`), #TBD (`davinci-rs`). Tests: `basic/parse-error/test-eval-if-semicolon-token-kept`,
+  (`main`), [#27](https://github.com/ThisIsFineTM/davinci-fork/pull/27) (`davinci-rs`). Tests: `basic/parse-error/test-eval-if-semicolon-token-kept`,
   `test-eval-if-newline-token-kept`. The user-function loader is not changed: see the "Found, awaiting a ruling" table.
 - [ ] Depends: none (R15 = fix in C, ruled 2026-12-27). Needed before W11.
 - [ ] Files (C): `c/parser.y`, `c/main.c`, `c/parser.c` (regenerate). Test: `dv_tests/basic/parse-error/` new script.
