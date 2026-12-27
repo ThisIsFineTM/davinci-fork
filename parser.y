@@ -17,6 +17,11 @@ extern int pp_count;
 int log_it = 0;
 char *pp_str;
 
+/* Set when a statement was accepted without shifting the token the parser
+** had read ahead to end it (the token after "if (c) s" with no else). That
+** token starts the next statement, so parse_buffer gives it back to the parser. */
+int yy_lookahead_unshifted = 0;
+
 void out()
 {
     printf("%s", pp_str);
@@ -38,11 +43,12 @@ void out()
 %%
 
 start
-    : statement             { curnode = $$ = $1;  YYACCEPT; }
+    : statement             { curnode = $$ = $1; yy_lookahead_unshifted = (yychar > 0); YYACCEPT; }
     | error separator       
             { 
                 indent = 0; 
                 curnode = NULL; 
+                yy_lookahead_unshifted = 0;
                 YYACCEPT;
             }
     |
