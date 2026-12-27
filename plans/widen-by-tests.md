@@ -233,8 +233,8 @@ PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16]
 - [x] Last line with no newline (entry 1, last bullet): a final line of any statement, with no newline, runs and reports
   as with one. PRs: [#24](https://github.com/ThisIsFineTM/davinci-fork/pull/24) (`main`), [#25](https://github.com/ThisIsFineTM/davinci-fork/pull/25) (`davinci-rs`). Tests: `basic/parse-error/test-nonl-*` (six scripts); Rust:
   `a_last_line_with_no_newline_runs_as_with_one`, `exit_as_the_last_line_with_no_newline_exits`,
-  `an_incomplete_expression_at_end_of_input_reports_a_parse_error`. Kani proof of `with_final_newline`: written, not run
-  (toolchain missing; see the PR body).
+  `an_incomplete_expression_at_end_of_input_reports_a_parse_error`. Kani proof of `with_final_newline`: verified for every
+  script of up to 8 bytes (Kani 0.69.0, 2026-12-27); a planted bug made it fail.
 - [x] `eval()` string (entry 1, `eval_buffer`): the token after an `if` without `else` is kept, as in a script. PRs: [#26](https://github.com/ThisIsFineTM/davinci-fork/pull/26)
   (`main`), [#27](https://github.com/ThisIsFineTM/davinci-fork/pull/27) (`davinci-rs`). Tests: `basic/parse-error/test-eval-if-semicolon-token-kept`,
   `test-eval-if-newline-token-kept`. The user-function loader is not changed: see the "Found, awaiting a ruling" table.
