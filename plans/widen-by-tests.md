@@ -236,7 +236,7 @@ PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16]
   `a_last_line_with_no_newline_runs_as_with_one`, `exit_as_the_last_line_with_no_newline_exits`,
   `an_incomplete_expression_at_end_of_input_reports_a_parse_error`. Kani proof of `with_final_newline`: written, not run
   (toolchain missing; see the PR body).
-- [x] `eval()` string (entry 1, `eval_buffer`): the token after an `if` without `else` is kept, as in a script. PRs: [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28)
+- [x] `eval()` string (entry 1, `eval_buffer`): the token after an `if` without `else` is kept, as in a script. PRs: [#26](https://github.com/ThisIsFineTM/davinci-fork/pull/26)
   (`main`), [#27](https://github.com/ThisIsFineTM/davinci-fork/pull/27) (`davinci-rs`). Tests: `basic/parse-error/test-eval-if-semicolon-token-kept`,
   `test-eval-if-newline-token-kept`. The user-function loader is not changed: see the "Found, awaiting a ruling" table.
 - [ ] Depends: none (R15 = fix in C, ruled 2026-12-27). Needed before W11.
@@ -298,7 +298,7 @@ PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16]
 
 #### C10 — a function body on the define line fails (entry 9)
 
-PRs: [#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29) (`main`), [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28) (`davinci-rs`).
+PRs: [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28) (`main`), [#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29) (`davinci-rs`).
 
 - [x] `define f(x){ y=3; z=4; return(y+z); }` runs as the same body over lines. Tests:
   `basic/test-ufunc/test-define-line-body`, `-no-separator`, `-two-lines`, `-space-before-brace`. The four scripts fail
