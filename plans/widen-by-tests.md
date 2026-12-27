@@ -126,7 +126,7 @@ C4 after C3). C9 is a probe, not a C fix. The table below shows what each depend
 
 | C PR | Bug | Blocks | Why |
 |---|---|---|---|
-| C1 | Entry 1: a token after `if` without `else` is lost | W11 | Rust matches the lost token today; W11 implements the fixed behavior and C1 lands first |
+| C1 | Entry 1: a token after `if` without `else` is lost; also after an `if` whose action calls `eval()` (`7684781` on `main`, `8e1ec62` here). `eval_buffer` and the ufunc loader loops stay open | W11 | Rust matches the lost token today; W11 implements the fixed behavior and C1 lands first |
 | C2 | Entry 2: file-mode error line is one less | W22 | Rust prints the line one less today; W22 prints the fixed line |
 | C3 | Entry 3: a continuation line counts twice | W22 | Rust counts it twice today; W22 prints the fixed line |
 | C4 | Entry 4: the caret counts from the statement start | W22 | Rust counts from the statement start today; W22 prints the fixed caret |
