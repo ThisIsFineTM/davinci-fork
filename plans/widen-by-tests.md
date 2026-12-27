@@ -223,6 +223,8 @@ boxes. Checkboxes are unchecked until the PR is open and verified.
 
 #### C1 — `if` without `else` loses a token (C bug, entry 1)
 
+PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16](https://github.com/ThisIsFineTM/davinci-fork/pull/16) (`davinci-rs`).
+
 - [ ] Depends: none (R15 = fix in C, ruled 2026-12-27). Needed before W11.
 - [ ] Files (C): `c/parser.y`, `c/main.c`, `c/parser.c` (regenerate). Test: `dv_tests/basic/parse-error/` new script.
 - [ ] Change: the token that ends an `if` line is kept for the next statement.

@@ -39,6 +39,9 @@ Nothing here is fixed. Line numbers are the C file and line on `davinci-rs`.
 
 ### 1. A token after `if` without `else` is lost
 
+Fixed in [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16](https://github.com/ThisIsFineTM/davinci-fork/pull/16) (`davinci-rs`). Still open: an `if` that ends the input prints nothing, and `eval_buffer` and the
+user-function loader have the same read-ahead loop. What follows describes the C before the fix.
+
 The `if` cannot run until the parser sees the next token, and that token is consumed, not kept. The script
 below loses the `)`:
 
