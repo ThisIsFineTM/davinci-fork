@@ -48,6 +48,13 @@ impl<'a> Parser<'a> {
     /// A compound statement `{ statements }`, from its `{`. It runs to the `}`, which is valid C and
     /// not ported, or to the end of input, where C discards it silently.
     fn compound(&mut self) -> ParseError {
+        let outer = std::mem::replace(&mut self.in_if_body, false);
+        let err = self.compound_body();
+        self.in_if_body = outer;
+        err
+    }
+
+    fn compound_body(&mut self) -> ParseError {
         self.bump();
         loop {
             match self.peek() {
@@ -65,22 +72,28 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The body of an `if` or `else`. A body may end at the end of input with no newline. C then
+    /// runs the `if` as if the input had one, and a plain statement at the end is still dropped.
+    fn if_body(&mut self) -> Result<Stmt> {
+        let outer = std::mem::replace(&mut self.in_if_body, true);
+        let body = self.statement();
+        self.in_if_body = outer;
+        body
+    }
+
     fn if_statement(&mut self) -> Result<Stmt> {
         self.bump();
         self.expect(b'(')?;
         let cond = self.expr()?;
         self.expect(b')')?;
-        let then = Box::new(self.statement()?);
+        let then = Box::new(self.if_body()?);
+        // C reduces an `if` without `else` only when it reads the next token. The `if` runs, and
+        // that token starts the next statement, so it is not consumed here. At the end of input
+        // the next statement is `End`, after the `if` has run.
         let otherwise = if *self.peek() == Tok::Keyword("else") {
             self.bump();
-            Some(Box::new(self.statement()?))
+            Some(Box::new(self.if_body()?))
         } else {
-            // C reduces an `if` without `else` only when it reads the next token. At the end of
-            // input it never runs. Otherwise the `if` runs and that token starts the next statement,
-            // so it is not consumed here.
-            if *self.peek() == Tok::Eof {
-                return Err(ParseError::End);
-            }
             None
         };
         Ok(Stmt::If {

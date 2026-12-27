@@ -51,6 +51,9 @@ pub struct Parser<'a> {
     nesting: usize,
     /// Operators built so far in the current top-level statement.
     operators: usize,
+    /// Set while an `if` or `else` body is parsed, outside any `{ }`. The end of input then ends the
+    /// body's last line, as a newline would, so the `if` runs (see `if_statement`).
+    in_if_body: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -61,6 +64,7 @@ impl<'a> Parser<'a> {
             column_start: 0,
             nesting: 0,
             operators: 0,
+            in_if_body: false,
         }
     }
 
@@ -164,6 +168,8 @@ impl<'a> Parser<'a> {
                 self.separator_consumed();
                 Ok(())
             }
+            // The end of input ends the last line of an `if` body, as a newline would.
+            Tok::Eof if self.in_if_body => Ok(()),
             _ => Err(self.syntax()),
         }
     }
