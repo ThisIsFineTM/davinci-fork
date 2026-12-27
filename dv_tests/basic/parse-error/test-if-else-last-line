@@ -1,0 +1,6 @@
+# An "if" with an else, as the last line of a file with no newline: the else
+# branch runs and prints 2.
+cmd = "printf 'if (0) a=1\\nelse q=2' | davinci -q -f /dev/stdin 2>&1 | grep -c '^2'";
+result = syscall(cmd);
+if (result[,1]=="1") exit(0);
+exit(1);

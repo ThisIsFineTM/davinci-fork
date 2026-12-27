@@ -75,6 +75,12 @@ void log_time();
 void lhandler(char *line);
 void quit(int);
 void parse_buffer(char *buf);
+static void end_input(void);
+/* Set while the statement being parsed contains an "if" (cleared when the
+** parser accepts a statement). See end_input(). */
+static int if_in_stmt = 0;
+/* Set when the last line parsed had no newline at its end. See end_input(). */
+static int last_unfinished = 0;
 
 
 void init_history(char *fname);
@@ -544,6 +550,8 @@ void lhandler(char *line)
      ** Readline has a whole line of input, process it.
      **/
     if (line == NULL) {
+      end_input();
+      process_streams();
       quit(0);
     }
 
@@ -607,6 +615,8 @@ process_streams(void)
   **/
 
   while (nfstack) {
+    int depth;
+
     while (fgets(buf, 1024, ftos) != NULL) {
       /*
       ** Count the line before parsing it, as lhandler does, so that
@@ -618,8 +628,42 @@ process_streams(void)
       pp_line++;
       parse_buffer(buf);
     }
-    pop_input_file();
+
+    /*
+    ** The input is at its end. If end_input() sources another file, that
+    ** file is read next, and this one is popped after it.
+    */
+    depth = nfstack;
+    end_input();
+    if (nfstack == depth) pop_input_file();
   }
+}
+
+/*
+** The end of an input (a script, a sourced file, or stdin). An "if" with no
+** else waits for the token after it, and at the end of the input nothing
+** comes, so the statement is never run. Here the input ends as if the last
+** line were followed by Enter and then a blank line: the newline ends a last
+** line that has none, and the blank line is the lookahead that lets the "if"
+** run. Only an "if" statement is finished this way. A statement that is not
+** an "if" is left as it was, and so is anything inside an open block. A last
+** line that is an incomplete expression stays silent, as it was before.
+*/
+extern int yy_quiet;
+
+static void
+end_input(void)
+{
+  static char nl[] = "\n";
+  int unfinished = last_unfinished;
+
+  if (!if_in_stmt || indent != 0) return;
+  if (unfinished) {
+    yy_quiet = 1;
+    parse_buffer(nl);
+    yy_quiet = 0;
+  }
+  parse_buffer(nl);
 }
 
 extern Var *curnode;
@@ -641,6 +685,7 @@ parse_buffer(char *buf)
   extern void yy_delete_buffer(void *);
   extern void yy_switch_to_buffer(void *);
 
+  last_unfinished = (buf[0] == '\0' || buf[strlen(buf) - 1] != '\n');
   parent_buffer = (void *) get_current_buffer();
   buffer = (void *) yy_scan_string(buf);
   pp_str = buf;
@@ -664,8 +709,10 @@ parse_buffer(char *buf)
       curnode = NULL;
       yy_lookahead_unshifted = 0;
       yytext = tok_text;
+      if (i == IF) if_in_stmt = 1;
       j = yyparse(i, (Var *)tok_text);
       if (j == -1) quit(0);
+      if (j == 1) if_in_stmt = 0;
 
       /* Read the flag now: a nested parse in evaluate() resets it. */
       unshifted = (j == 1 && yy_lookahead_unshifted);

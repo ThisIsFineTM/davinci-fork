@@ -1,0 +1,7 @@
+# An "if" that is the last line of a file runs, with no newline after it.
+# The file ends while the if waits for a lookahead, so the file's end must
+# supply one. The if prints 1.
+cmd = "printf 'if (1) a=1' | davinci -q -f /dev/stdin 2>&1 | grep -c '^1'";
+result = syscall(cmd);
+if (result[,1]=="1") exit(0);
+exit(1);
