@@ -205,6 +205,10 @@ fn linear(a: usize, stride: usize, b: usize) -> Option<usize> {
 ///
 /// Returns `IndexOutOfRange` if any coordinate is outside the shape, and
 /// `Overflow` if the index does not fit in `usize`.
+///
+/// This is only a bounds check. Script-level indexing rules are not ported: C's
+/// "Illegal range value." path and its whole-plane results for short indices
+/// (`c/array.c` `fixup`, `extract_array`) await an owner ruling.
 pub fn element_index(
     org: Org,
     shape: Shape,
@@ -223,6 +227,16 @@ pub fn element_index(
         Org::Bip => linear(z, b, linear(x, s, y).ok_or(CoreError::Overflow)?),
     };
     index.ok_or(CoreError::Overflow)
+}
+
+/// A buffer of `len` default (zero) elements. An allocation the allocator refuses is
+/// `Allocation`, not a panic or an abort.
+fn zeros<T: Default + Clone>(len: usize) -> Result<Vec<T>, CoreError> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len)
+        .map_err(|_| CoreError::Allocation { elements: len })?;
+    v.resize(len, T::default());
+    Ok(v)
 }
 
 /// The elements of an array, in one variant per storage type.
@@ -245,12 +259,12 @@ impl ArrayData {
     /// `VaxFloat`, `VaxInteger`, `UShort` and `UInt` are `NotPorted`.
     pub fn zeroed(format: Format, len: usize) -> Result<Self, CoreError> {
         Ok(match format {
-            Format::Byte => Self::Byte(vec![0; len]),
-            Format::Short => Self::Short(vec![0; len]),
-            Format::Int => Self::Int(vec![0; len]),
-            Format::Long => Self::Long(vec![0; len]),
-            Format::Float => Self::Float(vec![0.0; len]),
-            Format::Double => Self::Double(vec![0.0; len]),
+            Format::Byte => Self::Byte(zeros(len)?),
+            Format::Short => Self::Short(zeros(len)?),
+            Format::Int => Self::Int(zeros(len)?),
+            Format::Long => Self::Long(zeros(len)?),
+            Format::Float => Self::Float(zeros(len)?),
+            Format::Double => Self::Double(zeros(len)?),
             Format::VaxFloat => return Err(CoreError::NotPorted("VAX float arrays")),
             Format::VaxInteger => return Err(CoreError::NotPorted("VAX integer arrays")),
             Format::UShort => return Err(CoreError::NotPorted("unsigned short arrays")),
@@ -491,8 +505,11 @@ mod tests {
         }
     }
 
+    /// `element_index` is a low-level bounds check on 0-based coordinates. Script-level
+    /// indexing (C's "Illegal range value." path and whole-plane results for short
+    /// indices, `c/array.c` `fixup`/`extract_array`) is not ported. Its rules await an owner ruling.
     #[test]
-    fn index_outside_the_shape_is_an_error() {
+    fn element_index_rejects_coordinates_outside_the_shape() {
         let shape = Shape::new(3, 2, 4);
         for org in [Org::Bsq, Org::Bil, Org::Bip] {
             assert_eq!(
@@ -508,6 +525,22 @@ mod tests {
                 Err(CoreError::IndexOutOfRange { x: 0, y: 0, z: 4 })
             );
         }
+    }
+
+    // 2^60 doubles is 2^63 bytes: the allocator refuses it. That must be an error, not a panic.
+    #[test]
+    fn zeroed_allocation_failure_is_an_error_not_a_panic() {
+        let huge = Shape::new(1 << 20, 1 << 20, 1 << 20);
+        assert_eq!(
+            Array::zeroed(Org::Bsq, huge, Format::Double).unwrap_err(),
+            CoreError::Allocation { elements: 1 << 60 }
+        );
+        assert_eq!(
+            ArrayData::zeroed(Format::Byte, usize::MAX).unwrap_err(),
+            CoreError::Allocation {
+                elements: usize::MAX
+            }
+        );
     }
 
     #[test]

@@ -211,8 +211,8 @@ C bugs found (**reported, not fixed**: the brief keeps `c/` as the oracle):
 Commands run in `rust/` on branch `port-value-type` (from `origin/davinci-rs` 87fd19d):
 
 ```
-cargo test -p davinci-core          # 30 passed, 0 failed
-cargo test                          # whole workspace: all crates pass (30 + 0 each)
+cargo test -p davinci-core          # 31 passed, 0 failed
+cargo test                          # whole workspace: all crates pass (31 + 0 each)
 cargo fmt --check                   # exit 0 (after cargo fmt)
 cargo clippy --all-targets -- -D warnings   # exit 0
 ```
@@ -229,6 +229,10 @@ Scenario tests:
   siblings) and the six cross-organization cases in `array.rs::tests`. Expected values are C's output, transcribed by script from the probe files.
 - **Invalid states:** `data_shorter_than_shape_is_rejected`, `data_longer_than_shape_is_rejected`,
   `element_count_overflow_is_rejected`, `signed_dimensions_reject_negatives`.
+- **Allocation:** `zeroed_allocation_failure_is_an_error_not_a_panic` (2^60 doubles → `Allocation`).
+  Written first; it failed with a capacity-overflow panic before `zeros()` used `try_reserve_exact`.
+- **Bounds check:** `element_index_rejects_coordinates_outside_the_shape`. Script-level indexing is
+  not ported (section 10).
 
 Mutation check: changing the BIL formula to `linear(y, l, z)` makes the three tests that read as BIL
 fail (`bsq_file_read_as_bil_matches_c`, `bip_file_read_as_bil_matches_c`, `bil_file_read_as_bil_matches_c`).
@@ -239,3 +243,39 @@ together, not test-first.
 
 Not verified: no `dv_tests` run on the Rust binary (no Rust binary yet). No Kani or Verus run, as the
 brief forbids installing them here.
+
+## 10. Follow-ups
+
+Each C item was reproduced on the oracle binary unless marked otherwise.
+
+**C bugs (report; `c/` is not changed here):**
+
+- **`create()` size wraps.** `dsize` is computed before the sign check (`c/ff.c:770`, check at `:789`).
+  `create(2147483647,2147483647,2147483647,format=byte)` prints
+  `Unable to allocate 4611686024869838847 bytes`, which is (2^31−1)³ mod 2^64, then the script
+  continues with a broken result (`dim()` of it prints `4 3 2`). `create(-1,2,2)` wraps the same way
+  and hangs (killed after 20 s). Obvious bug: fix on `main` with a test.
+- **Struct `s.a` SIGSEGV: not reproduced.** 25 variants gave no crash: text, struct and string fields,
+  missing and nested members, self-reference (`s.a=s`, cycles), copies, a field overwritten with a
+  different type, and `create_struct`. The reporter's exact script is needed before this is listed.
+
+**Behavior the port must reproduce (not bugs):**
+
+- **Fills saturate.** `create(2,1,1,format=byte,start=300,step=0)` gives `255 255`. Fills clamp to the
+  format's range (`saturate_*`, `c/parser.h:324-330`). `Array::zeroed` does not fill yet; the fill path must clamp.
+- **Dimension limit.** `create` takes `INT` sizes: `create(2147483648,1,1)` is refused with
+  `Illegal argument … expected INT`, and `2147483647` is accepted. `Shape` is `usize`, so the script
+  boundary must reject values above `i32::MAX`. The products then wrap (first bug above).
+- **Script indexing is not ported.** `a[0]` on a 3×2×4 cube returns the whole cube; `a[2]` returns the
+  x=2 plane (`1x2x4`). Only `element_index` (a bounds check) exists here. The rules await an owner ruling.
+- **Positional struct access.** `s={a=1,b=2}`: `s[1]` is `1`, `s[2]` is `2`, `s[0]` is the whole struct
+  (1-based, per field order). `Structure::fields()` gives the order; a positional accessor is not built.
+
+**Not yet decided or built:**
+
+- **mmap-backed inputs.** Five readers map input files: `c/dvio_csv.c:1091`, `c/ff_bin5.c:326`
+  (`PROT_READ`), `c/ff_loadvan.c:1058`, `c/dvio_themis.c:1294`, `c/io_themis.c:1248` (`PROT_READ|PROT_WRITE`,
+  `MAP_PRIVATE`). Whether C writes into the two writable mappings is not checked. The Rust readers copy
+  into `ArrayData`, so the copy is the boundary; a zero-copy reader would need its own type.
+- **No mutation API.** `Array` has `new`, `zeroed` and read access only. Element writes
+  (`a[i,j,k]=v`) and whole-cube assignment need a method that keeps the length invariant.

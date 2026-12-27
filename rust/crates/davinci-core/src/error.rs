@@ -17,6 +17,8 @@ pub enum CoreError {
     DataLength { expected: usize, actual: usize },
     /// An index lies outside the shape. Coordinates are 0-based here.
     IndexOutOfRange { x: usize, y: usize, z: usize },
+    /// The allocator refused a buffer of this many elements.
+    Allocation { elements: usize },
     /// The feature exists in C but is not ported yet. The payload names it.
     NotPorted(&'static str),
 }
@@ -32,6 +34,7 @@ impl fmt::Display for CoreError {
             Self::IndexOutOfRange { x, y, z } => {
                 write!(f, "index ({x}, {y}, {z}) is outside the array")
             }
+            Self::Allocation { elements } => write!(f, "cannot allocate {elements} elements"),
             Self::NotPorted(what) => write!(f, "not ported: {what}"),
         }
     }
