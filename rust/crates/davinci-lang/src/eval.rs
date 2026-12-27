@@ -35,6 +35,8 @@ pub struct Interp {
     pub scope: Scope,
     /// Messages for stderr, in order, without newlines.
     pub messages: Vec<String>,
+    /// Set once anything is refused as not ported. The run then ends with `NOT_PORTED_STATUS`.
+    pub refused: bool,
 }
 
 impl Interp {
@@ -49,6 +51,7 @@ impl Interp {
     }
 
     fn not_ported(&mut self, what: &str) -> Value {
+        self.refused = true;
         self.fail(format!("not ported: {what}"))
     }
 
