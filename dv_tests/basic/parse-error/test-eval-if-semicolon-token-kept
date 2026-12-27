@@ -1,0 +1,8 @@
+# eval() runs the statement after an "if" with no else. In "if (1) a=1;b=7"
+# the token after the ";" is read ahead to see whether an else follows. That
+# token must not be lost: b must be set, with no parse error.
+a=0;
+b=0;
+eval("if (1) a=1;b=7");
+if (a==1 && b==7) exit(0);
+exit(1);
