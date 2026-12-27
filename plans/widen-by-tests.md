@@ -306,7 +306,7 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [ ] Acceptance: `basic/math-op/test-uminus` and `test-sub` report no differences. `test-combined` still refuses at `/`
   (W4), then `*` (W3) and `%` (W5), so it stays open until those land.
 - [x] Unit / Live: the common boxes. Perf: under trunk time (both refuse quickly before the port; C takes about 8 ms).
-- PR: branch `port-w2-uminus`, opened by the orchestrator (number added when it is open).
+- PR: branch `port-w2-uminus`, opened by the orchestrator (number [#20](https://github.com/ThisIsFineTM/davinci-fork/pull/20)).
 
 #### W3 — multiplication `*`
 
