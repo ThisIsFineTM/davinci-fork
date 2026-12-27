@@ -174,3 +174,244 @@ mod tests {
         assert_eq!(i.messages, ["error: Variable not found: y"]);
     }
 }
+
+/// Kani proofs of the operator code. Run with `cargo kani -p davinci-lang`.
+#[cfg(kani)]
+mod kani_proofs {
+    use davinci_core::{Format, Var};
+
+    use super::arithmetic;
+    use crate::ast::{BinOp, Expr};
+    use crate::eval::{Interp, Value, int_scalar, int_var};
+
+    /// The integer formats a binary operation can see, with the range each one holds.
+    const FORMATS: [Format; 4] = [Format::Byte, Format::Short, Format::Int, Format::Long];
+
+    fn range(format: Format) -> (i64, i64) {
+        match format {
+            Format::Byte => (0, 255),
+            Format::Short => (i16::MIN.into(), i16::MAX.into()),
+            Format::Int => (i32::MIN.into(), i32::MAX.into()),
+            _ => (i64::MIN, i64::MAX),
+        }
+    }
+
+    /// A symbolic value of `format`, inside the range that format holds.
+    fn any_in(format: Format) -> i64 {
+        let (lo, hi) = range(format);
+        let v: i64 = kani::any();
+        kani::assume(v >= lo && v <= hi);
+        v
+    }
+
+    fn any_format() -> Format {
+        FORMATS[usize::from(kani::any::<u8>() % 4)]
+    }
+
+    /// `(format, value)` of an integer scalar.
+    fn scalar(var: &Var) -> (Format, i64) {
+        int_scalar(var).expect("an integer scalar")
+    }
+
+    /// The format a binary integer operation yields: the operand with the larger C format code.
+    /// Byte is 1, Short 2, Int 3 and Long 7, so Long beats Int beats Short beats Byte.
+    fn result_format(a: Format, b: Format) -> Format {
+        let has = |f: Format| a == f || b == f;
+        if has(Format::Long) {
+            Format::Long
+        } else if has(Format::Int) {
+            Format::Int
+        } else if has(Format::Short) {
+            Format::Short
+        } else {
+            Format::Byte
+        }
+    }
+
+    /// Byte results clamp to 0..=255, as C's `saturate_byte` does.
+    #[kani::proof]
+    fn arithmetic_clamps_byte_results() {
+        let v: i64 = kani::any();
+        assert!(scalar(&arithmetic(Format::Byte, v)) == (Format::Byte, v.clamp(0, 255)));
+    }
+
+    /// Short results clamp to the short range, as C's `saturate_short` does.
+    #[kani::proof]
+    fn arithmetic_clamps_short_results() {
+        let v: i64 = kani::any();
+        let (lo, hi) = range(Format::Short);
+        assert!(scalar(&arithmetic(Format::Short, v)) == (Format::Short, v.clamp(lo, hi)));
+    }
+
+    /// Int results wrap to 32 bits: the store truncates, as C's does.
+    #[kani::proof]
+    fn arithmetic_wraps_int_results() {
+        let v: i64 = kani::any();
+        assert!(scalar(&arithmetic(Format::Int, v)) == (Format::Int, i64::from(v as i32)));
+    }
+
+    /// Long results are stored as they are.
+    #[kani::proof]
+    fn arithmetic_keeps_long_results() {
+        let v: i64 = kani::any();
+        assert!(scalar(&arithmetic(Format::Long, v)) == (Format::Long, v));
+    }
+
+    /// Relational and logical operators on two integers: the result is a byte, 0 or 1, that
+    /// says whether the relation holds. Operands are `long` and byte, so both ends of the range
+    /// are reached.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn integer_relations_yield_a_byte_truth_value() {
+        let x: i64 = kani::any();
+        let y: i64 = any_in(Format::Byte);
+        let op = match kani::any::<u8>() % 8 {
+            0 => BinOp::Or,
+            1 => BinOp::And,
+            2 => BinOp::Eq,
+            3 => BinOp::Ne,
+            4 => BinOp::Lt,
+            5 => BinOp::Gt,
+            6 => BinOp::Le,
+            _ => BinOp::Ge,
+        };
+        let mut interp = Interp::new();
+        let got = interp.apply(op, &int_var(Format::Long, x), &int_var(Format::Byte, y));
+        let Value::Set(var) = got else {
+            panic!("a relation yields a value");
+        };
+        let truth = match op {
+            BinOp::Or => x != 0 || y != 0,
+            BinOp::And => x != 0 && y != 0,
+            BinOp::Eq => x == y,
+            BinOp::Ne => x != y,
+            BinOp::Lt => x < y,
+            BinOp::Gt => x > y,
+            BinOp::Le => x <= y,
+            _ => x >= y,
+        };
+        assert!(scalar(&var) == (Format::Byte, i64::from(truth)));
+        assert!(interp.messages.is_empty());
+    }
+
+    /// `+` on two integers: the result takes the larger operand format and is stored as
+    /// `arithmetic` stores it, for every pair of operand formats.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn integer_add_takes_the_larger_format() {
+        let fa = any_format();
+        let fb = any_format();
+        let x = any_in(fa);
+        let y = any_in(fb);
+        let mut interp = Interp::new();
+        let got = interp.apply(BinOp::Add, &int_var(fa, x), &int_var(fb, y));
+        let Value::Set(var) = got else {
+            panic!("an addition yields a value");
+        };
+        let format = result_format(fa, fb);
+        assert!(scalar(&var) == scalar(&arithmetic(format, x.wrapping_add(y))));
+        assert!(scalar(&var).0 == format);
+    }
+
+    /// `-` on two integers: as `+`, with the subtraction.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn integer_sub_takes_the_larger_format() {
+        let fa = any_format();
+        let fb = any_format();
+        let x = any_in(fa);
+        let y = any_in(fb);
+        let mut interp = Interp::new();
+        let got = interp.apply(BinOp::Sub, &int_var(fa, x), &int_var(fb, y));
+        let Value::Set(var) = got else {
+            panic!("a subtraction yields a value");
+        };
+        let format = result_format(fa, fb);
+        assert!(scalar(&var) == scalar(&arithmetic(format, x.wrapping_sub(y))));
+        assert!(scalar(&var).0 == format);
+    }
+
+    /// Unary minus is `0 - operand`, in the format an integer literal gets (`int` if it fits,
+    /// else `long`). An int at the bottom of its range wraps.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn negation_is_zero_minus_the_operand() {
+        let x: i64 = kani::any();
+        let mut interp = Interp::new();
+        let got = interp.eval(&Expr::Neg(Box::new(Expr::Int(x)))).expect("no exit");
+        let Value::Set(var) = got else {
+            panic!("negation of a literal yields a value");
+        };
+        let expected = if i32::try_from(x).is_ok() {
+            (Format::Int, i64::from((0i64.wrapping_sub(x)) as i32))
+        } else {
+            (Format::Long, 0i64.wrapping_sub(x))
+        };
+        assert!(scalar(&var) == expected);
+        assert!(interp.messages.is_empty());
+    }
+
+    /// A failed left operand counts as byte zero, and the right operand still runs. The
+    /// message for the failed left operand is printed once.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn failed_left_operand_is_byte_zero() {
+        let left = Expr::Neg(Box::new(Expr::Name("y".into())));
+        let expr = Expr::Binary {
+            op: BinOp::Add,
+            lhs: Box::new(left),
+            rhs: Box::new(Expr::Int(2)),
+        };
+        let mut interp = Interp::new();
+        let got = interp.eval(&expr).expect("no exit");
+        assert!(got == Value::Set(int_var(Format::Int, 2)));
+        assert!(interp.messages == ["error: Variable not found: y"]);
+    }
+
+    /// An unset right operand ends the operation before the left one is read, so only the
+    /// right name is reported.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn unset_right_operand_fails_without_reading_the_left() {
+        let expr = Expr::Binary {
+            op: BinOp::Eq,
+            lhs: Box::new(Expr::Name("x".into())),
+            rhs: Box::new(Expr::Name("y".into())),
+        };
+        let mut interp = Interp::new();
+        assert!(interp.eval(&expr) == Ok(Value::Failed));
+        assert!(interp.messages == ["error: Variable not found: y"]);
+    }
+
+    /// Strings concatenate with `+` and compare in byte order. Mixed string and integer
+    /// operands are refused, and boolean operators on a string fail.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn string_concatenation_and_comparison() {
+        let la: usize = kani::any();
+        let lb: usize = kani::any();
+        kani::assume(la <= 2 && lb <= 2);
+        let a: [u8; 2] = kani::any();
+        let b: [u8; 2] = kani::any();
+        let a = Var::Str(a[..la].to_vec());
+        let b = Var::Str(b[..lb].to_vec());
+
+        let mut interp = Interp::new();
+        let cat = interp.apply(BinOp::Add, &a, &b);
+        let Var::Str(ref x) = a else { unreachable!() };
+        let Var::Str(ref y) = b else { unreachable!() };
+        assert!(cat == Value::Set(Var::Str([x.as_slice(), y.as_slice()].concat())));
+
+        let eq = interp.apply(BinOp::Eq, &a, &b);
+        assert!(eq == Value::Set(int_var(Format::Int, i64::from(x == y))));
+        let lt = interp.apply(BinOp::Lt, &a, &b);
+        assert!(lt == Value::Set(int_var(Format::Int, i64::from(x < y))));
+
+        let logic = interp.apply(BinOp::And, &a, &b);
+        assert!(logic == Value::Failed);
+        assert_eq!(
+            interp.messages.last().map(String::as_str),
+            Some("Cannot perform boolean logic on type STRING or TEXT")
+        );
+    }
+}
