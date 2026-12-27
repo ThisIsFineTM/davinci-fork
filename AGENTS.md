@@ -76,6 +76,9 @@ Every translated function gets a Kani harness or a Verus specification, written 
 - An edge case the proof uncovers is checked against the C binary. A C bug goes through [C bugs](#c-bugs).
 - The PR states what was proved, the bounds, and the planted-bug result. Where neither tool can handle a
   function, say which and why in the PR.
+- Run Kani proofs with `scripts/kani-proofs.py` (`-p CRATE`, `--harness NAME`). It limits each proof to
+  5 minutes and 32 GiB with no swap, and skips a proof that passed until its crate, a workspace crate it depends
+  on, or Kani changes. A proof over a limit is not verified: make it smaller.
 
 Tool locations and harness placement: [the widening plan](plans/widen-by-tests.md#formal-verification-placement).
 
