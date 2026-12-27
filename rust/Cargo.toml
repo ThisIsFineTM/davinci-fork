@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/davinci-core",
+    "crates/davinci-diff",
     "crates/davinci-io",
     "crates/davinci-funcs",
     "crates/davinci-lang",
