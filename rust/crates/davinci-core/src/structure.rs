@@ -110,3 +110,58 @@ mod tests {
         assert_eq!(s.get(b""), None);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    const NAMES: [&[u8]; 3] = [b"a", b"b", b"c"];
+
+    /// Up to two fields set beforehand, then one more `set` with any name and any value.
+    /// Replacing keeps the position and returns the old value. Appending adds one field.
+    /// Other names are untouched. C: `add_struct`, which replaces through `Narray_replace`.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn set_replaces_in_place_or_appends() {
+        let mut s = Structure::new();
+        let pre: usize = kani::any();
+        kani::assume(pre <= 2);
+        for _ in 0..pre {
+            let n = NAMES[(kani::any::<u8>() % 3) as usize];
+            s.set(n, Var::Str(vec![kani::any()]));
+        }
+        let before = s.clone();
+        let n = NAMES[(kani::any::<u8>() % 3) as usize];
+        let v = Var::Str(vec![kani::any()]);
+        let ret = s.set(n, v.clone());
+
+        assert_eq!(s.get(n), Some(&v));
+        let existed = before.get(n).is_some();
+        if existed {
+            assert_eq!(ret, before.get(n).cloned());
+            assert_eq!(s.len(), before.len());
+            for i in 0..before.len() {
+                assert_eq!(s.fields()[i].name, before.fields()[i].name);
+            }
+        } else {
+            assert_eq!(ret, None);
+            assert_eq!(s.len(), before.len() + 1);
+            assert_eq!(s.fields()[before.len()].name.as_deref(), Some(n));
+        }
+        for m in NAMES {
+            if m != n {
+                assert_eq!(s.get(m), before.get(m));
+            }
+        }
+    }
+
+    /// An unnamed field never matches a name, not even the empty name.
+    #[kani::proof]
+    fn push_unnamed_never_matches_a_name() {
+        let mut s = Structure::new();
+        s.push_unnamed(Var::Str(vec![]));
+        assert_eq!(s.len(), 1);
+        assert!(s.fields()[0].name.is_none());
+        assert_eq!(s.get(b""), None);
+    }
+}

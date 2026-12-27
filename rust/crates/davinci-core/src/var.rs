@@ -66,3 +66,38 @@ mod tests {
         assert_eq!(Var::Str(vec![]).format(), None);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+    use crate::array::{Org, Shape};
+
+    /// `ff_format` prints the `FORMAT2STR` name for numeric cubes (`c/ff.c:652`, `c/init.c`).
+    /// Only the storable formats can be an array here, so the unported ones cannot reach it.
+    #[kani::proof]
+    fn type_name_and_format_match_the_c_names() {
+        let code: u8 = kani::any::<u8>() % 6;
+        let (f, want) = match code {
+            0 => (Format::Byte, "byte"),
+            1 => (Format::Short, "short"),
+            2 => (Format::Int, "int"),
+            3 => (Format::Float, "float"),
+            4 => (Format::Long, "long"),
+            _ => (Format::Double, "double"),
+        };
+        let v = Var::Array(Array::zeroed(Org::Bsq, Shape::new(1, 1, 1), f).unwrap());
+        assert_eq!(v.type_name(), want);
+        assert_eq!(v.format(), Some(f));
+
+        assert_eq!(Var::Str(vec![]).type_name(), "STRING");
+        assert_eq!(
+            Var::Text(crate::text::TextArray::default()).type_name(),
+            "TEXT"
+        );
+        assert_eq!(
+            Var::Struct(crate::structure::Structure::new()).type_name(),
+            "STRUCT"
+        );
+        assert_eq!(Var::Str(vec![]).format(), None);
+    }
+}
