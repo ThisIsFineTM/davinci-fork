@@ -227,7 +227,7 @@ define s1(x){
 - Cause: the define lexer read a body with `<ufunc>[^{}]*`, which runs to the next brace whatever it is inside.
 - Fix: the lexer matches quotes, `#` and `/` on their own, so the string, comment and block-comment rules see the
   whole token. `c/lexer.c` is regenerated from `c/lexer.l` with flex 2.6.4.
-- Fixed in [#30](https://github.com/ThisIsFineTM/davinci-fork/pull/30) (`main`), #TBD (`davinci-rs`). Tests:
+- Fixed in [#30](https://github.com/ThisIsFineTM/davinci-fork/pull/30) (`main`), [#31](https://github.com/ThisIsFineTM/davinci-fork/pull/31) (`davinci-rs`). Tests:
   `basic/test-ufunc/test-define-body-string-brace`, `test-define-body-comment-brace`.
 
 ## C parser questions (not decided)
