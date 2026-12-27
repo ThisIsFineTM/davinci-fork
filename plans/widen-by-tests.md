@@ -230,6 +230,11 @@ PRs: [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16]
   PRs: [#21](https://github.com/ThisIsFineTM/davinci-fork/pull/21) (`main`), [#22](https://github.com/ThisIsFineTM/davinci-fork/pull/22) (`davinci-rs`). Tests:
   `basic/parse-error/test-if-last-line`, `test-if-else-last-line`, `test-if-sourced-no-else`. Rust: `an_if_at_end_of_input_runs`
   and the other end-of-input CLI tests in `rust/crates/davinci/tests/cli.rs`.
+- [x] Last line with no newline (entry 1, last bullet): a final line of any statement, with no newline, runs and reports
+  as with one. PRs: #TBD (`main`), #TBD (`davinci-rs`). Tests: `basic/parse-error/test-nonl-*` (six scripts); Rust:
+  `a_last_line_with_no_newline_runs_as_with_one`, `exit_as_the_last_line_with_no_newline_exits`,
+  `an_incomplete_expression_at_end_of_input_reports_a_parse_error`. Kani proof of `with_final_newline`: written, not run
+  (toolchain missing; see the PR body).
 - [ ] Depends: none (R15 = fix in C, ruled 2026-12-27). Needed before W11.
 - [ ] Files (C): `c/parser.y`, `c/main.c`, `c/parser.c` (regenerate). Test: `dv_tests/basic/parse-error/` new script.
 - [ ] Change: the token that ends an `if` line is kept for the next statement.

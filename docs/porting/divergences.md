@@ -62,6 +62,12 @@ q=2
     in [#21](https://github.com/ThisIsFineTM/davinci-fork/pull/21) (`main`) and [#22](https://github.com/ThisIsFineTM/davinci-fork/pull/22) (`davinci-rs`): the input's end
     is read as a newline and then a blank line, for an `if` only. A sourced file that ends in an `if` no longer
     takes the `else` after its `source()` line.
+  - Any last line with no newline, not only an `if`, was dropped: `q` printed nothing, `exit(4)` exited 0, and
+    `x=1 +` gave no parse error. The same lines with a newline print `Unable to find variable: q`, exit 4, and the
+    parse error. Fixed in PR #TBD (`main`) and PR #TBD (`davinci-rs`, Rust too): a final line with no newline gets
+    one before it is lexed. A line that fills the 1023-byte read buffer is ended by `end_input()`. Rust's `run()`
+    does the same. Before the fix, a bare CR at the end was a parse error with no newline, and `Unable to find
+    variable: q` with one; now both give the second.
 - Not affected: `if (1) a=1;` then `q=2` prints `1`, `2`. The lost token is the newline. `if (0) a=1` / `else q=2`
   prints `2`.
 - Rust (`a1ce7ef`): same output for every case above.
