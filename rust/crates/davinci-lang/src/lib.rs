@@ -112,6 +112,7 @@ mod verification {
     /// newline when the script is not empty and does not already end in one. A second pass
     /// changes nothing.
     #[kani::proof]
+    #[kani::unwind(11)]
     fn final_newline_is_added_once_and_only_when_missing() {
         let len: usize = kani::any();
         kani::assume(len <= 8);

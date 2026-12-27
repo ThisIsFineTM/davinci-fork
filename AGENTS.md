@@ -61,7 +61,23 @@ Port one **unit** at a time: one operator, builtin or file format, small enough 
 4. **Port** until it passes. Name the C source in the module doc comment.
 5. **Check:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, the `dv_tests`
    directory for the unit on both binaries, and a comparison of probe output under the parity rules. Done when all are clean.
-6. **Review** against the C function, commit, and open a PR (below).
+6. **Verify** every function you translated with Kani or Verus ([Formal verification](#formal-verification)).
+7. **Review** against the C function, commit, and open a PR (below).
+
+## Formal verification
+
+Every translated function gets a Kani harness or a Verus specification, written to uncover edge cases.
+
+- The proof **must test the actual code**: the harness calls the shipped function, and a Verus specification is
+  attached to it. A proof about a copy or a model of the function does not count.
+- A proof counts only when a bug planted in the function makes it fail.
+- The Rust implementation may be split into smaller idempotent functions that are easier to test and verify, as
+  long as the top-level interface stays aligned with the C.
+- An edge case the proof uncovers is checked against the C binary. A C bug goes through [C bugs](#c-bugs).
+- The PR states what was proved, the bounds, and the planted-bug result. Where neither tool can handle a
+  function, say which and why in the PR.
+
+Tool locations and harness placement: [the widening plan](plans/widen-by-tests.md#formal-verification-placement).
 
 ## Pull requests
 
@@ -88,11 +104,15 @@ Port one **unit** at a time: one operator, builtin or file format, small enough 
 
 ## C bugs
 
-Fix obvious bugs found during the port: crashes, memory corruption, and results that are plainly wrong. When it
-is unclear whether a behavior is a bug, ask the owner.
+Fix obvious bugs found during the port: crashes, memory corruption, and results that are plainly wrong. The owner
+has approved fixing them without asking first. When it is unclear whether a behavior is a bug, ask the owner.
+
+Prove both the bug and the fix with **RED-GREEN** test-driven development: commit the test alone, run it on the
+unfixed build and keep the failing output (RED); then commit the fix and run the same test unchanged (GREEN). Do
+this for C and for Rust, and put both outputs in the PR.
 
 1. Branch from `origin/main` in a separate worktree. `main` keeps the C sources at the repo root.
-2. Fix it there, with a test that fails without the fix.
+2. Fix it there, test first (RED, then GREEN).
 3. Open a PR: `gh pr create --repo ThisIsFineTM/davinci-fork --base main`. Filing these PRs is pre-approved.
 4. Cherry-pick the fix commit onto a branch for a `davinci-rs` PR, so `c/` stays the oracle. Cherry-pick only: a merge of
    `main` copies `iomedley/` and `build.sh` to the repo root.
@@ -157,6 +177,6 @@ Ratings for every skill: [docs/porting/skills.md](docs/porting/skills.md).
 
 - Start each kickoff with `Read <poteto-mode folder>/worker.md before anything else.`, then: `AGENTS.md overrides
   worker.md where they differ: read it, meet its checks, and return questions for the owner to the orchestrator.`
-- Give each subagent one unit, its C files, the Rust files it owns, and the check in step 5.
+- Give each subagent one unit, its C files, the Rust files it owns, and the checks in steps 5 and 6.
 - One writer per file. `registry.rs`, `Var` and the workspace manifests stay with the orchestrator.
 - Treat a report as a claim: rerun the check before accepting the unit.
