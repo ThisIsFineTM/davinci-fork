@@ -1,0 +1,4 @@
+define w5(x) { y=3; return(y+1) }
+a=w5(x=1)
+if (a==4) exit(0)
+exit(1)

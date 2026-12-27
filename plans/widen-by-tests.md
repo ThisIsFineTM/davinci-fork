@@ -136,6 +136,7 @@ C4 after C3). C9 is a probe, not a C fix. The table below shows what each depend
 | C8 | Entry 8: 300 nested calls abort | none | Rust refuses past its nesting limit |
 | C9 | New candidate, unprobed: `io/hdf5/test-if-davinci-core-dumps` loads a file three times; the test expects no core file. It passes on the oracle here | IO0 | Probe with a core-pattern in a scratch directory before IO0 relies on it |
 | C11 | Entry 10: a `}` in a string or comment ends a function body early. Fixed on `main` (#TBD) and here (#TBD) | none | User functions are not ported in Rust, so no Rust change |
+| C10 | Entry 9: a function body on the define line fails. Fixed on `main` (#TBD) and here (#TBD) | none | User functions are not ported in Rust, so no Rust change |
 
 Open rulings in the same file that block a PR: R8 (Q3 to Q5). R1, R12 and R15 were ruled 2026-12-27 (above). Q1 and Q2 are settled by the tests (above).
 
@@ -303,6 +304,14 @@ PRs: #TBD (`main`), #TBD (`davinci-rs`).
 - [x] A body with `";}"` or `# }` is saved whole. Tests: `basic/test-ufunc/test-define-body-string-brace`,
   `test-define-body-comment-brace`. Both fail on `origin/main` before the fix. Files (C): `c/lexer.l`, `c/lexer.c`
   (regenerated with flex).
+#### C10 — a function body on the define line fails (entry 9)
+
+PRs: #TBD (`main`), #TBD (`davinci-rs`).
+
+- [x] `define f(x){ y=3; z=4; return(y+z); }` runs as the same body over lines. Tests:
+  `basic/test-ufunc/test-define-line-body`, `-no-separator`, `-two-lines`, `-space-before-brace`. The four scripts fail
+  on `origin/main` before the fix. Files (C): `c/ufunc.c`.
+- [ ] Still open: a block inside a statement on one line, `if (x) { y=3; }`. Needs an owner ruling (grammar).
 
 ### Language lane (one writer; in this order)
 

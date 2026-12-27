@@ -30,7 +30,7 @@ No data file in this repo, LFS files included, was found with 5-byte floats.
 |----------|-------|
 | `write_isis` writes double suffix planes as 8-byte items under `SUFFIX_BYTES = 4` | Reject, narrow to float, or support 8 bytes? |
 | `write_isis_planes` (`c/dvio_isis.c`) has no BIL branch | Suffix round trips in BIL gave no result |
-| A user function with its statements on the `define` line: `define f(x){ y=3; z=4; return(y+z); }` gives `Variable not found` and a parse error, both in C before and after [#26](https://github.com/ThisIsFineTM/davinci-fork/pull/26). The same body over several lines works. | Cause suspected, not traced: `c/ufunc.c` stops reading a body line after its first accepted statement (`break`). A fix needs a rule for how the statements of one body combine. Ask the owner. |
+| A user function with its statements on the `define` line: `define f(x){ y=3; z=4; return(y+z); }` gives `Variable not found` and a parse error. **Fixed in entry 9** (`main` #TBD, `davinci-rs` #TBD). Still open there: a block inside a statement on one line, `if (x) { y=3; }` (same in a body and at top level). | See entry 9. |
 
 ## C parser bugs (fixed entries are marked)
 
@@ -201,6 +201,29 @@ define s1(x){
   whole token. `c/lexer.c` is regenerated from `c/lexer.l` with flex 2.6.4.
 - Fixed in [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`main`), [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`davinci-rs`). Tests:
   `basic/test-ufunc/test-define-body-string-brace`, `test-define-body-comment-brace`.
+### 9. A function body that opens on the `define` line fails
+
+```
+define w2(x){ y=3; z=4; return(y+z); }
+a=w2(x=1)
+printf("%d\n", a)
+```
+
+- C before the fix: `Variable not found`, then a parse error on line 2; `a` is 0.
+- Expected: the same as the body with one statement per line (`{` alone, `y=3`, `z=4`, `return(y+z)`, `}`), which
+  prints 7.
+- Cause: the parser reads `{ y=3` as the start of a constructor `{ args }` and errors at the `;`. The body loop in
+  `c/ufunc.c` (`load_function`) then drops the rest of that line. A body that spans lines works, because the `{`
+  is followed by a newline.
+- Fix: `split_define_line_body` gives the body the line breaks it would have had, after the opening `{` and before
+  the closing `}`, where text shares their line. `{}` keeps its constructor meaning and gets no breaks.
+- Fixed in [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`main`), [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`davinci-rs`). Tests:
+  `basic/test-ufunc/test-define-line-body`, `test-define-line-body-no-separator`, `test-define-line-body-two-lines`,
+  `test-define-line-body-space-before-brace`.
+- Still open: a block inside a statement on one line, `if (x) { y=3; }`, fails at top level and in a body. Over
+  lines (`if (x) {` / `y=3;` / `}`) it works. The `{` at the start of a statement is read as a constructor. Fixing it
+  changes the grammar, and needs an owner ruling.
+- `{}` is not split, so the body still reads as a constructor, as `x={}` does. Not ruled on.
 
 Where C fails, or gives a result that differs from run to run, the port has no C output to match. It refuses
 the input (exit 125, "not ported") or computes the value, as entries 6 to 8 and the questions below say.
