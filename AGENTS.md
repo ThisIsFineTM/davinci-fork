@@ -79,6 +79,9 @@ Port one **unit** at a time: one operator, builtin or file format, small enough 
 - Floating point matches to **12 significant digits** in double precision and **5 significant digits** in single,
   leaving room for accumulated rounding. Types, shapes, integers, strings and error text match exactly. Print probe
   values with enough digits to check this.
+- **Plots** may come from a library other than gnuplot: parity means the data is rendered correctly, not that the
+  picture or the commands sent match. A gnuplot command string (`plot("set term ...")`) is carried out by the
+  equivalent calls to the Rust plotting library.
 - Unported paths return an explicit "not ported" error.
 - `dv_tests` is shared: add to it freely; changing an existing expectation needs the owner, unless a C bug fix
   requires it.
@@ -103,6 +106,23 @@ is replaced by crates, not ported. The same goes for the other hand-written kern
 - Probe the C behavior first; the crate has to meet the parity rules on those probes.
 - Where a crate differs, adapt around it. Where adapting costs more than porting, ask the owner.
 - Rust structure follows the behavior, so C's internal layout need not survive.
+- Crates that wrap C libraries (cfitsio, HDF5, libcurl, libjpeg) are allowed. `unsafe` in our own code stays
+  denied.
+
+Candidates by area: [docs/porting/libraries.md](docs/porting/libraries.md).
+
+## Idempotent operations
+
+Apply `principle-make-operations-idempotent` when porting anything that changes state: file writers, caches,
+temporary files, module loading, interpreter tables. It makes units easier to test and prove.
+
+- A step reads the current state, compares it with the goal and applies the difference. Running it again, or after
+  a partial run, reaches the same state.
+- Take state as an argument instead of reaching for globals, so a test or proof can set up any starting state.
+- Write files to a temporary path and rename into place.
+- Test it: run the operation twice, and from each partial state a failure can leave.
+- Parity holds. Where a script can see a second run differ (a writer refusing an existing file without `force`, an
+  append, the random stream), keep the C behavior.
 
 ## Plans
 
@@ -122,6 +142,7 @@ Every plan links its issues and PRs, and is updated in the change that opens or 
 | Changing a type many units use | `blast-radius` |
 | The same porting mistake twice | `correct` |
 | A speed claim | `benchmark-checklist` |
+| Porting code that changes state | `principle-make-operations-idempotent` |
 
 **`rust-anything`** is for self-contained numeric kernels that no crate covers: no `Var *`, no file-scope
 state, no printing. It does not detect C globals, so a wrong port of a stateful function can pass its gate;

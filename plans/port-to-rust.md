@@ -15,6 +15,34 @@ The goal and rules are in [AGENTS.md](../AGENTS.md).
 | 2 | The value type (`Var`, `c/parser.h`) and array storage. Hard to reverse: design it before porting on it | Feature | not started | none yet |
 | 3 | A thin end-to-end slice: lexer, parser and evaluator running `dv_tests/basic/test-assign` | Feature | not started | none yet |
 | 4 | Widen by `dv_tests` directory, then cover what the tests miss | Multi-phase plan | not started | none yet |
+| 5 | Set up [Kani and Verus](#formal-verification) on the first units that fit, before widening | Feature | not started | none yet |
+
+## Formal verification
+
+Formal verification and tests have two goals: validate the translation from C, and uncover bugs in the C.
+
+**Proofs run on the code that ships.** A harness calls the real function, and a Verus specification is attached to
+the real function. A proof about a model or a copy of the code does not count. A proof is done when a deliberate
+bug planted in that function makes it fail.
+
+Kani and Verus prove properties of the Rust code. The C oracle still decides what correct behavior is: a proof
+shows that the code meets its stated property, and probes show that the property matches C.
+
+| Tool | Use for | Limits |
+|------|---------|--------|
+| [Kani](https://github.com/model-checking/kani) (0.69.0): bounded model checker, `#[kani::proof]` harnesses run by `cargo kani` | No panic, out-of-bounds access or unintended overflow on any input, up to a bound: header and label parsing, BSQ/BIL/BIP indexing, subsetting, byte order, type promotion | Loops and sizes are bounded; no concurrency; some float operations are over-approximated |
+| [Verus](https://github.com/verus-lang/verus) (rolling release 2026-12-23): deductive verifier, specifications written with the code | Unbounded proofs of the core invariants: array shape and offset arithmetic, `Var` storage, the quicksort's ordering, the `rice` round trip | Supports a subset of Rust; code under proof is written in `verus!` blocks with its own toolchain |
+
+- When a proof fails on a faithful translation, reproduce the counterexample on the C binary. If C does the same,
+  it is a C bug candidate: follow [C bugs](../AGENTS.md#c-bugs).
+- Run probes against a C build with AddressSanitizer and UndefinedBehaviorSanitizer too, to catch C bugs that
+  leave the output looking right.
+- For an idempotent operation ([guidance](../AGENTS.md#idempotent-operations)), prove that applying it twice
+  gives the same state as once.
+- Start with Kani: harnesses sit beside ordinary code. Move to Verus where a bound is too weak to trust.
+- Leave to differential tests: floating-point results, code inside external crates and C libraries.
+- A unit with a harness or proof runs it as part of its check.
+- Neither tool is installed yet. First confirm that each builds this workspace (edition 2024).
 
 ## Known C failures
 
