@@ -1,0 +1,4 @@
+define w3(x){ y=3; z=4; return(y+z) }
+a=w3(x=1)
+if (a==7) exit(0)
+exit(1)
