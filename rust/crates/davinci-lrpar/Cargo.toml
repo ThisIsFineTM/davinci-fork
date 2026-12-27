@@ -1,0 +1,20 @@
+[package]
+name = "davinci-lrpar"
+description = "Experimental lrlex/lrpar parser for davinci scripts. Not used by the davinci binary."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+cfgrammar = "0.15"
+davinci-lang.workspace = true
+lrlex = "0.15"
+lrpar = "0.15"
+
+[build-dependencies]
+cfgrammar = "0.15"
+lrlex = "0.15"
+lrpar = { version = "0.15", features = ["_unstable_api"] }
+
+[lints]
+workspace = true
