@@ -16,7 +16,8 @@ struct Probe {
 
 /// Probes whose output differs from C. Each is explained in the module docs of `davinci_lrpar`.
 const KNOWN_DIFFERENCES: &[&str] = &[
-    "p02", "p04", "p06", "p08", "p12", "p20", "p21", "p22", "p24", "p26", "p27", "p28", "p30", "t1",
+    "p01", "p02", "p04", "p06", "p09", "p10", "p12", "p13", "p14", "p15", "p16", "p17", "p18",
+    "p19", "p20", "p21", "p22", "p23", "p24", "p26", "p27", "p28", "p30",
 ];
 
 const PROBES: &[Probe] = &[
@@ -27,7 +28,7 @@ b=2
 print=3
 "#,
         c: Some(
-            r#"***      ^ parse error, line 0
+            r#"***      ^ parse error, line 1
 2	
 3	
 rc=0
@@ -46,8 +47,8 @@ rc=0
 y=3
 "#,
         c: Some(
-            r#"***     ^ parse error, line 0
-*** ^ parse error, line 1
+            r#"***     ^ parse error, line 1
+*** ^ parse error, line 2
 3	
 rc=0
 "#,
@@ -77,8 +78,8 @@ rc=0
 else b=2
 "#,
         c: Some(
-            r#"***             ^ parse error, line 0
-***    ^ parse error, line 1
+            r#"***             ^ parse error, line 1
+***    ^ parse error, line 2
 rc=0
 "#,
         ),
@@ -106,7 +107,7 @@ rc=0
 b=5
 "#,
         c: Some(
-            r#"***         ^ parse error, line 2
+            r#"***         ^ parse error, line 3
 5	
 rc=0
 "#,
@@ -134,7 +135,7 @@ z=2
 "#,
         c: Some(
             r#"1	
-***  ^ parse error, line 1
+2	
 rc=0
 "#,
         ),
@@ -149,7 +150,7 @@ rc=0
 2
 "#,
         c: Some(
-            r#"*** ^ parse error, line 0
+            r#"*** ^ parse error, line 1
 2	
 rc=0
 "#,
@@ -165,7 +166,7 @@ rc=0
 "#,
         c: Some(
             r#"1	
-***     ^ parse error, line 0
+***     ^ parse error, line 1
 2	
 rc=0
 "#,
@@ -196,7 +197,7 @@ rc=0
   + )
 "#,
         c: Some(
-            r#"***               ^ parse error, line 4
+            r#"***               ^ parse error, line 5
 rc=0
 "#,
         ),
@@ -211,7 +212,7 @@ rc=0
 "#,
         c: Some(
             r#"1	
-***    ^ parse error, line 1
+***    ^ parse error, line 2
 rc=0
 "#,
         ),
@@ -228,7 +229,7 @@ b
 "#,
         c: Some(
             r#"7	
-***                  ^ parse error, line 1
+***                  ^ parse error, line 2
 rc=0
 "#,
         ),
@@ -244,7 +245,7 @@ rc=0
 "#,
         c: Some(
             r#"1	
-*** ^ parse error, line 1
+*** ^ parse error, line 2
 rc=0
 "#,
         ),
@@ -258,7 +259,7 @@ rc=0
         script: r#"if (1) {a=1
 "#,
         c: Some(
-            r#"***            ^ parse error, line 0
+            r#"***            ^ parse error, line 1
 rc=0
 "#,
         ),
@@ -275,7 +276,7 @@ rc=0
 "#,
         c: Some(
             r#"1	
-***       ^ parse error, line 3
+***       ^ parse error, line 4
 rc=0
 "#,
         ),
@@ -289,7 +290,7 @@ rc=0
         script: r#"a=1 b=2
 "#,
         c: Some(
-            r#"***     ^ parse error, line 0
+            r#"***     ^ parse error, line 1
 rc=0
 "#,
         ),
@@ -302,7 +303,7 @@ rc=0
         script: r#""abc
 "#,
         c: Some(
-            r#"*** ^ parse error, line 0
+            r#"*** ^ parse error, line 1
 rc=0
 "#,
         ),
@@ -332,7 +333,7 @@ rc=0
 "#,
         c: Some(
             r#"1	
-***     ^ parse error, line 5
+***     ^ parse error, line 6
 rc=0
 "#,
         ),
@@ -349,17 +350,9 @@ else a=6
 a
 "#,
         c: Some(
-            r#"***   ^ parse error, line 1
-***    ^ parse error, line 2
-4x3x2 array of float, bsq format [96 bytes]
-0.000000	1.000000	2.000000	3.000000	
-4.000000	5.000000	6.000000	7.000000	
-8.000000	9.000000	10.00000	11.00000	
-
-0.6474863	0.3228177	0.09562701	0.5444263	
-0.6260264	0.5111974	0.02507928	0.5645081	
-0.07721955	0.4223471	0.04935008	0.8962474	
-
+            r#"5	
+***    ^ parse error, line 3
+5	
 rc=0
 "#,
         ),
@@ -375,7 +368,7 @@ rc=0
 b=2
 "#,
         c: Some(
-            r#"***     ^ parse error, line 0
+            r#"***     ^ parse error, line 1
 2	
 rc=0
 "#,
@@ -417,7 +410,7 @@ y */ )
 q=1
 "#,
         c: Some(
-            r#"***                 ^ parse error, line 1
+            r#"***                 ^ parse error, line 2
 1	
 rc=0
 "#,
@@ -435,6 +428,7 @@ q=2
 "#,
         c: Some(
             r#"1	
+*** ^ parse error, line 2
 2	
 rc=0
 "#,
@@ -453,7 +447,7 @@ q=2
 "#,
         c: Some(
             r#"1	
-2	
+*** ^ parse error, line 2
 2	
 rc=0
 "#,
@@ -488,7 +482,8 @@ rc=0
 q=2
 "#,
         c: Some(
-            r#"2	
+            r#"*** ^ parse error, line 2
+2	
 rc=0
 "#,
         ),
@@ -518,7 +513,7 @@ q=2
 "#,
         c: Some(
             r#"1	
-***  ^ parse error, line 1
+2	
 rc=0
 "#,
         ),

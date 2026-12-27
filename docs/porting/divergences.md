@@ -8,6 +8,7 @@ C bugs found during the port, and deliberate differences from C behavior.
 |-----|-----|
 | `iom_NBYTESI` sized float as 5 bytes: ISIS float suffix planes read back wrong, and raw, ISIS, VICAR and ENVI writers wrote 5 bytes per float. Old files: see below. | [#2](https://github.com/ThisIsFineTM/davinci-fork/pull/2) |
 | `pp_math`, `pp_compare` and `compare_vars` took the larger format, so float with long computed in long: `float(1.7)+long(2)` gave 3, and `float(2.7)==long(2)` gave 1. Now float with long, in either order, computes in double. Other promotions are unchanged. | [#8](https://github.com/ThisIsFineTM/davinci-fork/pull/8) |
+| `-f` parse errors gave a line one less than the physical line (`a=1` / `b=2` / `)` gave line 2), and a line after `source()` gave the wrong line. `process_streams` counted each line after parsing it. Now counted before, as the prompt loop does. | Branch `fix-c2-line-number`, no PR yet. Entry 2 below. |
 
 ## Float files written before the fix
 
@@ -30,7 +31,7 @@ No data file in this repo, LFS files included, was found with 5-byte floats.
 | `write_isis` writes double suffix planes as 8-byte items under `SUFFIX_BYTES = 4` | Reject, narrow to float, or support 8 bytes? |
 | `write_isis_planes` (`c/dvio_isis.c`) has no BIL branch | Suffix round trips in BIL gave no result |
 
-## C parser bugs (documented, not fixed)
+## C parser bugs (fixed entries are marked)
 
 Each entry was reproduced on the C binary, built from a copy of `c/` with `c/build.sh`. Run each script with
 `davinci -q -f script.dv`. "Rust" is `davinci-lang` as built from `port-thin-slice` after the review fixes (`a1ce7ef`); the
@@ -52,7 +53,7 @@ q=2
 
 - C prints `1`, `2`. No parse error.
 - Expected: the `)` is a parse error, as in the control `a=1` / `)` / `q=2`, which prints `1`, a parse error (C
-  says line 1 here; see entry 2), then `2`.
+  says line 1 before the entry 2 fix and line 2 after it; see entry 2), then `2`.
 - Other lost tokens, same cause (C output):
   - `if (1) a=1` / `q=2`: `1`, then a parse error with the caret at column 2; `q` is lost. Expected `1`, `2`.
   - `if (1) a=1` / `5` / `q=2`: `1`, `2`. `5` is lost. Expected `1`, `5`, `2`.
@@ -70,7 +71,11 @@ q=2
     evaluates the `if` on that return.
   - The bison state table was not inspected.
 
-### 2. File-mode error line numbers are one less than the physical line
+### 2. File-mode error line numbers were one less than the physical line
+
+Fixed in C on `main` (branch `fix-c2-line-number`, no PR yet). Rust (`port-c2-line-number`) prints the same line
+numbers as the fixed C. After the fix, a line after `source()` is numbered from the parent's own line, and a
+sourced file from its line 1. What follows describes the C before the fix.
 
 ```
 a=1
@@ -78,13 +83,14 @@ b=2
 )
 ```
 
-- C with `-f`: `*** ^ parse error, line 2`. The `)` is on line 3.
-- The same lines typed at the prompt give `line 3`.
+- C with `-f`, before the fix: `*** ^ parse error, line 2`. The `)` is on line 3. After the fix: `line 3`.
+- The same lines typed at the prompt give `line 3`, before and after the fix.
 - Expected: line 3.
 - Cause, confirmed by reading and by both outputs: `-f` goes through `push_input_file` (`c/main.c:267-269`) and
   `process_streams` (`c/main.c:573`). `process_streams` increments `pp_line` after `parse_buffer`
   (`c/main.c:610-612`). The prompt loop increments it before (`c/main.c:563`).
-- Rust (`a1ce7ef`): `line 2`, the same as C.
+- Rust (`a1ce7ef`, before this change): `line 2`, the same as the C before the fix. Rust now prints `line 3`, the same
+  as the fixed C.
 
 ### 3. A continuation line adds to the line number twice
 
@@ -94,10 +100,13 @@ c=1 \
   + )
 ```
 
-- C: `parse error, line 4`. The `)` is on physical line 3. Expected: line 3.
+- C before the entry 2 fix: `parse error, line 4`. After it: `parse error, line 5`. The `)` is on physical line 3.
+  Expected: line 3. Entry 3 is not fixed, so the fixed C still reports the wrong line.
 - Cause, confirmed by reading: `c/lexer.l:121-122` does `pp_line++` on `"\\\n"`, and `c/main.c:612` does it again
-  for each line read by `process_streams`. Each continuation line therefore adds 2. With entry 2, 3 - 1 + 2 = 4.
-- Rust (`a1ce7ef`): `line 4`.
+  for each line read by `process_streams`. Each continuation line therefore adds 2. Before the entry 2 fix, that
+  gives 3 - 1 + 2 = 4. After it, the count is 3 + 2 = 5: each continuation adds one. The prompt loop gives 5 for this
+  script, before and after.
+- Rust (`a1ce7ef`, before this change): `line 4`. Rust now prints `line 5`, the same as the fixed C.
 
 ### 4. The caret counts from the start of the statement, not from the line
 

@@ -35,32 +35,33 @@
 //!
 //! | Probe | Script | C output | lrpar output | Cause |
 //! |---|---|---|---|---|
-//! | p02 | `x=(1⏎+2)⏎y=3` | `*** ^ parse error, line 0` / `*** ^ parse error, line 1` / `3` | `*** ^ parse error, line 0` / `3` | 1 |
-//! | p04 | `if (1) a=1 +⏎else b=2` | `*** ^ parse error, line 0` / `*** ^ parse error, line 1` | `*** ^ parse error, line 0` | 1 |
-//! | p06 | `a=1 \⏎+ )⏎b=5` | `***         ^ parse error, line 2` / `5` | `***   ^ parse error, line 1` / `5` | 2 |
-//! | p12 | `c=1 \⏎  \⏎  + )` | `***               ^ parse error, line 4` | `***     ^ parse error, line 2` | 2 |
-//! | p21 | `a = 1 #c⏎\⏎\⏎) +` | `1` / `***     ^ parse error, line 5` | `1` / `*** ^ parse error, line 3` | 2 |
-//! | p26 | `a = 3 /* x⏎y */ )⏎q=1` | `***                 ^ parse error, line 1` / `1` | `***      ^ parse error, line 1` / `1` | 2 |
-//! | p08, t1 | `if (1) a=1⏎z=2` | `1` / `***  ^ parse error, line 1` | `1` / `2` | 3 |
-//! | p22 | `if (1)⏎ a=5⏎else a=6⏎a` | `***   ^ parse error, line 1` / `***    ^ parse error, line 2` / an array | `5` / `***    ^ parse error, line 2` / `5` | 3 |
+//! | p02 | `x=(1⏎+2)⏎y=3` | `*** ^ parse error, line 1` / `*** ^ parse error, line 2` / `3` | `*** ^ parse error, line 0` / `3` | 1 |
+//! | p04 | `if (1) a=1 +⏎else b=2` | `*** ^ parse error, line 1` / `*** ^ parse error, line 2` | `*** ^ parse error, line 0` | 1 |
+//! | p06 | `a=1 \⏎+ )⏎b=5` | `***         ^ parse error, line 3` / `5` | `***   ^ parse error, line 1` / `5` | 2 |
+//! | p12 | `c=1 \⏎  \⏎  + )` | `***               ^ parse error, line 5` | `***     ^ parse error, line 2` | 2 |
+//! | p21 | `a = 1 #c⏎\⏎\⏎) +` | `1` / `***     ^ parse error, line 6` | `1` / `*** ^ parse error, line 3` | 2 |
+//! | p26 | `a = 3 /* x⏎y */ )⏎q=1` | `***                 ^ parse error, line 2` / `1` | `***      ^ parse error, line 1` / `1` | 2 |
+//! | p22 | `if (1)⏎ a=5⏎else a=6⏎a` | `5` / `***    ^ parse error, line 3` / `5` | `5` / `***    ^ parse error, line 2` / `5` | 2 |
 //! | p24 | `if (1) a=1⏎` | nothing | `1` | 3 |
-//! | p27 | `if (1) a=1⏎)⏎q=2` | `1` / `2` | `1` / `*** ^ parse error, line 1` / `2` | 3 |
-//! | p28 | `if (1) a=1⏎+ 2⏎q=2` | `1` / `2` / `2` | `1` / `*** ^ parse error, line 1` / `2` | 3 |
-//! | p30 | `if (0) a=1⏎)⏎q=2` | `2` | `*** ^ parse error, line 1` / `2` | 3 |
+//! | p27 | `if (1) a=1⏎)⏎q=2` | `1` / `*** ^ parse error, line 2` / `2` | `1` / `*** ^ parse error, line 1` / `2` | 3 |
+//! | p28 | `if (1) a=1⏎+ 2⏎q=2` | `1` / `*** ^ parse error, line 2` / `2` | `1` / `*** ^ parse error, line 1` / `2` | 3 |
+//! | p30 | `if (0) a=1⏎)⏎q=2` | `*** ^ parse error, line 2` / `2` | `*** ^ parse error, line 1` / `2` | 3 |
 //! | p20 | `a=1⏎!ls⏎b=2` | runs `ls` and prints the directory listing | `1` / `*** ^ parse error, line 1` / `2` | 4 |
 //!
 //! Causes:
 //!
 //! 1. **Fewer syntax errors.** After a repair lrpar does not report the next error that C reports
 //!    (p02, p04).
-//! 2. **Line and column.** C counts each backslash-newline continuation as an extra line, so p06
-//!    reports line 2 and p12 reports line 4. C's caret counts bytes from the last separator, not
-//!    from the start of the line, so p26 has a caret at column 17 and p12 at column 15. lrpar uses
-//!    the source line and the column from its start.
-//! 3. **`if` reads one more token.** C runs `if (c) s` only once it has read the token after `s`.
-//!    At end of input the statement is dropped (p24). Before a line that cannot continue it, C
-//!    reports an error and drops that line (p08, t1, p27, p30 for `)`, p28 for `+`). p22 is a
-//!    newline after `if (1)`: C reports an error on it and does not run the next statement.
+//! 2. **Line and column.** C numbers the physical line from 1 and adds one for each
+//!    backslash-newline continuation before the token, so p06 reports line 3 and p12 line 5. lrpar
+//!    counts the newlines before the token, so it numbers from 0 and does not count continuations.
+//!    That is the difference in every probe that reports a line (p01, p06, p12, p21, p22, p26, p27,
+//!    p28, p30 and the rest). C's caret counts bytes from the last separator, not from the start of
+//!    the line, so p26 has a caret at column 17 and p12 at column 15. lrpar uses the source line and
+//!    the column from its start.
+//! 3. **`if` at end of input.** C runs `if (c) s` only once it has read the token after `s`. At end
+//!    of input the statement is dropped (p24). C keeps the token after an `if` now, so the other
+//!    `if` probes differ from lrpar only in the line number (cause 2).
 //! 4. **Shell lines.** C reads `!` at the start of a line as a shell command. lrlex has no
 //!    line-start anchor, and a rule without one would match `!=`. So `!` is an unknown character
 //!    here (p20).

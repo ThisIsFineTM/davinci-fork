@@ -127,7 +127,7 @@ C4 after C3). C9 is a probe, not a C fix. The table below shows what each depend
 | C PR | Bug | Blocks | Why |
 |---|---|---|---|
 | C1 | Entry 1: a token after `if` without `else` is lost; also after an `if` whose action calls `eval()`. `eval_buffer` and the ufunc loader loops stay open | W11 | Rust matches the lost token today; W11 implements the fixed behavior and C1 lands first |
-| C2 | Entry 2: file-mode error line is one less | W22 | Rust prints the line one less today; W22 prints the fixed line |
+| C2 | Entry 2: file-mode error line is one less. **Done on `main` (branch `fix-c2-line-number`, no PR yet).** | W22 | Rust printed the line one less; `port-c2-line-number` now prints the fixed line, so W22 needs no line change |
 | C3 | Entry 3: a continuation line counts twice | W22 | Rust counts it twice today; W22 prints the fixed line |
 | C4 | Entry 4: the caret counts from the statement start | W22 | Rust counts from the statement start today; W22 prints the fixed caret |
 | C5 | Entry 5: `x=exit(1)(2)` segfaults | none | Rust refuses (exit 125); fix in C, then W-postfix can call the rule |
@@ -143,7 +143,8 @@ Effect of the R15 ruling (fix in C) on the dependent PRs:
 | PR | Effect |
 |---|---|
 | C1 → W11 | C1 lands on `main` and is cherry-picked. W11 implements the fixed behavior (the token after `if` is kept); the C1 script is W11's acceptance. |
-| C2, C3, C4 → W22 | C2 to C4 land in order. W22 prints the fixed line numbers and caret; the entry 2 to 4 scripts are its acceptance. |
+| C2 → W22 | C2 landed on `main` (no PR yet). `port-c2-line-number` (on `davinci-rs`) matches the fixed C: `dv_tests/basic/parse-error/test-line-number-file-mode` and `test-line-number-after-source` pin it, and the lrpar probes and CLI tests carry the new numbers. |
+| C3, C4 → W22 | C3 and C4 land in order. W22 prints the fixed caret and the fixed continuation count; the entry 3 and 4 scripts are its acceptance. |
 | C5 | C5 lands. Rust refuses `x=exit(1)(2)` (exit 125) until a later PR calls the rule. No dv_tests script is blocked. |
 | C6 | C6 lands. The fixed C exits 6 for every n, which is what Rust computes today, so Rust needs no change. |
 | C7, C8 | Each lands. Rust's refusals past 10000 operators and past its nesting limit stay until a PR ports the fixed output. |
