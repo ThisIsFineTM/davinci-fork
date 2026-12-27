@@ -3,7 +3,7 @@
 Status: active
 Mode: poteto-mode
 Issues: none yet
-PRs: [#1 Fix the build with GCC 16](https://github.com/ThisIsFineTM/davinci-fork/pull/1) (merged, `main`), [#2 Size internal float as 4 bytes](https://github.com/ThisIsFineTM/davinci-fork/pull/2) (open, `main`), [#3 Agent guidance and plans](https://github.com/ThisIsFineTM/davinci-fork/pull/3) (open, `davinci-rs`)
+PRs: [#1 Fix the build with GCC 16](https://github.com/ThisIsFineTM/davinci-fork/pull/1) (merged, `main`), [#2 Size internal float as 4 bytes](https://github.com/ThisIsFineTM/davinci-fork/pull/2) (merged, `main`), [#3 Agent guidance and plans](https://github.com/ThisIsFineTM/davinci-fork/pull/3) (merged, `davinci-rs`)
 
 The goal and rules are in [AGENTS.md](../AGENTS.md).
 
