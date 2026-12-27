@@ -213,6 +213,23 @@ Where C fails, or gives a result that differs from run to run, the port has no C
 the input (exit 125, "not ported") or computes the value, as entries 6 to 8 and the questions below say.
 `rust/crates/davinci/tests/cli.rs` pins the refusals.
 
+### 10. A `}` in a string or comment ends a function body early
+
+```
+define s1(x){
+ s=";}"
+ return(s)
+}
+```
+
+- C before the fix: the saved body is `define s1(x){ s=";` and the call fails to parse. The same is true for `#`
+  comments that hold a brace, `y=3 # } ends nothing`.
+- Cause: the define lexer read a body with `<ufunc>[^{}]*`, which runs to the next brace whatever it is inside.
+- Fix: the lexer matches quotes, `#` and `/` on their own, so the string, comment and block-comment rules see the
+  whole token. `c/lexer.c` is regenerated from `c/lexer.l` with flex 2.6.4.
+- Fixed in [#30](https://github.com/ThisIsFineTM/davinci-fork/pull/30) (`main`), [#31](https://github.com/ThisIsFineTM/davinci-fork/pull/31) (`davinci-rs`). Tests:
+  `basic/test-ufunc/test-define-body-string-brace`, `test-define-body-comment-brace`.
+
 ## C parser questions (not decided)
 
 These may be intended. Each is listed for the owner to rule on; none is a bug entry above.

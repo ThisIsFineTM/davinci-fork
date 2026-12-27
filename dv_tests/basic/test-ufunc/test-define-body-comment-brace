@@ -1,0 +1,7 @@
+define c1(x){
+ y=3 # } ends nothing
+ return(y)
+}
+a=c1(x=1)
+if (a==3) exit(0)
+exit(1)
