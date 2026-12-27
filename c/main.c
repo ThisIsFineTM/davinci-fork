@@ -620,8 +620,9 @@ extern Var *curnode;
 void
 parse_buffer(char *buf)
 {
-  int i,j = 0;
+  int i,j = 0, pass;
   extern char *yytext;
+  extern int yy_lookahead_unshifted;
   Var *v = NULL;
   void *parent_buffer;
   void *buffer;
@@ -641,19 +642,37 @@ parse_buffer(char *buf)
 
   while((i = yylex()) != 0) {
     /*
-    ** if this is a function definition, do no further parsing yet.
+    ** Keep this token's text before any evaluate(): eval() runs a nested
+    ** scan, which resets yytext and the lookahead flag below.
     */
-    j = yyparse(i, (Var *)yytext);
-    if (j == -1) quit(0);
+    char *tok_text = yytext;
+    int unshifted;
 
-    if (j == 1 && curnode != NULL) {
-      node = curnode;
-      evaluate(node);
-      v = pop(scope_tos());
-      pp_print(v);
-      free_tree(node);
-      indent = 0;
-      cleanup(scope_tos());
+    /*
+    ** "if (c) s" reads one token past its end to see whether an else
+    ** follows. If the parser accepts without taking that token, the token
+    ** starts the next statement, so it is given to the parser once more.
+    */
+    for (pass = 0; pass < 2; pass++) {
+      curnode = NULL;
+      yy_lookahead_unshifted = 0;
+      yytext = tok_text;
+      j = yyparse(i, (Var *)tok_text);
+      if (j == -1) quit(0);
+
+      /* Read the flag now: a nested parse in evaluate() resets it. */
+      unshifted = (j == 1 && yy_lookahead_unshifted);
+
+      if (j == 1 && curnode != NULL) {
+        node = curnode;
+        evaluate(node);
+        v = pop(scope_tos());
+        pp_print(v);
+        free_tree(node);
+        indent = 0;
+        cleanup(scope_tos());
+      }
+      if (!unshifted) break;
     }
   }
 

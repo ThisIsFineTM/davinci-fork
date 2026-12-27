@@ -1,0 +1,6 @@
+a=0;
+q=0;
+if (0) a=1
+else q=2
+if (a==0 && q==2) exit(0);
+exit(1);

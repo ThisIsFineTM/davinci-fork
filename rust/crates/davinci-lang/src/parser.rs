@@ -44,8 +44,6 @@ pub struct Parser<'a> {
     nesting: usize,
     /// Operators built so far in the current top-level statement.
     operators: usize,
-    /// Set when an `if` without `else` has read the token after it, as the enclosing `if` checks.
-    read_ahead: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -56,7 +54,6 @@ impl<'a> Parser<'a> {
             column_start: 0,
             nesting: 0,
             operators: 0,
-            read_ahead: false,
         }
     }
 
@@ -273,24 +270,17 @@ impl<'a> Parser<'a> {
         self.expect(b'(')?;
         let cond = self.expr()?;
         self.expect(b')')?;
-        self.read_ahead = false;
         let then = Box::new(self.statement()?);
-        // An `if` without `else` in the then-branch has already read the token after it. C reads
-        // that token once for the whole chain of `if`s, so this `if` does not read another.
-        let then_read_ahead = std::mem::take(&mut self.read_ahead);
         let otherwise = if *self.peek() == Tok::Keyword("else") {
             self.bump();
             Some(Box::new(self.statement()?))
         } else {
             // C reduces an `if` without `else` only when it reads the next token. At the end of
-            // input it never runs. Otherwise that token is read and dropped, and the `if` runs.
-            if !then_read_ahead && *self.peek() == Tok::Eof {
+            // input it never runs. Otherwise the `if` runs and that token starts the next statement,
+            // so it is not consumed here.
+            if *self.peek() == Tok::Eof {
                 return Err(ParseError::End);
             }
-            if !then_read_ahead {
-                self.bump();
-            }
-            self.read_ahead = true;
             None
         };
         Ok(Stmt::If {
