@@ -32,6 +32,8 @@ pub enum Expr {
     Name(String),
     /// `name = value` (C `ID_SET`). The target is always a plain name in this slice.
     Assign { name: String, value: Box<Expr> },
+    /// Unary minus (C `ID_UMINUS`).
+    Neg(Box<Expr>),
     /// A binary operator (C `ID_OR` ... `ID_SUB`).
     Binary {
         op: BinOp,
