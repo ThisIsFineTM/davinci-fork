@@ -40,7 +40,7 @@ Nothing here is fixed. Line numbers are the C file and line on `davinci-rs`.
 
 ### 1. A token after `if` without `else` is lost
 
-Fixed in [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16](https://github.com/ThisIsFineTM/davinci-fork/pull/16) (`davinci-rs`). The same PRs cover an `if` whose action calls `eval()`. An `if` that ends the input is fixed in [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`main`), [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`davinci-rs`); see the last bullet below. Still open: `eval_buffer` (`c/globals.c`, used by `eval()`) and the user-function loader (`c/ufunc.c`) have the same read-ahead loop, and are not changed. So an `eval()` string that ends in an `if` still prints nothing. What follows describes the C before the fix.
+Fixed in [#15](https://github.com/ThisIsFineTM/davinci-fork/pull/15) (`main`), [#16](https://github.com/ThisIsFineTM/davinci-fork/pull/16) (`davinci-rs`). The same PRs cover an `if` whose action calls `eval()`. An `if` that ends the input is fixed in [#21](https://github.com/ThisIsFineTM/davinci-fork/pull/21) (`main`), [#22](https://github.com/ThisIsFineTM/davinci-fork/pull/22) (`davinci-rs`); see the last bullet below. Still open: `eval_buffer` (`c/globals.c`, used by `eval()`) and the user-function loader (`c/ufunc.c`) have the same read-ahead loop, and are not changed. So an `eval()` string that ends in an `if` still prints nothing. What follows describes the C before the fix.
 
 The `if` cannot run until the parser sees the next token, and that token is consumed, not kept. The script
 below loses the `)`:
@@ -59,7 +59,7 @@ q=2
   - `if (1) a=1` / `5` / `q=2`: `1`, `2`. `5` is lost. Expected `1`, `5`, `2`.
   - `if (1) a=1` / `+ 2` / `q=2`: `1`, `2`, `2`. `+` is lost. Expected as the control (`1`, parse error, `2`).
   - `if (1) a=1` as the last line of the file: prints nothing. Expected `1`. Adding one empty line prints `1`. Fixed
-    in [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`main`) and [#TBD](https://github.com/ThisIsFineTM/davinci-fork/pull/TBD) (`davinci-rs`): the input's end
+    in [#21](https://github.com/ThisIsFineTM/davinci-fork/pull/21) (`main`) and [#22](https://github.com/ThisIsFineTM/davinci-fork/pull/22) (`davinci-rs`): the input's end
     is read as a newline and then a blank line, for an `if` only. A sourced file that ends in an `if` no longer
     takes the `else` after its `source()` line.
 - Not affected: `if (1) a=1;` then `q=2` prints `1`, `2`. The lost token is the newline. `if (0) a=1` / `else q=2`
