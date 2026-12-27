@@ -140,12 +140,18 @@ quit(int return_code)
 }
 
 
+/* Set by end_input() (main.c) while it feeds the newline that ends a last
+** line with no newline. A syntax error there is not reported: that line
+** was never reported before. */
+int yy_quiet = 0;
+
 void
 yyerror(char *s)
 {
   extern int pp_count;
   extern int pp_line;
 
+  if (yy_quiet) return;
   printf("***%*s^ ", pp_count, " ");
   printf("%s, line %d\n", s, pp_line);
 }
