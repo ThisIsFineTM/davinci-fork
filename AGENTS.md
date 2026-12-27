@@ -1,0 +1,110 @@
+# davinci: agent guidance (draft)
+
+davinci is being ported from C (`c/`) to Rust (`rust/`). **Parity** is the goal: the same script shows the same
+observable behavior under both binaries. Observed behavior matters; bit-for-bit floating point does not.
+
+## The oracle
+
+The C binary decides what correct means. `c/` is reference: it changes only through a C bug fix (below).
+
+Build it from a copy, so the tree stays clean:
+
+```bash
+cp -a c dv_tests "$SCRATCH/" && cd "$SCRATCH" && ./c/build.sh
+```
+
+`build.sh` is the working path; plain `./configure && make` fails on GCC 16.
+
+Run the tests with the binary under test first on `PATH` (test scripts call `davinci` themselves):
+
+```bash
+cd "$SCRATCH/dv_tests" && PATH="$SCRATCH/c:$PATH" davinci -q -f test_driver_32
+```
+
+C baseline: 122 passed, 2 failed, 2 skipped. The failures are `io/test-basic-isis-with-planes` (float suffix
+planes mismatch) and `modules/test-load-module` (needs installed modules). `test_driver` is the large-memory
+64-bit driver; on a workstation it can hang, so give it a timeout.
+
+`dv_tests` leaves much untested: most `ff_*` functions, the GUI, and many file formats. A green run covers only
+what it runs.
+
+## The unit loop
+
+Port one **unit** at a time: one operator, builtin or file format, small enough to review against its C source.
+
+1. **Read** the C: the function, its callers, and the globals it reads or writes. Done when you can name every
+   input, output, error path and piece of shared state, and whether a Rust crate already does the job.
+2. **Probe** the C binary with scripts covering each data type, each BSQ/BIL/BIP order where it applies, and each
+   error path. Done when every behavior from step 1 has observed output.
+3. **Pin** that behavior in a `dv_tests` script. It passes on C and fails on Rust.
+4. **Port** until it passes. Name the C source in the module doc comment.
+5. **Check:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, the `dv_tests`
+   directory for the unit on both binaries, and a comparison of probe output under the parity rules. Done when all are clean.
+6. **Review** against the C function, then commit.
+
+## Parity rules
+
+- Expected values come from the C binary, observed, never worked out from the Rust code.
+- Reproduce C behavior, odd behavior included: indexing, type promotion, integer overflow, output formatting,
+  error text, and carrying on after an error. Obvious bugs are the exception (below).
+- Floating point matches to **12 significant digits** in double precision and **5 significant digits** in single,
+  leaving room for accumulated rounding. Types, shapes, integers, strings and error text match exactly. Print probe
+  values with enough digits to check this.
+- Unported paths return an explicit "not ported" error.
+- `dv_tests` is shared: add to it freely; changing an existing expectation needs the owner, unless a C bug fix
+  requires it.
+
+## C bugs
+
+Fix obvious bugs found during the port: crashes, memory corruption, and results that are plainly wrong. When it
+is unclear whether a behavior is a bug, ask the owner.
+
+1. Branch from `origin/main` in a separate worktree. `main` keeps the C sources at the repo root.
+2. Fix it there, with a test that fails without the fix.
+3. Open a PR: `gh pr create --repo ThisIsFineTM/davinci-fork --base main`. Filing these PRs is pre-approved.
+4. Cherry-pick the fix commit onto the porting branch, so `c/` stays the oracle. Cherry-pick only: a merge of
+   `main` copies `iomedley/` and `build.sh` to the repo root.
+5. Add the bug and PR link to `docs/porting/divergences.md` and to the plan it came from.
+
+## Libraries over hand-written code
+
+Prefer a Rust crate to porting a manual implementation. `c/iomedley/` (image formats and miscellaneous helpers)
+is replaced by crates, not ported. The same goes for the other hand-written kernels, parsers and containers.
+
+- Probe the C behavior first; the crate has to meet the parity rules on those probes.
+- Where a crate differs, adapt around it. Where adapting costs more than porting, ask the owner.
+- Rust structure follows the behavior, so C's internal layout need not survive.
+
+## Plans
+
+Working plans live in [plans/](plans/README.md); [the port plan](plans/port-to-rust.md) gives the order of work.
+Every plan links its issues and PRs, and is updated in the change that opens or closes one.
+
+## Skills
+
+| When | Skill |
+|------|-------|
+| Understanding a C subsystem | `how` |
+| Odd C behavior: intended or bug? | `why` |
+| Shared types, module boundaries | `architect`, `mattpocock-skills:codebase-design` |
+| Porting a unit | `mattpocock-skills:tdd`; the agreed test seam is a davinci script run by the binary |
+| C and Rust disagree | `mattpocock-skills:diagnosing-bugs` |
+| Reviewing a unit | `mattpocock-skills:code-review`, spec = the C function plus its tests |
+| Changing a type many units use | `blast-radius` |
+| The same porting mistake twice | `correct` |
+| A speed claim | `benchmark-checklist` |
+
+**`rust-anything`** is for self-contained numeric kernels that no crate covers: no `Var *`, no file-scope
+state, no printing. It does not detect C globals, so a wrong port of a stateful function can pass its gate;
+grep the file for globals first. Pass `--out` pointing outside `rust/`, since its FFI glue is `unsafe` and the
+workspace denies that. Port there, then move the safe body into the workspace.
+
+Leave the `100x` family and `simplify` unused here: they favor speed or restructuring over parity.
+
+Ratings for every skill: [docs/porting/skills.md](docs/porting/skills.md).
+
+## Delegating
+
+- Give each subagent one unit, its C files, the Rust files it owns, and the check in step 5.
+- One writer per file. `registry.rs`, `Var` and the workspace manifests stay with the orchestrator.
+- Treat a report as a claim: rerun the check before accepting the unit.
