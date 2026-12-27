@@ -1,0 +1,6 @@
+# An incomplete expression as the last line with no newline reports the same
+# parse error as with one: "a = 1 +" ends at the newline.
+cmd = "d=$(mktemp -d) && cd $d && printf 'a = 1 +' | davinci -q -f /dev/stdin > a.out 2>&1; printf 'a = 1 +\\n' | davinci -q -f /dev/stdin > b.out 2>&1; cmp -s a.out b.out && test -s b.out && echo same || echo differ; cd /; rm -rf $d";
+result = syscall(cmd);
+if (result[,1]=="same") exit(0);
+exit(1);
