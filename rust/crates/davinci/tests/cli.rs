@@ -61,6 +61,44 @@ fn parse_error_prints_the_c_caret_line_and_carries_on() {
 }
 
 #[test]
+fn parse_error_line_counts_continuations_like_c() {
+    // C: the line is the newlines before the token plus one per `\`-newline continuation, so `)`
+    // on the second physical line after one continuation is line 2.
+    let path = script("parse-error-continuation", "x=1 \\\n+ )\ny=3\ny\n");
+    let out = davinci(&path);
+    assert_eq!(
+        out.stdout,
+        b"***         ^ parse error, line 2\n3\t\n3\t\n".as_slice()
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn an_unclosed_brace_is_a_parse_error_and_the_next_line_runs() {
+    // C: `{` followed by a name starts a `{ args }` constructor, and a newline before the `}` is a
+    // parse error at that newline (line 0, column 12). The error skips the newline, so `b=5` runs.
+    let path = script("unclosed-brace", "if (1) {a=1\nb=5\n");
+    let out = davinci(&path);
+    assert_eq!(
+        out.stdout,
+        b"***            ^ parse error, line 0\n5\t\n".as_slice()
+    );
+    assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn an_unclosed_brace_without_an_assignment_is_a_compound_statement() {
+    // C: `{ x` followed by a line end is read as a compound statement, not a constructor, so no
+    // parse error is printed. The compound runs to the end of input and is dropped silently.
+    let path = script("unclosed-compound", "x=1\n{ x\nb=7\n");
+    let out = davinci(&path);
+    assert_eq!(out.stdout, b"1\t\n".as_slice());
+    assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
 fn constructs_outside_the_slice_are_not_ported() {
     let path = script("not-ported", "for (i=0;i<2;i++) x=i\nx=1\nx\n");
     let out = davinci(&path);
