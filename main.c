@@ -608,8 +608,15 @@ process_streams(void)
 
   while (nfstack) {
     while (fgets(buf, 1024, ftos) != NULL) {
-      parse_buffer(buf);
+      /*
+      ** Count the line before parsing it, as lhandler does, so that
+      ** errors report the physical line. A sourced file starts at 0
+      ** (push_input_stream), so its first line is 1. Counting after the
+      ** parse also let source()'s own line count leak into the sourced
+      ** file.
+      */
       pp_line++;
+      parse_buffer(buf);
     }
     pop_input_file();
   }

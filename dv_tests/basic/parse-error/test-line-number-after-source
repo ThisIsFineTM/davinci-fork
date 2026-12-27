@@ -1,0 +1,5 @@
+# Under -f, after source() returns, the parent's parse error is on its own line 3, and so is the sourced file's.
+cmd = "t=$(mktemp) && printf 'u=1\\nv=2\\n)\\n' > $t && printf 'x=1\\nsource(\"%s\")\\n)\\n' $t | davinci -q -f /dev/stdin 2>&1 | grep -c 'parse error, line 3'; rm -f $t";
+result = syscall(cmd);
+if (result[,1]=="2") exit(0);
+exit(1);
