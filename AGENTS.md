@@ -17,8 +17,8 @@ list. If the file is not found, stop and tell the owner.
 
 This document wins where the two differ:
 
-- **Ask the owner** where this document says to, whatever poteto-mode says about not blocking. Apart from C bug-fix
-  PRs, external actions need the owner's approval. The owner merges.
+- **Ask the owner** where this document says to, whatever poteto-mode says about not blocking. Apart from opening
+  the PRs described here, external actions need the owner's approval. The owner merges.
 - **Parity holds.** Redesign from First Principles, Outcome-Oriented Execution, Experience First and Migrate
   Callers Then Delete apply only to Rust internals that no script can observe. `c/` and `dv_tests/` stay.
 - **This is Claude Code.** Use `general-purpose` for `poteto-agent` and available models for its model names.
@@ -61,7 +61,15 @@ Port one **unit** at a time: one operator, builtin or file format, small enough 
 4. **Port** until it passes. Name the C source in the module doc comment.
 5. **Check:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, the `dv_tests`
    directory for the unit on both binaries, and a comparison of probe output under the parity rules. Done when all are clean.
-6. **Review** against the C function, then commit.
+6. **Review** against the C function, commit, and open a PR (below).
+
+## Pull requests
+
+`davinci-rs` is protected: every change reaches it through a PR.
+
+- One self-contained work block per PR, on its own branch from `origin/davinci-rs`:
+  `gh pr create --repo ThisIsFineTM/davinci-fork --base davinci-rs`.
+- The description stands alone: why, what changed, what it can break, and the verification with its results.
 
 ## Parity rules
 
@@ -83,7 +91,7 @@ is unclear whether a behavior is a bug, ask the owner.
 1. Branch from `origin/main` in a separate worktree. `main` keeps the C sources at the repo root.
 2. Fix it there, with a test that fails without the fix.
 3. Open a PR: `gh pr create --repo ThisIsFineTM/davinci-fork --base main`. Filing these PRs is pre-approved.
-4. Cherry-pick the fix commit onto the porting branch, so `c/` stays the oracle. Cherry-pick only: a merge of
+4. Cherry-pick the fix commit onto a branch for a `davinci-rs` PR, so `c/` stays the oracle. Cherry-pick only: a merge of
    `main` copies `iomedley/` and `build.sh` to the repo root.
 5. Add the bug and PR link to `docs/porting/divergences.md` and to the plan it came from.
 
