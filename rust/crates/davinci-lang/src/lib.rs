@@ -4,6 +4,7 @@
 //! `c/main.c`: each statement is parsed, run and printed before the next one is read, and a
 //! statement that fails is skipped while the script carries on.
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 use crate::eval::{Interp, Quit};
@@ -24,10 +25,25 @@ pub mod ufunc;
 /// status alone does not prove a refusal; the stderr messages do.
 pub const NOT_PORTED_STATUS: i32 = 125;
 
+/// The script as C reads it. A last line with no newline is given one, so that it runs and lexes as
+/// the same line with one does: `process_streams` in `c/main.c` does this for each input (C1). An
+/// empty script, or one that already ends in a newline, is returned as it is.
+fn with_final_newline(source: &[u8]) -> Cow<'_, [u8]> {
+    match source.last() {
+        Some(&last) if last != b'\n' => {
+            let mut owned = source.to_vec();
+            owned.push(b'\n');
+            Cow::Owned(owned)
+        }
+        _ => Cow::Borrowed(source),
+    }
+}
+
 /// Runs a script. Values and parse errors go to `out`; error messages go to `err`.
 /// Returns the exit status: 0, or the argument of the first `exit(n)` that runs.
 pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Result<i32> {
-    let toks = lex(source);
+    let source = with_final_newline(source);
+    let toks = lex(&source);
     let mut parser = Parser::new(&toks);
     let mut interp = Interp::new();
     loop {
@@ -85,4 +101,63 @@ fn write_messages(interp: &mut Interp, err: &mut dyn Write) -> io::Result<()> {
         writeln!(err, "{message}")?;
     }
     Ok(())
+}
+
+/// Kani proofs of the shipped code. Run with `cargo kani -p davinci-lang`.
+#[cfg(kani)]
+mod verification {
+    use super::with_final_newline;
+
+    /// Every script of up to 8 bytes, with any byte values. The result is the script, plus one
+    /// newline when the script is not empty and does not already end in one. A second pass
+    /// changes nothing.
+    #[kani::proof]
+    fn final_newline_is_added_once_and_only_when_missing() {
+        let len: usize = kani::any();
+        kani::assume(len <= 8);
+        let buf: [u8; 8] = kani::any();
+        let src = &buf[..len];
+
+        let out = with_final_newline(src);
+        let out: &[u8] = &out;
+
+        if len == 0 {
+            assert!(out.is_empty());
+        } else if src[len - 1] == b'\n' {
+            assert!(out == src);
+        } else {
+            assert!(out.len() == len + 1);
+            assert!(out[..len] == *src);
+            assert!(out[len] == b'\n');
+        }
+        assert!(with_final_newline(out).as_ref() == out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_final_newline;
+
+    /// The same property as the Kani proof, checked on every input of up to 3 bytes drawn from
+    /// NUL, `a`, CR and LF. This runs when Kani is not available.
+    #[test]
+    fn final_newline_on_every_small_input() {
+        let alphabet = [0u8, b'a', b'\r', b'\n'];
+        for len in 0..=3u32 {
+            for code in 0..alphabet.len().pow(len) {
+                let src: Vec<u8> = (0..len)
+                    .map(|i| alphabet[(code / alphabet.len().pow(i)) % alphabet.len()])
+                    .collect();
+                let out = with_final_newline(&src);
+                let out: &[u8] = &out;
+                let expected: Vec<u8> = match src.last() {
+                    None => Vec::new(),
+                    Some(b'\n') => src.clone(),
+                    Some(_) => [src.as_slice(), b"\n"].concat(),
+                };
+                assert_eq!(out, expected.as_slice(), "input {src:?}");
+                assert_eq!(with_final_newline(out).as_ref(), out, "input {src:?}");
+            }
+        }
+    }
 }
