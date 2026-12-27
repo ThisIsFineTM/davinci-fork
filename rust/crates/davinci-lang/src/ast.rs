@@ -1,3 +1,68 @@
 //! Syntax tree.
 //!
-//! To port from: `c/parser.h`, `c/p.c`.
+//! To port from: `c/parser.h` (`_tagnode`, the `ID_*` node types), `c/p.c` (`p_mknod`).
+//! The C tree mixes nodes and values. Here statements and expressions are separate types, and
+//! literals are plain values until evaluation.
+
+/// A statement, as one `start` production of `c/parser.y` accepts it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    /// A bare separator (`;` or a line end). Nothing to run.
+    Empty,
+    /// An expression followed by a separator. Its value is printed (C `ID_LINE`).
+    Expr(Expr),
+    /// `if (cond) then [else otherwise]` (C `ID_IF`, `ID_ELSE`).
+    If {
+        cond: Expr,
+        then: Box<Stmt>,
+        otherwise: Option<Box<Stmt>>,
+    },
+}
+
+/// An expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    /// An integer literal (C `ID_IVAL`). It is `int` if it fits, else `long` (`make_sym`).
+    Int(i64),
+    /// A real literal, kept as written (C `ID_RVAL`). Evaluating it is not ported yet.
+    Real(String),
+    /// A string literal (C `ID_STRING`).
+    Str(Vec<u8>),
+    /// A variable (C `ID_ID`).
+    Name(String),
+    /// `name = value` (C `ID_SET`). The target is always a plain name in this slice.
+    Assign { name: String, value: Box<Expr> },
+    /// A binary operator (C `ID_OR` ... `ID_SUB`).
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    /// `name(args)` (C `ID_FUNCT`). Only builtins that are ported can run.
+    Call { name: String, args: Vec<Expr> },
+}
+
+/// The binary operators this slice runs. The grammar's others are refused by the parser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Or,
+    And,
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    Add,
+    Sub,
+}
+
+impl BinOp {
+    /// The relational operators, whose result is a `byte` (C `is_relop`, `c/pp_math.c`).
+    pub const fn is_relop(self) -> bool {
+        matches!(
+            self,
+            Self::Or | Self::And | Self::Eq | Self::Ne | Self::Lt | Self::Gt | Self::Le | Self::Ge
+        )
+    }
+}
