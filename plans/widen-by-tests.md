@@ -71,7 +71,7 @@ Rules that follow from the graph:
 - **Regression set.** The 17 scripts with no differences today must stay so after every PR. A PR that breaks one
   is not done.
 
-Landing order: W1 first (no dependencies). C1 to C8 land first, in their own order (R15 = fix in C, ruled 2026-12-27); C1 lands before W11.
+Landing order: W1 first (no dependencies). C1 to C8 can start now (R15 = fix in C, ruled 2026-12-27); C1 lands before W11, and C2 to C4 before W22.
 Then the language lane, the builtin lane and the io
 lane as their dependencies allow. Review-gated under the playbook (it changes an interaction): **B10**, because
 plot and xplot start viewers.
@@ -422,7 +422,7 @@ boxes. Checkboxes are unchecked until the PR is open and verified.
 #### W18 — indexing `x[i]`, `x[,i]`, slices (R1 ruled: match C exactly)
 
 - [ ] Depends: W20. Files: `parser/postfix.rs`, `eval/index.rs` (new), `davinci-core/src/array.rs` (orchestrator; ask).
-- [ ] Change: the indexing rules the owner rules on.
+- [ ] Change: indexing as C does it, index 0 included (R1).
 - [ ] Acceptance: `basic/array/test-replace`, `basic/array/test64-replace`, `basic/array/test-where` (after B3).
 - [ ] Unit / Live / Perf: the common boxes.
 
