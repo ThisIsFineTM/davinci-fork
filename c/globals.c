@@ -81,39 +81,11 @@ make_sym(Var * v, int format, char *str)
 Var *
 eval_buffer(char *buf)
 {
-  int i,j;
-  extern char *yytext;
-  Var *v = NULL;
-  void *parent_buffer;
-  void *buffer;
-  Var *node;
+  /* The token loop of parse_buffer, so an "if" parses as it does in a script. */
+  extern void parse_tokens(char *buf, int print);
 
-  extern void *get_current_buffer();
-  extern void *yy_scan_string();
-  extern void yy_delete_buffer(void *);
-  extern void yy_switch_to_buffer(void *);
-
-  parent_buffer = (void *) get_current_buffer();
-  buffer = (void *) yy_scan_string(buf);
-
-  while((i = yylex()) != 0) {
-    /*
-    ** if this is a function definition, do no further parsing yet.
-    */
-    j = yyparse(i, (Var *)yytext);
-    if (j == -1) quit(0);
-
-    if (j == 1 && curnode != NULL) {
-      node = curnode;
-      evaluate(node);
-      /* // v = pop(scope_tos()); */
-      free_tree(node);
-    }
-  }
-
-  yy_delete_buffer((struct yy_buffer_state *)buffer);
-  if (parent_buffer) yy_switch_to_buffer(parent_buffer);
-  return(v);
+  parse_tokens(buf, 0);
+  return(NULL);
 }
 
 

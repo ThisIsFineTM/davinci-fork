@@ -60,6 +60,7 @@ char *do_help(char *input, char *path);
 void parse_stream(FILE *fp);
 
 void parse_buffer(char *buf);
+void parse_tokens(char *buf, int print);
 Var *eval_buffer(char *buf);
 
 /* pp.c */
