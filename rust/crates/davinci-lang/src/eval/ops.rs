@@ -1,6 +1,6 @@
-//! Binary operators: integer scalars and strings.
+//! Binary and unary operators: integer scalars and strings.
 //!
-//! To port from: `c/pp_math.c` (`pp_math`, `pp_math_strings`).
+//! To port from: `c/pp_math.c` (`pp_math`, `pp_math_strings`), `c/p.c` (`ID_UMINUS`).
 
 use davinci_core::{Format, Var};
 
@@ -8,6 +8,20 @@ use super::{Eval, Interp, Value, int_scalar, int_var};
 use crate::ast::{BinOp, Expr};
 
 impl Interp {
+    /// Unary minus, C `ID_UMINUS`: `pp_math(NULL, ID_SUB, p1)`. The left operand is the byte zero,
+    /// so the result is `0 - operand` in the promoted format. A byte result saturates at 0, as C's
+    /// `-` does, so `-(1==1)` is 0. A failed operand has reported itself already, so the negation
+    /// fails silently (C returns NULL for it).
+    pub(super) fn negate(&mut self, operand: &Expr) -> Eval {
+        let value = self.eval(operand)?;
+        let var = match self.operand(value) {
+            Ok(var) => var,
+            Err(failed) => return Ok(failed),
+        };
+        let zero = int_var(Format::Byte, 0);
+        Ok(self.apply(BinOp::Sub, &zero, &var))
+    }
+
     /// `evaluate` on a binary node, then `pp_math`. Both operands run before the operation, so an
     /// `exit` in either one still runs, and names are read only after that.
     pub(super) fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Eval {
@@ -121,5 +135,42 @@ mod tests {
             arithmetic(Format::Int, 2_147_483_648),
             int_var(Format::Int, -2_147_483_648)
         );
+    }
+
+    #[test]
+    fn unary_minus_is_zero_minus_the_operand() {
+        // C `ID_UMINUS`: `0 - operand` in the promoted format, so a byte result saturates at 0 and an
+        // int at the bottom of its range wraps. The probes were run on the C oracle.
+        let mut i = Interp::new();
+        let neg = |e: Expr| Expr::Neg(Box::new(e));
+        assert_eq!(
+            i.eval(&neg(Expr::Int(3))),
+            Ok(Value::Set(int_var(Format::Int, -3)))
+        );
+        let relation = Expr::Binary {
+            op: BinOp::Eq,
+            lhs: Box::new(Expr::Int(1)),
+            rhs: Box::new(Expr::Int(1)),
+        };
+        assert_eq!(
+            i.eval(&neg(relation)),
+            Ok(Value::Set(int_var(Format::Byte, 0)))
+        );
+        assert_eq!(
+            i.eval(&neg(Expr::Int(-2_147_483_648))),
+            Ok(Value::Set(int_var(Format::Int, -2_147_483_648)))
+        );
+        assert_eq!(
+            i.eval(&neg(Expr::Int(2_147_483_648))),
+            Ok(Value::Set(int_var(Format::Long, -2_147_483_648)))
+        );
+    }
+
+    #[test]
+    fn unary_minus_of_an_unset_name_reports_it_and_fails() {
+        let mut i = Interp::new();
+        let value = i.eval(&Expr::Neg(Box::new(Expr::Name("y".into()))));
+        assert_eq!(value, Ok(Value::Failed));
+        assert_eq!(i.messages, ["error: Variable not found: y"]);
     }
 }

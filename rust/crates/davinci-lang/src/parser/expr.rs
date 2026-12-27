@@ -1,6 +1,6 @@
-//! Expressions: assignment, and the binary levels from `concat` down to `additive`.
+//! Expressions: assignment, the binary levels from `concat` down to `additive`, and unary minus.
 //!
-//! To port from: `c/parser.y` (`expr`, `concat`, the operator precedence table).
+//! To port from: `c/parser.y` (`expr`, `concat`, `unary_expr`, the operator precedence table).
 
 use super::{ParseError, Parser, Result};
 use crate::ast::{BinOp, Expr};
@@ -83,6 +83,21 @@ impl<'a> Parser<'a> {
             self.count_operator()?;
             lhs = binary_node(op, lhs, rhs);
         }
+    }
+
+    /// `unary: postfix | '-' unary`. Runs one level of the grammar, like the other levels.
+    pub(super) fn unary(&mut self) -> Result<Expr> {
+        self.nested(Self::unary_body)
+    }
+
+    fn unary_body(&mut self) -> Result<Expr> {
+        if *self.peek() != Tok::Punct(b'-') {
+            return self.postfix();
+        }
+        self.bump();
+        let operand = self.unary()?;
+        self.count_operator()?;
+        Ok(Expr::Neg(Box::new(operand)))
     }
 
     /// Left-associative level: `operand (op operand)*`, where `op` is one of `ops`.

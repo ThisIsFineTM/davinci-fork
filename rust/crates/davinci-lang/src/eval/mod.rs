@@ -80,6 +80,7 @@ impl Interp {
             Expr::Str(bytes) => Value::Set(Var::Str(bytes.clone())),
             Expr::Name(name) => Value::Name(name.clone()),
             Expr::Assign { name, value } => return self.assign(name, value),
+            Expr::Neg(operand) => return self.negate(operand),
             Expr::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs),
             Expr::Call { name, args } => return self.call(name, args),
         })

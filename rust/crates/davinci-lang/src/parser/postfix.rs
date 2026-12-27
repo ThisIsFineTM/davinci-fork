@@ -1,22 +1,15 @@
-//! Operands: unary minus (not ported), calls on names, primaries, constructors `{ args }`, and
-//! parentheses.
+//! Operands: calls on names, primaries, constructors `{ args }`, and parentheses. Unary minus is in
+//! `expr.rs`, above this level.
 //!
-//! To port from: `c/parser.y` (`unary`, `postfix`, `primary`, `ID_CONSTRUCT`, `args`).
+//! To port from: `c/parser.y` (`postfix`, `primary`, `ID_CONSTRUCT`, `args`).
 
 use super::{ParseError, Parser, Result};
 use crate::ast::Expr;
 use crate::lexer::Tok;
 
 impl<'a> Parser<'a> {
-    pub(super) fn unary(&mut self) -> Result<Expr> {
-        if *self.peek() == Tok::Punct(b'-') {
-            return Err(ParseError::NotPorted("unary minus".into()));
-        }
-        self.postfix()
-    }
-
     /// Calls on a name. Indexing, members, keyword arguments and help are not ported.
-    fn postfix(&mut self) -> Result<Expr> {
+    pub(super) fn postfix(&mut self) -> Result<Expr> {
         let expr = self.primary()?;
         match (self.peek(), expr) {
             (Tok::Punct(b'('), Expr::Name(name)) => {
