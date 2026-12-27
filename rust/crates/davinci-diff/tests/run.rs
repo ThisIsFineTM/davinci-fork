@@ -84,6 +84,50 @@ fn a_hanging_binary_is_killed_after_the_timeout_and_reported() {
     );
 }
 
+/// Whether a process still runs. A zombie has exited, so it does not count.
+#[cfg(target_os = "linux")]
+fn alive(pid: u32) -> bool {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => {
+            let state = stat
+                .rsplit(')')
+                .next()
+                .unwrap_or("")
+                .trim_start()
+                .chars()
+                .next();
+            !matches!(state, Some('Z' | 'X') | None)
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_timeout_kills_background_grandchildren_too() {
+    let dir = scratch("grandchild");
+    let bin = fake_binary(
+        &dir,
+        "davinci",
+        "sleep 60 &\necho $! > grandchild.pid\nwait",
+    );
+    let result = run(&bin, &script(&dir), Duration::from_secs(1)).unwrap();
+    assert_eq!(result.status, Status::TimedOut);
+    let pid: u32 = fs::read_to_string(dir.join("grandchild.pid"))
+        .expect("the binary should have written its grandchild's pid")
+        .trim()
+        .parse()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !alive(pid),
+        "grandchild {pid} is still running after the timeout"
+    );
+}
+
 #[test]
 fn a_missing_binary_is_an_error_not_a_result() {
     let dir = scratch("missing");
@@ -145,7 +189,7 @@ fn cli_different_binaries_exit_one_and_name_script_and_line() {
 #[test]
 fn cli_single_flag_uses_five_digits() {
     let dir = scratch("cli-single");
-    let c = printing_binary(&dir, "c", "1.00005\n", "", 0);
+    let c = printing_binary(&dir, "c", "1.00004\n", "", 0);
     let rust = printing_binary(&dir, "rust", "1.0\n", "", 0);
     let s = script(&dir);
     let args = |extra: &[&'static str]| {

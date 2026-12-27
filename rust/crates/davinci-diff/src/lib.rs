@@ -2,9 +2,12 @@
 //! reports every place their observable behavior differs under the parity rules in AGENTS.md.
 //!
 //! The reference is the C binary built from `c/`, which is the oracle. Floating-point numbers
-//! agree when they match to `Precision::digits()` significant digits. Integers, strings, error
-//! text, line structure and exit status must match exactly. Nothing here reads the Rust
-//! implementation under test.
+//! agree when they differ by no more than half a unit in the last of `Precision::digits()`
+//! significant digits. Text must otherwise match exactly, and so must line structure and exit
+//! status. Text inside double quotes is always compared exactly, so a quoted string is never read
+//! as a number. Unquoted text is read for numbers by its shape alone, so an unquoted string that
+//! looks like a float cannot be told apart from a number and gets the same tolerance. Nothing here
+//! reads the Rust implementation under test.
 //!
 //! To port from: none. This is test tooling, not part of the port.
 
@@ -187,8 +190,19 @@ fn lines_agree(a: &[u8], b: &[u8], digits: i32) -> bool {
 fn pieces(line: &[u8]) -> Vec<Piece<'_>> {
     let mut out = Vec::new();
     let mut text_start = 0;
+    let mut in_quotes = false;
     let mut i = 0;
     while i < line.len() {
+        if line[i] == b'"' {
+            in_quotes = !in_quotes;
+            i += 1;
+            continue;
+        }
+        if in_quotes {
+            // Quoted text is a string: skip any escaped character, and never read a number.
+            i += if line[i] == b'\\' { 2 } else { 1 };
+            continue;
+        }
         if starts_number(line, i)
             && let Some(end) = float_end(line, i)
             && let Ok(value) = std::str::from_utf8(&line[i..end])
@@ -274,17 +288,24 @@ fn float_end(line: &[u8], start: usize) -> Option<usize> {
     (has_point || has_exponent).then_some(j)
 }
 
-/// Two floats agree when they match to `digits` significant digits, measured relative to the
-/// larger magnitude.
+/// Two floats agree when they differ by at most half a unit in the last of `digits` significant
+/// digits of the larger magnitude. The tolerance applies only to finite, unequal values: equal
+/// values with different spellings (`-0.0` and `0.0`) are differences, as are overflowed values.
 fn numbers_agree(a: f64, b: f64, digits: i32) -> bool {
-    if a == b {
-        return true;
-    }
-    if !a.is_finite() || !b.is_finite() {
+    if !a.is_finite() || !b.is_finite() || a == b {
         return false;
     }
-    let scale = a.abs().max(b.abs());
-    (a - b).abs() <= scale * 10f64.powi(1 - digits)
+    let larger = a.abs().max(b.abs());
+    // The decimal exponent of `larger`, read from its shortest round-trip form such as "9.5e0".
+    let exponent = match format!("{larger:e}")
+        .split_once('e')
+        .and_then(|(_, e)| e.parse::<i32>().ok())
+    {
+        Some(exponent) => exponent,
+        None => return false,
+    };
+    let half_unit = 0.5 * 10f64.powi(exponent - (digits - 1));
+    (a - b).abs() <= half_unit
 }
 
 /// Describe one difference as a single line that names the script.
@@ -352,22 +373,30 @@ pub fn run(binary: &Path, script: &Path, timeout: Duration) -> io::Result<Run> {
     let scratch = Scratch::new()?;
     let stdout_path = scratch.0.join("stdout");
     let stderr_path = scratch.0.join("stderr");
-    let mut child = Command::new(&binary)
+    let mut command = Command::new(&binary);
+    command
         .current_dir(dir)
         .arg("-q")
         .arg("-f")
         .arg(name)
         .stdin(Stdio::null())
         .stdout(Stdio::from(File::create(&stdout_path)?))
-        .stderr(Stdio::from(File::create(&stderr_path)?))
-        .spawn()?;
+        .stderr(Stdio::from(File::create(&stderr_path)?));
+    // The child leads its own process group, so the runner can kill everything it started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn()?;
+    let pgid = child.id();
 
     let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait()? {
+            // Whatever the script left running in the group is not part of the run.
+            kill_process_group(pgid);
             break status_of(status);
         }
         if Instant::now() >= deadline {
+            kill_process_group(pgid);
             let _ = child.kill();
             let _ = child.wait();
             break Status::TimedOut;
@@ -380,6 +409,24 @@ pub fn run(binary: &Path, script: &Path, timeout: Duration) -> io::Result<Run> {
         stderr: fs::read(&stderr_path)?,
     })
 }
+
+/// Send SIGKILL to every process in the group `pgid`. Failure means the group is already gone.
+///
+/// std has no API for signalling a group, and the workspace forbids `unsafe`, so the system
+/// `kill` does it. A negative pid names a process group.
+#[cfg(unix)]
+fn kill_process_group(pgid: u32) {
+    let _ = Command::new("kill")
+        .args(["-KILL", "--"])
+        .arg(format!("-{pgid}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_pgid: u32) {}
 
 #[cfg(unix)]
 fn status_of(status: ExitStatus) -> Status {
