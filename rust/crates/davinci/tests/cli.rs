@@ -194,7 +194,11 @@ fn an_incomplete_expression_at_end_of_input_reports_a_parse_error() {
     // C: `x=1 +` with no newline reports the parse error that the newline gives, at the caret column
     // C computes (the 9th byte). Same for an `if` whose body is incomplete.
     for (name, text, expected) in [
-        ("incomplete-expr", "x=1 +", "***      ^ parse error, line 1\n"),
+        (
+            "incomplete-expr",
+            "x=1 +",
+            "***      ^ parse error, line 1\n",
+        ),
         (
             "if-incomplete-expr",
             "if (1) a=1 +",
