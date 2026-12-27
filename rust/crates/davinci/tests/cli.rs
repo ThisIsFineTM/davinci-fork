@@ -50,25 +50,25 @@ fn failing_condition_exits_one() {
 
 #[test]
 fn parse_error_prints_the_c_caret_line_and_carries_on() {
-    // C: "***" then 5 spaces (pp_count = bytes read up to the bad token), "^ parse error, line 0".
+    // C: "***" then 5 spaces (pp_count = bytes read up to the bad token), "^ parse error, line 1".
     let path = script("parse-error", "x=1 2\ny=3\ny\n");
     let out = davinci(&path);
     assert_eq!(
         out.stdout,
-        b"***     ^ parse error, line 0\n3\t\n3\t\n".as_slice()
+        b"***     ^ parse error, line 1\n3\t\n3\t\n".as_slice()
     );
     assert_eq!(out.status.code(), Some(0));
 }
 
 #[test]
 fn parse_error_line_counts_continuations_like_c() {
-    // C: the line is the newlines before the token plus one per `\`-newline continuation, so `)`
-    // on the second physical line after one continuation is line 2.
+    // C: the line is the physical line (1-based) plus one per `\`-newline continuation before the
+    // token, so `)` on physical line 2 after one continuation is line 3.
     let path = script("parse-error-continuation", "x=1 \\\n+ )\ny=3\ny\n");
     let out = davinci(&path);
     assert_eq!(
         out.stdout,
-        b"***         ^ parse error, line 2\n3\t\n3\t\n".as_slice()
+        b"***         ^ parse error, line 3\n3\t\n3\t\n".as_slice()
     );
     assert_eq!(out.status.code(), Some(0));
 }
@@ -76,12 +76,12 @@ fn parse_error_line_counts_continuations_like_c() {
 #[test]
 fn an_unclosed_brace_is_a_parse_error_and_the_next_line_runs() {
     // C: `{` followed by a name starts a `{ args }` constructor, and a newline before the `}` is a
-    // parse error at that newline (line 0, column 12). The error skips the newline, so `b=5` runs.
+    // parse error at that newline (line 1, column 12). The error skips the newline, so `b=5` runs.
     let path = script("unclosed-brace", "if (1) {a=1\nb=5\n");
     let out = davinci(&path);
     assert_eq!(
         out.stdout,
-        b"***            ^ parse error, line 0\n5\t\n".as_slice()
+        b"***            ^ parse error, line 1\n5\t\n".as_slice()
     );
     assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
     assert_eq!(out.status.code(), Some(0));

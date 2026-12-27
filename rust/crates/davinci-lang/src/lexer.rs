@@ -5,9 +5,9 @@
 //! Each token records its `width`: the bytes from the end of the previous token to the end of this
 //! one, so skipped blanks, comments and continuations count. The C lexer adds every match's length
 //! to `pp_count` (`YY_USER_ACTION`), and a parse error prints its caret at that count
-//! (`yyerror`, `c/globals.c`). `line` is C's `pp_line` at the token: the newlines before it, plus one
-//! more for each continuation before it (`c/lexer.l` bumps `pp_line` on a continuation, and the
-//! line itself is counted once more by `c/main.c`).
+//! (`yyerror`, `c/globals.c`). `line` is C's `pp_line` at the token: its physical line, 1-based,
+//! plus one more for each continuation before it (`c/lexer.l` bumps `pp_line` on a continuation,
+//! and `c/main.c` counts each line before it is parsed).
 
 /// Reserved words (`c/lexer.l`). The slice runs `if` and `else`; the others are refused by the parser.
 const KEYWORDS: [&str; 11] = [
@@ -57,7 +57,7 @@ pub fn lex(src: &[u8]) -> Vec<Token> {
     let mut lexer = Lexer {
         src,
         pos: 0,
-        line: 0,
+        line: 1,
     };
     let mut out = Vec::new();
     loop {
@@ -312,11 +312,11 @@ mod tests {
 
     #[test]
     fn continuation_joins_lines_and_counts_the_line() {
-        // Tokens: x = 3 + 1 NEWLINE y EOF. C's line for `+` is the one newline before it plus the
-        // continuation, so 2; for `y` it is two newlines plus the continuation, so 3.
+        // Tokens: x = 3 + 1 NEWLINE y EOF. `+` is on physical line 2 with one continuation before
+        // it, so C's line is 3; `y` is on physical line 3 with one continuation, so 4.
         let tokens = lex(b"x=3 \\\n+1\ny");
         assert_eq!(tokens[3].tok, Tok::Punct(b'+'));
-        assert_eq!(tokens[3].line, 2);
-        assert_eq!(tokens[6].line, 3);
+        assert_eq!(tokens[3].line, 3);
+        assert_eq!(tokens[6].line, 4);
     }
 }
