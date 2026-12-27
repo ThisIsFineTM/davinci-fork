@@ -299,11 +299,14 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W2 — unary minus
 
-- [ ] Depends: W1. Files: `parser/expr.rs` (unary), `eval/ops.rs` (negate).
-- [ ] Change: `-x` for a scalar integer in the same format rules as C.
-- [ ] Result: `x=-3` prints `-3`.
-- [ ] Acceptance: `basic/math-op/test-uminus`, `test-sub`, `test-combined`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W1. Files: `parser/expr.rs` (unary, moved from `postfix.rs`), `eval/ops.rs` (negate), `ast.rs` (`Expr::Neg`).
+- [x] Pin: `basic/math-op/test-uminus-types` (new; passes on C, refused on Rust before the port).
+- [x] Change: `-x` for a scalar integer in the same format rules as C.
+- [x] Result: `x=-3` prints `-3`.
+- [ ] Acceptance: `basic/math-op/test-uminus` and `test-sub` report no differences. `test-combined` still refuses at `/`
+  (W4), then `*` (W3) and `%` (W5), so it stays open until those land.
+- [x] Unit / Live: the common boxes. Perf: under trunk time (both refuse quickly before the port; C takes about 8 ms).
+- PR: branch `port-w2-uminus`, opened by the orchestrator (number added when it is open).
 
 #### W3 — multiplication `*`
 
