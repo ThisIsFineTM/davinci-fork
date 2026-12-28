@@ -16,6 +16,7 @@ mod real;
 mod stmt;
 
 use davinci_core::{Array, ArrayData, Format, Org, Shape, Var};
+use davinci_funcs::system::Environment;
 
 use crate::ast::Expr;
 use crate::scope::{RESERVED, Scope};
@@ -47,6 +48,8 @@ pub struct Interp {
     pub messages: Vec<String>,
     /// Set once anything is refused as not ported. The run then ends with `NOT_PORTED_STATUS`.
     pub refused: bool,
+    /// Variables set by `putenv`, passed to the child processes that `system` and `syscall` start.
+    pub env: Environment,
 }
 
 impl Interp {
