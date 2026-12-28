@@ -30,15 +30,21 @@ impl Interp<'_> {
         let Some(spans) = self.spans(ranges)? else {
             return Ok(Value::Failed);
         };
-        let array = match self.resolve(base) {
-            Value::Failed => return Ok(Value::Failed),
-            Value::Name(name) => {
-                return Ok(self.fail(format!("error: Symbol not found: {name}")));
+        if base == Value::Failed {
+            return Ok(Value::Failed);
+        }
+        // The variable is borrowed: a slice must not copy the whole array, which may be gigabytes.
+        let subset = match self.borrow(&base) {
+            Some(Var::Array(array)) => extract(array, &spans),
+            Some(_) => return Ok(self.not_ported("indexing text, strings and structures")),
+            None => {
+                return Ok(match self.resolve(base) {
+                    Value::Name(name) => self.fail(format!("error: Symbol not found: {name}")),
+                    _ => Value::Failed,
+                });
             }
-            Value::Set(Var::Array(array)) => array,
-            Value::Set(_) => return Ok(self.not_ported("indexing text, strings and structures")),
         };
-        Ok(match extract(&array, &spans) {
+        Ok(match subset {
             Some(subset) => Value::Set(Var::Array(subset)),
             None => self.fail("Illegal range value."),
         })
