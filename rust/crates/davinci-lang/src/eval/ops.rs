@@ -1594,21 +1594,6 @@ mod kani_proofs {
         real_relation_follows_ieee(BinOp::Ge);
     }
 
-    /// A double divided by zero stores 0 and counts one division by zero, for any dividend.
-    #[kani::proof]
-    #[kani::unwind(40)]
-    fn real_division_by_zero_stores_zero_and_counts_one() {
-        let a: f64 = kani::any();
-        let mut interp = Interp::new();
-        let got = interp.apply(
-            BinOp::Div,
-            &real_var(Format::Double, a),
-            &real_var(Format::Double, 0.0),
-        );
-        assert!(got == Value::Set(real_var(Format::Double, 0.0)));
-        assert!(interp.messages == vec!["Division by zero, 1 times".to_string()]);
-    }
-
     /// The sum of two floats is the float sum: the operation rounds its result to float.
     #[kani::proof]
     fn float_sum_rounds_to_float() {

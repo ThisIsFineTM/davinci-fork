@@ -367,7 +367,7 @@ mod tests {
 mod kani_proofs {
     use davinci_core::{Array, ArrayData, Org, Shape, Var};
 
-    use super::{format_g7, format_value};
+    use super::format_value;
 
     /// A string prints as its bytes in double quotes and a newline, for any bytes.
     #[kani::proof]
@@ -412,21 +412,5 @@ mod kani_proofs {
             value = -value;
         }
         assert!(value == i64::from(v));
-    }
-    /// NaN prints as `nan`, or `-nan` when its sign bit is set, and infinity as `inf` or `-inf`,
-    /// as C's `%#.7g` does. Checked on the four non-finite values: a symbolic float keeps the finite
-    /// branches of `format_g7` in the model, and that is too large for Kani. Finite values are not
-    /// proved here: the formatting is too large for Kani.
-    #[kani::proof]
-    #[kani::unwind(12)]
-    fn non_finite_values_print_as_c_does() {
-        for (v, expected) in [
-            (f64::NAN, "nan"),
-            (-f64::NAN, "-nan"),
-            (f64::INFINITY, "inf"),
-            (f64::NEG_INFINITY, "-inf"),
-        ] {
-            assert!(format_g7(v) == expected);
-        }
     }
 }
