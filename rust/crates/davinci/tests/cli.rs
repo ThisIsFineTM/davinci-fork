@@ -352,3 +352,18 @@ fn a_chain_of_two_ifs_keeps_the_token_after_it() {
     assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
     assert_eq!(out.status.code(), Some(0));
 }
+
+#[test]
+fn a_block_on_one_line_at_top_level_is_a_parse_error() {
+    // Ruled 2026-12-27: match C. C reads `{ y=3;` as a struct constructor, so the line is a parse
+    // error, printed twice, and `y` is never set. See divergences.md, "Ambiguous behaviors", A.
+    let path = script("one-line-block", "if (1) { y=3; }\ny\n");
+    let out = davinci(&path);
+    assert_eq!(
+        out.stdout,
+        b"***             ^ parse error, line 1\n***               ^ parse error, line 1\n"
+            .as_slice()
+    );
+    assert_eq!(out.stderr, b"Unable to find variable: y\n".as_slice());
+    assert_eq!(out.status.code(), Some(0));
+}
