@@ -78,6 +78,8 @@ follow behind the port: a porting PR merges on its RED-GREEN tests and checks, a
 - An edge case the proof uncovers is checked against the C binary. A C bug goes through [C bugs](#c-bugs).
 - The PR states what was proved, the bounds, and the planted-bug result. Where neither tool can handle a
   function, say which and why in the PR.
+- CBMC makes `kani::assume` global: an assumption that is false for some loop iteration makes the whole harness
+  pass for any code. Inside a loop, skip the case with a branch.
 - Run Kani proofs with `scripts/kani-proofs.py` (`-p CRATE`, `--harness NAME`). It limits each proof to
   5 minutes and 32 GiB with no swap, and skips a proof that passed until its crate, a workspace crate it depends
   on, or Kani changes. A proof over a limit is not verified: make it smaller.
