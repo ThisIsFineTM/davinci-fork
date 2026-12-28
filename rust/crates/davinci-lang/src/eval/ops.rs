@@ -1041,8 +1041,8 @@ mod array_tests {
 mod kani_proofs {
     use davinci_core::{Format, Var};
 
-    use super::{arithmetic, power, remainder, stored_double};
-    use crate::ast::{BinOp, Expr};
+    use super::{arithmetic, int_op, stored_double};
+    use crate::ast::BinOp;
     use crate::eval::real::real_var;
     use crate::eval::{Interp, Value, int_scalar, int_var};
 
@@ -1357,8 +1357,8 @@ mod kani_proofs {
         assert!(interp.messages.len() == 1);
     }
 
-    /// `remainder` by zero is NaN, and a NaN stores the lower bound of byte and short and the
-    /// minimum of int and long (C `cvttsd2si`). Checked on fixed dividends in every format.
+    /// `%` by zero is NaN, and a NaN stores the lower bound of byte and short and the minimum of
+    /// int and long (C `cvttsd2si`). Checked on fixed dividends in every format, through `int_op`.
     #[kani::proof]
     fn remainder_by_zero_stores_the_format_minimum() {
         for format in FORMATS {
@@ -1369,16 +1369,19 @@ mod kani_proofs {
                 _ => i64::MIN,
             };
             for x in [-3, 0, 5, i64::MIN, i64::MAX] {
-                assert!(scalar(&remainder(format, x, 0)) == (format, expected));
+                let mut zero_divisors = 0;
+                assert!(int_op(BinOp::Mod, format, x, 0, &mut zero_divisors) == expected);
             }
         }
     }
 
-    /// `power` past the int range gives the int minimum, and past the long range the long minimum.
+    /// `^` past the int range gives the int minimum, and past the long range the long minimum,
+    /// through `int_op`.
     #[kani::proof]
     fn power_past_the_range_gives_the_minimum() {
-        assert!(scalar(&power(Format::Int, 2, 40)) == (Format::Int, i64::from(i32::MIN)));
-        assert!(scalar(&power(Format::Long, 2, 70)) == (Format::Long, i64::MIN));
+        let mut zero_divisors = 0;
+        assert!(int_op(BinOp::Pow, Format::Int, 2, 40, &mut zero_divisors) == i64::from(i32::MIN));
+        assert!(int_op(BinOp::Pow, Format::Long, 2, 70, &mut zero_divisors) == i64::MIN);
     }
 
     /// `stored_double` truncates toward zero. Byte and short saturate, and a NaN stores their
@@ -1439,7 +1442,7 @@ mod kani_proofs {
                         }
                     }
                 };
-                assert!(scalar(&stored_double(format, r)) == (format, expected));
+                assert!(stored_double(format, r) == expected);
             }
         }
     }

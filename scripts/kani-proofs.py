@@ -67,7 +67,11 @@ def cache_key(dirs, version):
 
 def list_harnesses():
     """(crate, harness) pairs, read from the table `cargo kani list` prints."""
-    rows = re.findall(r"^\|\s*\|\s*(\w+)\s*\|\s*([\w:]+)\s*\|$", output("cargo", "kani", "list"), re.M)
+    run = subprocess.run(["cargo", "kani", "list"], cwd=WORKSPACE, capture_output=True, text=True)
+    if run.returncode != 0:
+        sys.exit(f"error: `cargo kani list` failed (exit {run.returncode}); no proof was run.\n"
+                 f"{run.stderr.strip() or run.stdout.strip()}")
+    rows = re.findall(r"^\|\s*\|\s*(\w+)\s*\|\s*([\w:]+)\s*\|$", run.stdout, re.M)
     return [(crate.replace("_", "-"), harness) for crate, harness in rows if crate != "Crate"]
 
 
