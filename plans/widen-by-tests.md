@@ -518,10 +518,11 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
 
 #### B1 — process: `syscall`, `system`, `putenv`
 
-- [ ] Depends: W1. Also W18 (indexing `result[,1]`, R1 ruled: match C) for the acceptance scripts. Files: `davinci-funcs/src/system.rs`, registry (orchestrator).
-- [ ] Change: run `sh -c` with `std::process`, return the output as text lines as C does.
-- [ ] Acceptance: `basic/output/test-output-1`, `test-output-2`, `test-output-3`, `basic/control-flow/test-nested-if-at-eof` (after W18).
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W1 (done). W18 (indexing `result[,1]`, R1 ruled: match C) is not ported, so the acceptance scripts still refuse. Files: `davinci-funcs/src/system.rs`, `davinci-lang/src/eval/call.rs`, `eval/mod.rs` (the `Interp.env` field). No registry line: calls dispatch by name in `call.rs`.
+- [x] Change: `system`, `syscall` (and its alias `shell`), `putenv` ported, with C's argument checks and error text. `putenv` keeps its variables in `Interp.env` (no `unsafe`) and passes them to each child process.
+- [x] Pin: `dv_tests/basic/process/test-process-builtins` passes on C; on Rust it refused (exit 125) before the port and passes after.
+- [ ] Acceptance: `basic/output/test-output-1`, `test-output-2`, `test-output-3`, `basic/control-flow/test-nested-if-at-eof`. Still refused, by two blockers: `[` (W18 indexing `results[,1]`) and `not ported: printing arrays` (a `syscall` result is `ID_TEXT`, and `print.rs` does not print it yet). `length` (B6) is also needed.
+- [x] Unit / Live / Perf: unit tests in `system.rs`. Live: `davinci-diff` on probe scripts for each error path and status shows no differences. Perf: not measured, since no named script runs yet.
 
 #### B2 — `source("file")`
 
