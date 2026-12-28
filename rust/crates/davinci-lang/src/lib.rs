@@ -61,7 +61,7 @@ pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Resul
                         Some(bytes) => out.write_all(&bytes)?,
                         None => {
                             interp.refused = true;
-                            interp.message("not ported: printing arrays");
+                            interp.message("not ported: printing structs");
                             interp.check_io()?;
                         }
                     },

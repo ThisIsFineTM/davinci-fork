@@ -4,9 +4,9 @@
 //! unsigned), longs as `%ld`, floats and doubles as `%#.7g` (the `SCALE` default), each then a tab;
 //! a line ends in a newline. An array of more than one element first prints a summary line, and its
 //! values follow only when it holds at most 100 elements. Strings print in double quotes and a
-//! newline. Structs and text are not ported.
+//! newline. A text prints a Text Buffer line, then its first 10 rows. Structs are not ported.
 
-use davinci_core::{Array, ArrayData, Var, element_index};
+use davinci_core::{Array, ArrayData, TextArray, Var, element_index};
 
 /// C's `%#.7g`: seven significant digits, with trailing zeros kept. The exponent is taken after
 /// rounding, and a fixed form is used when `-4 <= exponent < 7`. NaN and infinity print as C does,
@@ -41,7 +41,10 @@ pub fn format_g7(value: f64) -> String {
 /// The most elements whose values print. C: `dump_var(v, 0, 100)` in `pp_print_var`.
 const PRINT_LIMIT: usize = 100;
 
-/// The bytes C prints for `value`, or `None` when the form is not ported yet (structs, text).
+/// The most rows of a text whose rows print. C: `dump_var(v, indent+4, 10)` in `pp_print_var`.
+const TEXT_ROW_LIMIT: usize = 10;
+
+/// The bytes C prints for `value`, or `None` when the form is not ported yet (structs).
 pub fn format_value(value: &Var) -> Option<Vec<u8>> {
     match value {
         Var::Str(bytes) => {
@@ -52,8 +55,23 @@ pub fn format_value(value: &Var) -> Option<Vec<u8>> {
             Some(out)
         }
         Var::Array(array) => format_array(array),
-        _ => None,
+        Var::Text(text) => Some(format_text(text)),
+        Var::Struct(_) => None,
     }
+}
+
+/// C's `pp_print_var` for a text: `Text Buffer with N lines of text`, with N the whole row count.
+/// Then `dump_var` prints the first `TEXT_ROW_LIMIT` rows, each as four spaces, its number from 1,
+/// `: ` and the row, and a newline. Rows are bytes and print as they are, so an empty row leaves
+/// the `: ` at the end of its line.
+fn format_text(text: &TextArray) -> Vec<u8> {
+    let mut out = format!("Text Buffer with {} lines of text\n", text.len()).into_bytes();
+    for (i, row) in text.rows().iter().take(TEXT_ROW_LIMIT).enumerate() {
+        out.extend_from_slice(format!("    {}: ", i + 1).as_bytes());
+        out.extend_from_slice(row);
+        out.push(b'\n');
+    }
+    out
 }
 
 /// C's `pp_print_var` for an array at the top level. One element prints its value alone. More
@@ -359,6 +377,60 @@ mod tests {
         )
         .expect("one");
         assert_eq!(print(one), "0.01500000\t\n");
+    }
+
+    fn text(rows: &[&[u8]]) -> Var {
+        Var::Text(TextArray::new(rows.iter().map(|r| r.to_vec()).collect()))
+    }
+
+    /// Expected text is what the C binary prints (`c/pp.c`), observed on the
+    /// `basic/text/test-print-text` pin.
+    #[test]
+    fn a_text_prints_a_header_then_indented_numbered_rows() {
+        assert_eq!(
+            format_value(&text(&[b"abc", b"def"])).as_deref(),
+            Some(b"Text Buffer with 2 lines of text\n    1: abc\n    2: def\n".as_slice())
+        );
+    }
+
+    #[test]
+    fn an_empty_row_keeps_its_colon_and_space() {
+        assert_eq!(
+            format_value(&text(&[b"a", b""])).as_deref(),
+            Some(b"Text Buffer with 2 lines of text\n    1: a\n    2: \n".as_slice())
+        );
+    }
+
+    #[test]
+    fn a_text_with_no_rows_prints_its_header_alone() {
+        assert_eq!(
+            format_value(&text(&[])).as_deref(),
+            Some(b"Text Buffer with 0 lines of text\n".as_slice())
+        );
+    }
+
+    /// The header counts every row; only the first ten print.
+    #[test]
+    fn only_ten_rows_of_a_text_print() {
+        let rows: Vec<Vec<u8>> = (1..=12).map(|i| format!("r{i}").into_bytes()).collect();
+        let out = format_value(&Var::Text(TextArray::new(rows))).expect("prints");
+        let out = String::from_utf8(out).expect("ascii");
+        assert!(out.starts_with("Text Buffer with 12 lines of text\n    1: r1\n"));
+        assert!(out.contains("    10: r10\n"));
+        assert!(!out.contains("r11"));
+        assert_eq!(out.lines().count(), 11);
+    }
+
+    /// Rows are bytes, not UTF-8, and print unchanged (C writes them with `%s`).
+    #[test]
+    fn rows_print_their_bytes_as_they_are() {
+        assert_eq!(
+            format_value(&text(&[b"caf\xe9\tx", b"\xff\xfe"])).as_deref(),
+            Some(
+                b"Text Buffer with 2 lines of text\n    1: caf\xe9\tx\n    2: \xff\xfe\n"
+                    .as_slice()
+            )
+        );
     }
 }
 
