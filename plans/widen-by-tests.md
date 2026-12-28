@@ -86,8 +86,8 @@ Every PR below carries these boxes. Its own section names the scripts and the fi
   `dv_tests`, reports `no differences`. The regression set (above) also reports `no differences`.
 - **Perf:** metric = wall time of the named scripts on the Rust binary. Trunk baseline = the Rust time on the parent
   commit, measured first, and the C oracle time from the tally. Probe = `tally-dv-tests.sh`. Fails when the head is
-  more than 2x the C time for any named script (release builds of both; owner ruling 2026-12-28), or more than 2 s
-  slower than trunk. The goal is the C time or better.
+  longer than the C time for any named script (release builds, median of at least five runs; owner ruling
+  2026-12-28), or more than 2 s slower than trunk.
 
 Acceptance scripts are candidates from the parse-level tally. Eval-level refusals may appear once a script gets past
 its parse refusal. A PR is done only when the named scripts report `no differences`. If one still refuses, the PR

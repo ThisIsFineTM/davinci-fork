@@ -106,8 +106,9 @@ Tool locations and harness placement: [the widening plan](plans/widen-by-tests.m
 - **Plots** may come from a library other than gnuplot: parity means the data is rendered correctly, not that the
   picture or the commands sent match. A gnuplot command string (`plot("set term ...")`) is carried out by the
   equivalent calls to the Rust plotting library.
-- **Speed:** aim for the C time or better. A script that takes more than **2x** the C time (release builds of both)
-  fails the unit; report anything slower than C in the PR.
+- **Speed:** Rust must be **at least as fast as C**. A script that takes longer on Rust than on C fails the unit.
+  Compare release builds, taking the median of at least five runs of each on the same machine; a gap inside the
+  run-to-run spread counts as equal.
 - Unported paths return an explicit "not ported" error.
 - `dv_tests` is shared: add to it freely; changing an existing expectation needs the owner, unless a C bug fix
   requires it.
