@@ -115,7 +115,7 @@ mod kani_proofs {
     /// double. The value is rounded to its format first, as the callers do. Checked on fixed
     /// values, since a symbolic float conversion is too large for Kani.
     #[kani::proof]
-    #[kani::unwind(8)]
+    #[kani::unwind(12)]
     fn real_var_reads_back_its_format_and_value() {
         for v in [
             0.0,

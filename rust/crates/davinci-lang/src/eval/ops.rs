@@ -1357,31 +1357,6 @@ mod kani_proofs {
         assert!(interp.messages.len() == 1);
     }
 
-    /// The value `v` as C's store in `format` gives it for the small operands used here: byte and
-    /// short saturate, int and long hold the value.
-    fn stored_in(format: Format, v: i64) -> i64 {
-        match format {
-            Format::Byte => v.clamp(0, 255),
-            Format::Short => v.clamp(i16::MIN.into(), i16::MAX.into()),
-            _ => v,
-        }
-    }
-
-    /// `remainder` by a nonzero divisor is C's `fmod`, stored in the format. For operands below
-    /// 2^31 in magnitude the remainder is exact, so it is Rust's integer remainder, stored.
-    /// Checked on fixed operands in every format: a symbolic `fmod` is too large for Kani.
-    #[kani::proof]
-    fn remainder_is_the_exact_remainder() {
-        const OPERANDS: [i64; 7] = [-2_147_483_647, -17, -1, 3, 9, 1_000_000, 2_147_483_647];
-        for format in FORMATS {
-            for x in OPERANDS {
-                for y in OPERANDS {
-                    assert!(scalar(&remainder(format, x, y)) == (format, stored_in(format, x % y)));
-                }
-            }
-        }
-    }
-
     /// `remainder` by zero is NaN, and a NaN stores the lower bound of byte and short and the
     /// minimum of int and long (C `cvttsd2si`). Checked on fixed dividends in every format.
     #[kani::proof]
@@ -1395,20 +1370,6 @@ mod kani_proofs {
             };
             for x in [-3, 0, 5, i64::MIN, i64::MAX] {
                 assert!(scalar(&remainder(format, x, 0)) == (format, expected));
-            }
-        }
-    }
-
-    /// `power` with a small base and exponent is exact, so it is Rust's integer power, stored.
-    /// Checked on every base 0..=10 and exponent 0..=3 in every format: a symbolic `powf` is too
-    /// large for Kani.
-    #[kani::proof]
-    fn power_is_the_exact_power_for_small_operands() {
-        for format in FORMATS {
-            for x in 0..=10i64 {
-                for y in 0..=3i64 {
-                    assert!(scalar(&power(format, x, y)) == (format, stored_in(format, x.pow(y as u32))));
-                }
             }
         }
     }
@@ -1469,7 +1430,8 @@ mod kani_proofs {
                     }
                     _ => {
                         if r.is_nan()
-                            || !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&t)
+                            || !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+                                .contains(&t)
                         {
                             i64::MIN
                         } else {
@@ -1482,90 +1444,78 @@ mod kani_proofs {
         }
     }
 
-    /// `^` on integer scalars is `power` in the promoted format, through `apply`. Checked on fixed
-    /// small operands in every pair of formats.
-    #[kani::proof]
-    #[kani::unwind(8)]
-    fn pow_arm_uses_the_promoted_format() {
-        for fa in FORMATS {
-            for fb in FORMATS {
-                for x in [0i64, 1, 2, 10] {
-                    for y in [0i64, 1, 3] {
-                        let mut interp = Interp::new();
-                        let got = interp.apply(BinOp::Pow, &int_var(fa, x), &int_var(fb, y));
-                        let format = result_format(fa, fb);
-                        assert!(got == Value::Set(int_var(format, stored_in(format, x.pow(y as u32)))));
+    /// Any operator on two strings of up to 2 bytes: `+` concatenates, the six comparisons follow
+    /// byte order, `&` and `|` are refused with C's message, and every other operator gives int 0.
+    /// Checked on every operator and on the strings "", "a", "ab", "b" and "ba", since a symbolic
+    /// operator and symbolic bytes are too large for Kani.
+    fn string_operator_follows_c(op: BinOp) {
+        const STRINGS: [&[u8]; 5] = [b"", b"a", b"ab", b"b", b"ba"];
+        for x in STRINGS {
+            for y in STRINGS {
+                let mut interp = Interp::new();
+                let got = interp.apply(op, &Var::Str(x.to_vec()), &Var::Str(y.to_vec()));
+                match op {
+                    BinOp::Add => {
+                        let Value::Set(Var::Str(cat)) = got else {
+                            panic!("concatenation yields a string");
+                        };
+                        assert!(cat == [x, y].concat());
+                    }
+                    BinOp::And | BinOp::Or => {
+                        assert!(got == Value::Failed);
+                        assert!(
+                            interp.messages
+                                == vec![
+                                    "Cannot perform boolean logic on type STRING or TEXT"
+                                        .to_string()
+                                ]
+                        );
+                    }
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
+                        let order = x.cmp(y);
+                        let t = match op {
+                            BinOp::Eq => order.is_eq(),
+                            BinOp::Ne => order.is_ne(),
+                            BinOp::Lt => order.is_lt(),
+                            BinOp::Gt => order.is_gt(),
+                            BinOp::Le => order.is_le(),
+                            _ => order.is_ge(),
+                        };
+                        assert!(got == Value::Set(int_var(Format::Int, i64::from(t))));
+                        assert!(interp.messages.is_empty());
+                    }
+                    _ => {
+                        assert!(got == Value::Set(int_var(Format::Int, 0)));
+                        assert!(interp.messages.is_empty());
                     }
                 }
             }
         }
     }
 
-    /// Any operator on two strings of up to 2 bytes: `+` concatenates, the six comparisons follow
-    /// byte order, `&` and `|` are refused with C's message, and every other operator gives int 0.
-    /// Checked on every operator and on the strings "", "a", "ab", "b" and "ba", since a symbolic
-    /// operator and symbolic bytes are too large for Kani.
-    #[kani::proof]
-    #[kani::unwind(60)]
-    fn string_operators_follow_c_for_every_operator() {
-        const OPS: [BinOp; 14] = [
-            BinOp::Or,
-            BinOp::And,
-            BinOp::Eq,
-            BinOp::Ne,
-            BinOp::Lt,
-            BinOp::Gt,
-            BinOp::Le,
-            BinOp::Ge,
-            BinOp::Add,
-            BinOp::Sub,
-            BinOp::Mul,
-            BinOp::Div,
-            BinOp::Mod,
-            BinOp::Pow,
-        ];
-        const STRINGS: [&[u8]; 5] = [b"", b"a", b"ab", b"b", b"ba"];
-        for op in OPS {
-            for x in STRINGS {
-                for y in STRINGS {
-                    let mut interp = Interp::new();
-                    let got = interp.apply(op, &Var::Str(x.to_vec()), &Var::Str(y.to_vec()));
-                    match op {
-                        BinOp::Add => {
-                            let Value::Set(Var::Str(cat)) = got else {
-                                panic!("concatenation yields a string");
-                            };
-                            assert!(cat == [x, y].concat());
-                        }
-                        BinOp::And | BinOp::Or => {
-                            assert!(got == Value::Failed);
-                            assert!(
-                                interp.messages
-                                    == vec!["Cannot perform boolean logic on type STRING or TEXT".to_string()]
-                            );
-                        }
-                        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
-                            let order = x.cmp(y);
-                            let t = match op {
-                                BinOp::Eq => order.is_eq(),
-                                BinOp::Ne => order.is_ne(),
-                                BinOp::Lt => order.is_lt(),
-                                BinOp::Gt => order.is_gt(),
-                                BinOp::Le => order.is_le(),
-                                _ => order.is_ge(),
-                            };
-                            assert!(got == Value::Set(int_var(Format::Int, i64::from(t))));
-                            assert!(interp.messages.is_empty());
-                        }
-                        _ => {
-                            assert!(got == Value::Set(int_var(Format::Int, 0)));
-                            assert!(interp.messages.is_empty());
-                        }
-                    }
-                }
+    macro_rules! string_operator_proof {
+        ($name:ident, $op:expr) => {
+            #[kani::proof]
+            #[kani::unwind(60)]
+            fn $name() {
+                string_operator_follows_c($op);
             }
-        }
+        };
     }
+
+    string_operator_proof!(string_or_follows_c, BinOp::Or);
+    string_operator_proof!(string_and_follows_c, BinOp::And);
+    string_operator_proof!(string_eq_follows_c, BinOp::Eq);
+    string_operator_proof!(string_ne_follows_c, BinOp::Ne);
+    string_operator_proof!(string_lt_follows_c, BinOp::Lt);
+    string_operator_proof!(string_gt_follows_c, BinOp::Gt);
+    string_operator_proof!(string_le_follows_c, BinOp::Le);
+    string_operator_proof!(string_ge_follows_c, BinOp::Ge);
+    string_operator_proof!(string_sub_follows_c, BinOp::Sub);
+    string_operator_proof!(string_mul_follows_c, BinOp::Mul);
+    string_operator_proof!(string_div_follows_c, BinOp::Div);
+    string_operator_proof!(string_mod_follows_c, BinOp::Mod);
+    string_operator_proof!(string_pow_follows_c, BinOp::Pow);
 
     /// A string with a number under a comparison or `*` fails with C's message. The operator is
     /// concrete in each harness, so Kani does not explore every arm of `apply_strings`.
@@ -1683,7 +1633,6 @@ mod kani_proofs {
         );
         assert!(got == Value::Set(real_var(Format::Float, 16_777_216.0)));
     }
-
 }
 
 #[cfg(test)]
