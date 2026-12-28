@@ -546,9 +546,10 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
 
 #### B5 — casts: `float long double int atof atoi`
 
-- [ ] Depends: W7, W20. Files: `davinci-funcs/src/math.rs`, `strings.rs`.
-- [ ] Acceptance: `basic/array/text/test-atof`, `basic/array/text/test-atoi`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W7 (done). W20 is not needed for one element; a longer array is refused. Files: `davinci-funcs/src/math.rs` (`convert`, C `ff_conv`), `strings.rs` (`strtod`), `davinci-lang/src/eval/call.rs`.
+- [x] Change: `int long float double byte short` (and `char`) convert one element as C `ff_conv`; `atoi atol atof atod` read a string or a one-line text with `strtod` as `ff_atoi`/`ff_atof`. C's error text is kept. Arrays of more than one element, and texts of more than one line, are an explicit "not ported" refusal. Pin: `basic/casts/test-cast-builtins` (passes on C, refused on Rust before the port).
+- [ ] Acceptance: `basic/array/text/test-atof` and `test-atoi` still refuse, at `read_lines` and `delim` (B3) and at the `for` statement (not ported).
+- [x] Unit / Live / Perf: unit tests in `math.rs` and `strings.rs`. Live: `davinci-diff` on the pin reports no differences. Perf: not measured (the pin runs in milliseconds).
 
 #### B6 — reductions: `length sum avg sort HasValue`
 
