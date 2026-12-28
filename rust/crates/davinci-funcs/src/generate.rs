@@ -249,13 +249,13 @@ pub fn create(spec: CreateSpec) -> Result<Var, Refusal> {
     // The product must fit in `size_t`. A zero dimension makes it zero, which is not an overflow.
     if x != 0 && y != 0 && z != 0 && (x > u64::MAX / y || x * y > u64::MAX / z) {
         return Err(Refusal::Error(format!(
-            "create(): dimensions too large: {x}x{y}x{z}"
+            "create(): dimensions too large: {x}x{y}x{z}\n"
         )));
     }
     let dsize = x.wrapping_mul(y).wrapping_mul(z);
     if x == 0 && y == 0 && z == 0 {
         return Err(Refusal::Error(format!(
-            "create(): invalid dimensions: {x}x{y}x{z}"
+            "create(): invalid dimensions: {x}x{y}x{z}\n"
         )));
     }
     let shape = Shape::new(to_usize(x)?, to_usize(y)?, to_usize(z)?);
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(
             create(empty),
             Err(Refusal::Error(
-                "create(): invalid dimensions: 0x0x0".to_owned()
+                "create(): invalid dimensions: 0x0x0\n".to_owned()
             ))
         );
         let zero_side = CreateSpec {

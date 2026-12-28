@@ -465,7 +465,7 @@ impl Interp<'_> {
         };
         let Arg::Var(object) = object else {
             // C: `v == NULL`.
-            return Ok(self.fail("clone: No object specified"));
+            return Ok(self.fail("clone: No object specified\n"));
         };
         Ok(
             match generate::clone(&object, int_arg(&x, 1), int_arg(&y, 1), int_arg(&z, 1)) {
