@@ -4,6 +4,8 @@
 //! The math functions on one scalar: the `ff_dfunc` rows of `c/ff.h` (`exp`, `log`, `sqrt`, the
 //! trig functions and their degree forms, `ceil`, `round`), `isnan` and `isinf` (`ff_dfunci`),
 //! `atan2` (`ff_bop`) and `pow` (`ff_pow`). Every other function is refused.
+//!
+//! Arguments are matched by `parse_args` (`c/newfunc.c`), which also takes `name=value` keywords.
 
 use davinci_core::{Format, Var};
 use davinci_funcs::math::{self, Cast, Number};
@@ -11,20 +13,28 @@ use davinci_funcs::{strings, system};
 
 use super::real;
 use super::{Eval, Interp, Quit, Value, int_scalar, int_var};
-use crate::ast::Expr;
+use crate::ast::CallArg;
 
-/// A parameter of a builtin, as C's `parse_args` sees it.
+/// A parameter of a builtin, as C's alist names it. The name is what a keyword matches and what
+/// an error message prints.
 #[derive(Clone, Copy)]
 enum Param {
     /// `ID_STRING`.
-    Str,
+    Str(&'static str),
     /// `INT`. Only `syscall`'s `maxlinecount` takes one.
-    Int,
-    /// `ID_VAL`: a numeric value, named as C's alist names it for the error text. A string or a text
-    /// is refused with "expected VAL".
+    Int(&'static str),
+    /// `ID_VAL`: a numeric value. A string or a text is refused with "expected VAL".
     Val(&'static str),
     /// `ID_UNK`: any value. The function checks its type.
-    Any,
+    Any(&'static str),
+}
+
+impl Param {
+    fn name(self) -> &'static str {
+        match self {
+            Param::Str(name) | Param::Int(name) | Param::Val(name) | Param::Any(name) => name,
+        }
+    }
 }
 
 /// An argument after `parse_args`. `Missing` is a parameter with no value: C passes NULL for it,
@@ -37,7 +47,7 @@ enum Arg {
 }
 
 impl Interp {
-    pub(super) fn call(&mut self, name: &str, args: &[Expr]) -> Eval {
+    pub(super) fn call(&mut self, name: &str, args: &[CallArg]) -> Eval {
         match name {
             "exit" => self.exit_call(args),
             "system" => self.system_call(name, args),
@@ -60,61 +70,110 @@ impl Interp {
         }
     }
 
-    fn exit_call(&mut self, args: &[Expr]) -> Eval {
-        match args {
-            [] => Err(Quit(0)),
-            [arg] => match self.eval_now(arg)? {
-                Value::Set(var) => match int_scalar(&var) {
-                    // C `quit(extract_int(obj, 0))`: the value is truncated to int.
-                    Some((_, code)) => Err(Quit(code as i32)),
-                    None => Ok(self.not_ported("exit with a non-integer status")),
-                },
-                // C passes NULL to `ff_exit`, which quits with 0.
-                Value::Failed => Err(Quit(0)),
-                Value::Name(_) => Ok(self.not_ported("exit with an unset variable")),
+    fn exit_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args("exit", args, &[Param::Val("object")])? else {
+            return Ok(Value::Failed);
+        };
+        match parsed.as_slice() {
+            [Arg::Var(var)] => match int_scalar(var) {
+                // C `quit(extract_int(obj, 0))`: the value is truncated to int.
+                Some((_, code)) => Err(Quit(code as i32)),
+                None => Ok(self.not_ported("exit with a non-integer status")),
             },
-            _ => Ok(self.not_ported("exit with more than one argument")),
+            // C passes NULL to `ff_exit`, which quits with 0. That is also what no argument gives.
+            _ => Err(Quit(0)),
         }
     }
 
-    /// C `parse_args` (`c/newfunc.c`): evaluates the arguments in order and fills the parameters in
-    /// order. A NULL argument, one that gave no value, takes no parameter, so the next argument fills
-    /// its place. The first problem is printed and the call stops, so `None` means the function
-    /// returns NULL.
+    /// The parameter a keyword names (C `parse_args`). A keyword matches a parameter whose name
+    /// starts with it, ignoring ASCII case. One match gives its index. No match or more than one
+    /// prints the error and gives `None`, and the call stops.
+    fn keyword_param(&mut self, name: &str, key: &str, params: &[Param]) -> Option<usize> {
+        let matches: Vec<usize> = params
+            .iter()
+            .enumerate()
+            .filter(|(_, param)| {
+                param
+                    .name()
+                    .as_bytes()
+                    .get(..key.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(key.as_bytes()))
+            })
+            .map(|(j, _)| j)
+            .collect();
+        match matches.as_slice() {
+            [j] => Some(*j),
+            [] => {
+                self.fail(format!(
+                    "Unknown keyword to function: {name}(... {key}= ...)"
+                ));
+                None
+            }
+            _ => {
+                let mut message = format!(
+                    "error: Non-unique keyword match: {name}(...{key}=...)\nPossible matches:\n"
+                );
+                for j in matches {
+                    message.push_str(&format!("\t{}\n", params[j].name()));
+                }
+                self.fail(message);
+                None
+            }
+        }
+    }
+
+    /// C `parse_args` (`c/newfunc.c`): evaluates the arguments in order and fills the parameters.
+    /// A positional argument fills the first parameter no argument has set. A keyword fills the
+    /// parameter it names, even one already set. A NULL positional argument takes no parameter, so
+    /// the next argument fills its place. The first problem is printed and the call stops, so
+    /// `None` means the function returns NULL.
     fn parse_args(
         &mut self,
         name: &str,
-        args: &[Expr],
+        args: &[CallArg],
         params: &[Param],
     ) -> Result<Option<Vec<Arg>>, Quit> {
-        let mut out: Vec<Arg> = Vec::with_capacity(params.len());
-        for arg in args {
-            let value = match self.eval_now(arg)? {
-                Value::Failed => continue,
+        let mut slots: Vec<Option<Arg>> = params.iter().map(|_| None).collect();
+        for call_arg in args {
+            let value = match self.eval_now(&call_arg.value)? {
+                // C: `if (v == NULL) continue;`. A keyword is resolved first, below.
+                Value::Failed if call_arg.name.is_none() => continue,
                 value => value,
             };
-            let Some(param) = params.get(out.len()).copied() else {
-                self.fail(format!("Too many arguments to function: {name}()"));
-                return Ok(None);
+            let j = match &call_arg.name {
+                Some(key) => match self.keyword_param(name, key, params) {
+                    Some(j) => j,
+                    None => return Ok(None),
+                },
+                None => match slots.iter().position(Option::is_none) {
+                    Some(j) => j,
+                    None => {
+                        self.fail(format!("Too many arguments to function: {name}()"));
+                        return Ok(None);
+                    }
+                },
             };
-            let parsed = match (value, param) {
-                // Skipped above: a NULL argument takes no parameter.
-                (Value::Failed, _) => Arg::Missing,
+            let parsed = match (value, params[j]) {
+                // A keyword whose value is NULL: C `"Illegal argument to function %s()\n"`.
+                (Value::Failed, _) => {
+                    self.fail(format!("Illegal argument to function {name}()\n"));
+                    return Ok(None);
+                }
                 (Value::Name(var), _) => {
                     self.fail(format!("{name}: Variable not found: {var}"));
                     return Ok(None);
                 }
-                (Value::Set(Var::Str(bytes)), Param::Str) => Arg::Str(bytes),
-                (Value::Set(var), Param::Int) => match int_scalar(&var) {
+                (Value::Set(Var::Str(bytes)), Param::Str(_)) => Arg::Str(bytes),
+                (Value::Set(var), Param::Int(key)) => match int_scalar(&var) {
                     Some((_, value)) => Arg::Int(value),
                     None => {
                         self.fail(format!(
-                            "Illegal argument {name}(...maxlinecount=...), expected INT"
+                            "Illegal argument {name}(...{key}=...), expected INT"
                         ));
                         return Ok(None);
                     }
                 },
-                (Value::Set(_), Param::Str) => {
+                (Value::Set(_), Param::Str(_)) => {
                     self.fail(format!(
                         "Illegal argument to function {name}(), expected STRING"
                     ));
@@ -129,19 +188,21 @@ impl Interp {
                     }
                     _ => Arg::Var(var),
                 },
-                (Value::Set(var), Param::Any) => Arg::Var(var),
+                (Value::Set(var), Param::Any(_)) => Arg::Var(var),
             };
-            out.push(parsed);
+            slots[j] = Some(parsed);
         }
-        while out.len() < params.len() {
-            out.push(Arg::Missing);
-        }
-        Ok(Some(out))
+        Ok(Some(
+            slots
+                .into_iter()
+                .map(|slot| slot.unwrap_or(Arg::Missing))
+                .collect(),
+        ))
     }
 
     /// C `ff_system`: the command's wait status, as an int.
-    fn system_call(&mut self, name: &str, args: &[Expr]) -> Eval {
-        let Some(parsed) = self.parse_args(name, args, &[Param::Str])? else {
+    fn system_call(&mut self, name: &str, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(name, args, &[Param::Str("command")])? else {
             return Ok(Value::Failed);
         };
         match parsed.as_slice() {
@@ -154,8 +215,13 @@ impl Interp {
     }
 
     /// C `ff_syscall`: the lines of the command's output, or NULL when there are none.
-    fn syscall_call(&mut self, name: &str, args: &[Expr]) -> Eval {
-        let Some(parsed) = self.parse_args(name, args, &[Param::Str, Param::Int])? else {
+    fn syscall_call(&mut self, name: &str, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(
+            name,
+            args,
+            &[Param::Str("command"), Param::Int("maxlinecount")],
+        )?
+        else {
             return Ok(Value::Failed);
         };
         let (command, max_line) = match parsed.as_slice() {
@@ -179,8 +245,10 @@ impl Interp {
     }
 
     /// C `ff_putenv`: sets the variable, and returns NULL.
-    fn putenv_call(&mut self, name: &str, args: &[Expr]) -> Eval {
-        let Some(parsed) = self.parse_args(name, args, &[Param::Str, Param::Str])? else {
+    fn putenv_call(&mut self, name: &str, args: &[CallArg]) -> Eval {
+        let Some(parsed) =
+            self.parse_args(name, args, &[Param::Str("name"), Param::Str("value")])?
+        else {
             return Ok(Value::Failed);
         };
         match parsed.as_slice() {
@@ -195,7 +263,7 @@ impl Interp {
 
     /// C `ff_conv`: one numeric element converted to `to`. An array of more elements is an array in
     /// C, and it is refused here.
-    fn conversion_call(&mut self, name: &str, to: Cast, args: &[Expr]) -> Eval {
+    fn conversion_call(&mut self, name: &str, to: Cast, args: &[CallArg]) -> Eval {
         let Some(parsed) = self.parse_args(name, args, &[Param::Val("object")])? else {
             return Ok(Value::Failed);
         };
@@ -213,7 +281,7 @@ impl Interp {
     /// C `ff_dfunc`: one function of one number, computed in double. The result is a float for an
     /// int, float or byte input and a double for a long or a double. An array of more than one
     /// element is an array in C; it is refused here.
-    fn dfunc_call(&mut self, name: &str, f: fn(f64) -> f64, args: &[Expr]) -> Eval {
+    fn dfunc_call(&mut self, name: &str, f: fn(f64) -> f64, args: &[CallArg]) -> Eval {
         let Some(parsed) = self.parse_args(name, args, &[Param::Val("object")])? else {
             return Ok(Value::Failed);
         };
@@ -232,7 +300,7 @@ impl Interp {
     }
 
     /// C `ff_dfunci`: `isnan` or `isinf` of one number, an int.
-    fn predicate_call(&mut self, name: &str, f: fn(f64) -> i32, args: &[Expr]) -> Eval {
+    fn predicate_call(&mut self, name: &str, f: fn(f64) -> i32, args: &[CallArg]) -> Eval {
         let Some(parsed) = self.parse_args(name, args, &[Param::Val("object")])? else {
             return Ok(Value::Failed);
         };
@@ -250,7 +318,7 @@ impl Interp {
     }
 
     /// C `ff_bop` with `atan2`: `atan2(y, x)` of two numbers, as a double.
-    fn atan2_call(&mut self, name: &str, args: &[Expr]) -> Eval {
+    fn atan2_call(&mut self, name: &str, args: &[CallArg]) -> Eval {
         let Some(parsed) =
             self.parse_args(name, args, &[Param::Val("object"), Param::Val("object")])?
         else {
@@ -269,7 +337,7 @@ impl Interp {
     }
 
     /// C `ff_pow`: `pp_math(ob1, ID_POW, ob2)`, which is `^`.
-    fn pow_call(&mut self, name: &str, args: &[Expr]) -> Eval {
+    fn pow_call(&mut self, name: &str, args: &[CallArg]) -> Eval {
         let Some(parsed) = self.parse_args(name, args, &[Param::Val("ob1"), Param::Val("ob2")])?
         else {
             return Ok(Value::Failed);
@@ -287,8 +355,8 @@ impl Interp {
     /// C `ff_atoi` and `ff_atof`: `strtod` of a string, or of a one-line text, as the cast the name
     /// gives: `atoi` int, `atol` long, `atof` float, `atod` double. A text of more lines is an
     /// array in C, and it is refused here.
-    fn ascii_call(&mut self, name: &str, args: &[Expr]) -> Eval {
-        let Some(parsed) = self.parse_args(name, args, &[Param::Any])? else {
+    fn ascii_call(&mut self, name: &str, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(name, args, &[Param::Any("object")])? else {
             return Ok(Value::Failed);
         };
         let var = match parsed.as_slice() {
@@ -335,5 +403,63 @@ fn scalar(var: &Var) -> Option<(Format, Number)> {
     match int_scalar(var) {
         Some((format, value)) => Some((format, Number::Integer(value))),
         None => real::real_scalar(var).map(|(format, value)| (format, Number::Real(value))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::{Expr, Stmt};
+    use crate::lexer::lex;
+    use crate::parser::Parser;
+
+    fn run_line(interp: &mut Interp, line: &str) -> Option<Var> {
+        let toks = lex(line.as_bytes());
+        let stmt = Parser::new(&toks).statement().expect("parses");
+        interp.stmt(&stmt).ok().flatten()
+    }
+
+    #[test]
+    fn keywords_and_positional_arguments_parse_in_order() {
+        let toks = lex(b"exp(obj=0, 1);");
+        let Stmt::Expr(Expr::Call { name, args }) = Parser::new(&toks).statement().unwrap() else {
+            panic!("not a call statement");
+        };
+        assert_eq!(name, "exp");
+        assert_eq!(args[0].name.as_deref(), Some("obj"));
+        assert_eq!(args[1].name, None);
+    }
+
+    #[test]
+    fn a_keyword_matches_a_prefix_and_overwrites_the_parameter() {
+        let mut i = Interp::new();
+        // `ob2=3` sets ob2, and the positional 2 then fills ob1.
+        assert_eq!(
+            run_line(&mut i, "pow(ob2=3, 2);"),
+            Some(int_var(Format::Int, 8))
+        );
+        // The second `ob2` overwrites the first.
+        assert_eq!(
+            run_line(&mut i, "pow(OB1=2, ob2=3, ob2=4);"),
+            Some(int_var(Format::Int, 16))
+        );
+    }
+
+    #[test]
+    fn keyword_errors_print_and_stop_the_call() {
+        let mut i = Interp::new();
+        assert_eq!(run_line(&mut i, "exp(x=0);"), None);
+        assert_eq!(i.messages, ["Unknown keyword to function: exp(... x= ...)"]);
+
+        i.messages.clear();
+        assert_eq!(run_line(&mut i, "pow(ob=2, ob2=3);"), None);
+        assert_eq!(
+            i.messages,
+            ["error: Non-unique keyword match: pow(...ob=...)\nPossible matches:\n\tob1\n\tob2\n"]
+        );
+
+        i.messages.clear();
+        assert_eq!(run_line(&mut i, "exp(0, 1);"), None);
+        assert_eq!(i.messages, ["Too many arguments to function: exp()"]);
     }
 }

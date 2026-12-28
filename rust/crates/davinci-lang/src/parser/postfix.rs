@@ -4,11 +4,11 @@
 //! To port from: `c/parser.y` (`postfix`, `primary`, `ID_CONSTRUCT`, `args`).
 
 use super::{ParseError, Parser, Result};
-use crate::ast::Expr;
+use crate::ast::{CallArg, Expr};
 use crate::lexer::Tok;
 
 impl<'a> Parser<'a> {
-    /// Calls on a name. Indexing, members, keyword arguments and help are not ported.
+    /// Calls on a name. Indexing, members and help are not ported.
     pub(super) fn postfix(&mut self) -> Result<Expr> {
         let expr = self.primary()?;
         match (self.peek(), expr) {
@@ -24,21 +24,34 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Arguments after `(`, through `)`. C `args` takes `concat`, so `=` is not allowed here.
-    fn args(&mut self) -> Result<Vec<Expr>> {
+    /// Arguments after `(`, through `)`. A positional argument is a `concat`. A keyword argument is
+    /// `id '=' expr` (C `arg`), so its value may be an assignment.
+    fn args(&mut self) -> Result<Vec<CallArg>> {
         let mut args = Vec::new();
         if *self.peek() == Tok::Punct(b')') {
             self.bump();
             return Ok(args);
         }
         loop {
-            if matches!(self.peek(), Tok::Ident(_)) && *self.peek_second() == Tok::Punct(b'=') {
-                return Err(ParseError::NotPorted("keyword argument".into()));
+            let keyword = match (self.peek(), self.peek_second()) {
+                (Tok::Ident(name), Tok::Punct(b'=')) => Some(name.clone()),
+                _ => None,
+            };
+            if let Some(name) = keyword {
+                self.bump();
+                self.bump();
+                let value = self.expr()?;
+                args.push(CallArg {
+                    name: Some(name),
+                    value,
+                });
+            } else {
+                if *self.peek() == Tok::Punct(b'?') {
+                    return Err(ParseError::NotPorted("help call".into()));
+                }
+                let value = self.concat()?;
+                args.push(CallArg { name: None, value });
             }
-            if *self.peek() == Tok::Punct(b'?') {
-                return Err(ParseError::NotPorted("help call".into()));
-            }
-            args.push(self.concat()?);
             match self.peek() {
                 Tok::Punct(b',') => self.bump(),
                 Tok::Punct(b')') => {

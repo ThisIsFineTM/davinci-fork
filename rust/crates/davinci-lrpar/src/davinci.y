@@ -248,7 +248,7 @@ rhs_postfix_expr
 
 %%
 
-use davinci_lang::ast::{BinOp, Expr, Stmt};
+use davinci_lang::ast::{BinOp, CallArg, Expr, Stmt};
 
 /// A parse-tree value. Every rule of the grammar returns one of these.
 pub enum Node {
@@ -350,7 +350,14 @@ fn call(target: Node, args: Node) -> Node {
         _ => Err("syntax".to_string()),
     };
     Node::Expr(match e(target) {
-        Ok(Expr::Name(name)) => args.map(|args| Expr::Call { name, args }),
+        Ok(Expr::Name(name)) => args.map(|args| Expr::Call {
+            name,
+            // This grammar takes positional arguments only, as before `CallArg` (W10).
+            args: args
+                .into_iter()
+                .map(|value| CallArg { name: None, value })
+                .collect(),
+        }),
         Ok(_) => Err("call of a non-name".to_string()),
         Err(what) => Err(what),
     })

@@ -439,11 +439,12 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W10 — keyword arguments in calls
 
-- [ ] Depends: W9. Files: `ast.rs` (`Expr::Call` gains named arguments), `parser/postfix.rs`, `eval/call.rs`.
-- [ ] Change: `name=value` in a call, as C's `ID_KWARG`.
-- [ ] Acceptance (after B7): the 56 scripts that contain a keyword argument; list in the tally. Start with
-  `basic/array/math-op/test-add`, `test-sub`, `test-mul`, `test-div`, `test-mod`, `test-pow`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W9. Files: `ast.rs` (`CallArg`, `Expr::Call` takes `Vec<CallArg>`), `parser/postfix.rs`, `eval/call.rs`, `davinci-lrpar/src/davinci.y` (one caller line: positional args wrapped as `CallArg`). PR: [#54](https://github.com/ThisIsFineTM/davinci-fork/pull/54).
+- [x] Change: `name=value` in a call. C has no `ID_KWARG`: the grammar is `arg: id '=' expr` (`c/parser.y`) → `ID_ARG` → `pp_keyword_to_arg` (`c/p.c`) → `ID_KEYWORD`, matched in `parse_args` (`c/newfunc.c`). Matching: case-insensitive prefix of the alist name; 0 matches or >1 print an error; a keyword overwrites its parameter; a positional fills the first unset one.
+- [x] Pin: `dv_tests/basic/keyword-arg/test-keyword-args` (bdb49b2). C rc 0; Rust rc 125 before the port, rc 0 after.
+- [ ] Acceptance (after B7 and B2): the keyword scripts stop at the next blocker, not at the keyword. On the port: `basic/array/math-op/test-add`, `-sub`, `-mul`, `-div`, `-mod`, `-pow` → `not ported: function create` (B7). `pca/test-corr`, `pca/test-covar` → `not ported: function source` (B2, before B7).
+- [x] Unit / Live: unit tests in `eval/call.rs` (3); parity probes 68 of 73 match C exactly (stdout, stderr, rc); the other 5 print a `syscall` text result and stop at `not ported: printing arrays` (W21). No regressions in 174 `dv_tests` `test-*` scripts against `origin/davinci-rs`. Perf: not measured (no timed script).
+- [ ] Found, not fixed (C bug, for main): `read_text` of a missing file returns garbage, and `string()` of that value segfaults. Repro: `a = read_text("no_such_w10")` then `string(a)` → rc 139 (C). The sweep hit it in `basic/misc-func/test-read-text-getline` when run from the `dv_tests` root.
 
 #### W11 — compound statement `{ }`
 
