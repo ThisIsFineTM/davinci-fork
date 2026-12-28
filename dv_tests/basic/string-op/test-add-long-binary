@@ -1,0 +1,6 @@
+c=long(7)
+r=c+"x"
+if(r!="7x") exit(1)
+s="x"+c
+if(s=="x7") exit(0)
+exit(1)
