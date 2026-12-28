@@ -46,6 +46,20 @@ impl Interp {
                 self.run_while(cond, body)?;
                 Ok(None)
             }
+            // C's statement list checks `broken` before it runs a `for`, and skips the whole loop, init
+            // included, when a `break` or `continue` is pending. A `while` is not skipped: it clears
+            // `broken` before its first pass.
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                if self.broken == 0 {
+                    self.run_for(init.as_ref(), cond.as_ref(), step.as_ref(), body)?;
+                }
+                Ok(None)
+            }
             // C sets `broken` to the loop depth: the innermost loop (depth equal to it) exits. At top
             // level the depth is zero, so `break` does nothing there.
             Stmt::Break => {
@@ -101,20 +115,7 @@ impl Interp {
 
     fn while_passes(&mut self, cond: &Expr, body: &Stmt) -> Result<(), Quit> {
         loop {
-            let truth = match self.eval_now(cond)? {
-                Value::Set(var) => match truth(&var) {
-                    Some(truth) => truth,
-                    None => {
-                        self.not_ported("while on a non-scalar value");
-                        return Ok(());
-                    }
-                },
-                // C's `is_zero` on an unset name is false, so the body runs. No message is printed.
-                Value::Name(_) => true,
-                // C's `is_zero(NULL)` is true: a failed condition ends the loop.
-                Value::Failed => false,
-            };
-            if !truth {
+            if self.cond_holds(cond, "while")? != Some(true) {
                 return Ok(());
             }
             self.broken = 0;
@@ -123,6 +124,68 @@ impl Interp {
                 return Ok(());
             }
         }
+    }
+
+    /// `for (init; cond; step) body` (C `ID_LIST` and `ID_WHILE`). `init` runs once and its value is
+    /// dropped; the loop then runs as `while` does, with `step` run after each body that did not
+    /// `break`. A missing `cond` never ends the loop, so only a `break` or a refusal does.
+    fn run_for(
+        &mut self,
+        init: Option<&Expr>,
+        cond: Option<&Expr>,
+        step: Option<&Expr>,
+        body: &Stmt,
+    ) -> Result<(), Quit> {
+        if let Some(init) = init {
+            self.eval_now(init)?;
+        }
+        self.loop_depth += 1;
+        let result = self.for_passes(cond, step, body);
+        self.loop_depth -= 1;
+        self.broken = 0;
+        result
+    }
+
+    fn for_passes(
+        &mut self,
+        cond: Option<&Expr>,
+        step: Option<&Expr>,
+        body: &Stmt,
+    ) -> Result<(), Quit> {
+        loop {
+            if let Some(cond) = cond
+                && self.cond_holds(cond, "for")? != Some(true)
+            {
+                return Ok(());
+            }
+            self.broken = 0;
+            self.stmt_value(body)?;
+            if self.broken != 0 && self.broken <= self.loop_depth {
+                return Ok(());
+            }
+            // The step also runs after a `continue`, which leaves `broken` one past the depth.
+            if let Some(step) = step {
+                self.eval_now(step)?;
+            }
+        }
+    }
+
+    /// Tests a loop condition as C's `is_zero` does, and returns whether the body runs. `None` after a
+    /// refusal, for a value C tests element by element (an array), which ends the loop.
+    fn cond_holds(&mut self, cond: &Expr, keyword: &str) -> Result<Option<bool>, Quit> {
+        Ok(match self.eval_now(cond)? {
+            Value::Set(var) => match truth(&var) {
+                Some(truth) => Some(truth),
+                None => {
+                    self.not_ported(&format!("{keyword} on a non-scalar value"));
+                    None
+                }
+            },
+            // C's `is_zero` on an unset name is false, so the body runs. No message is printed.
+            Value::Name(_) => Some(true),
+            // C's `is_zero(NULL)` is true: a failed condition ends the loop.
+            Value::Failed => Some(false),
+        })
     }
 }
 
@@ -237,6 +300,51 @@ mod tests {
         let mut i = Interp::new();
         run_program(&mut i, "c=0\nwhile(\"text\"){\n c=c+1\n break\n}\n");
         assert_eq!(value_of(&i, "c"), Some(int_var(Format::Int, 1)));
+    }
+
+    #[test]
+    fn a_for_runs_its_step_after_a_continue_but_not_after_a_break() {
+        let mut i = Interp::new();
+        run_program(
+            &mut i,
+            "c=0\nfor(i=0;i<5;i++){\n if (i==2) continue\n c=c+1\n}\n",
+        );
+        assert_eq!(value_of(&i, "c"), Some(int_var(Format::Int, 4)));
+        assert_eq!(value_of(&i, "i"), Some(int_var(Format::Int, 5)));
+
+        let mut i = Interp::new();
+        run_program(&mut i, "c=0\nfor(i=0;i<5;i++){\n c++\n break\n}\n");
+        assert_eq!(value_of(&i, "c"), Some(int_var(Format::Int, 1)));
+        assert_eq!(value_of(&i, "i"), Some(int_var(Format::Int, 0)));
+        assert_eq!(i.loop_depth, 0);
+        assert_eq!(i.broken, 0);
+    }
+
+    #[test]
+    fn a_for_without_a_condition_loops_until_a_break() {
+        let mut i = Interp::new();
+        run_program(&mut i, "i=0\nfor(;;){\n i++\n if (i==4) break\n}\n");
+        assert_eq!(value_of(&i, "i"), Some(int_var(Format::Int, 4)));
+    }
+
+    #[test]
+    fn a_for_failed_condition_ends_it_before_the_body() {
+        let mut i = Interp::new();
+        run_program(&mut i, "c=0\nfor(i=0;zz<3;i++){\n c++\n}\n");
+        assert_eq!(value_of(&i, "c"), Some(int_var(Format::Int, 0)));
+        assert_eq!(i.messages, ["error: Variable not found: zz"]);
+    }
+
+    #[test]
+    fn a_for_value_is_dropped_and_a_pending_jump_skips_the_whole_loop() {
+        let mut i = Interp::new();
+        assert_eq!(run(&mut i, "for(i=0;i<2;i++) 5\n"), None);
+        assert_eq!(value_of(&i, "i"), Some(int_var(Format::Int, 2)));
+
+        let mut i = Interp::new();
+        run_program(&mut i, "i=7\ncontinue\nfor(i=0;i<3;i++) x=1\n");
+        assert_eq!(value_of(&i, "i"), Some(int_var(Format::Int, 7)));
+        assert_eq!(value_of(&i, "x"), None);
     }
 
     #[test]

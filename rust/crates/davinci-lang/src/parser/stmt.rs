@@ -1,10 +1,11 @@
-//! Statements: separators, `if`, `while`, `break`, `continue`, and the compound statement `{ ... }`.
+//! Statements: separators, `if`, `while`, `for`, `break`, `continue`, and the compound statement
+//! `{ ... }`.
 //!
-//! To port from: `c/parser.y` (`statement`, `if`, `iteration_statement`, `jump_statement`, compound
-//! statement).
+//! To port from: `c/parser.y` (`statement`, `if`, `iteration_statement`, `jump_statement`, `expr_stmt`,
+//! compound statement).
 
 use super::{ParseError, Parser, Result};
-use crate::ast::Stmt;
+use crate::ast::{Expr, Stmt};
 use crate::lexer::Tok;
 
 impl<'a> Parser<'a> {
@@ -17,6 +18,7 @@ impl<'a> Parser<'a> {
             }
             Tok::Keyword("if") => self.if_statement(),
             Tok::Keyword("while") => self.while_statement(),
+            Tok::Keyword("for") => self.for_statement(),
             Tok::Keyword("break") => self.jump(Stmt::Break),
             Tok::Keyword("continue") => self.jump(Stmt::Continue),
             Tok::Keyword("else") => Err(self.syntax()),
@@ -115,8 +117,8 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The body of an `if` or `else`. A body may end at the end of input with no newline. C then
-    /// runs the `if` as if the input had one, and a plain statement at the end is still dropped.
+    /// The body of an `if`, `else` or `for`. A body may end at the end of input with no newline. C then
+    /// runs the statement as if the input had one, and a plain statement at the end is still dropped.
     fn if_body(&mut self) -> Result<Stmt> {
         let outer = std::mem::replace(&mut self.in_if_body, true);
         let body = self.statement();
@@ -134,6 +136,39 @@ impl<'a> Parser<'a> {
         self.expect(b')')?;
         let body = Box::new(self.statement()?);
         Ok(Stmt::While { cond, body })
+    }
+
+    /// `for (init; cond; step) body` (C `iteration_statement`). `init` and `cond` are `expr_stmt`s, and
+    /// `step` is a bare expression that the header may leave out. The body is read as an if body, so
+    /// the input may end right after it, as C reads it.
+    fn for_statement(&mut self) -> Result<Stmt> {
+        self.bump();
+        self.expect(b'(')?;
+        let init = self.expr_stmt()?;
+        let cond = self.expr_stmt()?;
+        let step = match self.peek() {
+            Tok::Punct(b')') => None,
+            _ => Some(self.expr()?),
+        };
+        self.expect(b')')?;
+        let body = Box::new(self.if_body()?);
+        Ok(Stmt::For {
+            init,
+            cond,
+            step,
+            body,
+        })
+    }
+
+    /// C `expr_stmt`: a separator alone (no expression), or an expression and the separator after it.
+    fn expr_stmt(&mut self) -> Result<Option<Expr>> {
+        if matches!(self.peek(), Tok::Newline | Tok::Punct(b';')) {
+            self.separator()?;
+            return Ok(None);
+        }
+        let expr = self.expr()?;
+        self.separator()?;
+        Ok(Some(expr))
     }
 
     /// `break` or `continue`, with the separator that ends it (C `jump_statement`).
@@ -213,6 +248,87 @@ mod tests {
             panic!("not a while");
         };
         assert!(matches!(*body, Stmt::Block(_)));
+    }
+
+    #[test]
+    fn for_reads_its_three_parts_and_its_body() {
+        let toks = lex(b"for(i=0;i<3;i++) c++\n");
+        let Ok(Stmt::For {
+            init,
+            cond,
+            step,
+            body,
+        }) = Parser::new(&toks).statement()
+        else {
+            panic!("not a for");
+        };
+        assert!(matches!(init, Some(Expr::Assign { .. })));
+        assert!(matches!(cond, Some(Expr::Binary { .. })));
+        assert!(matches!(step, Some(Expr::Update { .. })));
+        assert!(matches!(*body, Stmt::Expr(Expr::Update { .. })));
+    }
+
+    #[test]
+    fn for_parts_may_be_left_out() {
+        let toks = lex(b"for(;;) break\n");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Ok(Stmt::For {
+                init: None,
+                cond: None,
+                step: None,
+                ..
+            })
+        ));
+        let toks = lex(b"for(i=0;i<2;) {\n i++\n}\n");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Ok(Stmt::For {
+                init: Some(_),
+                cond: Some(_),
+                step: None,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn for_body_on_the_next_line_is_empty() {
+        let toks = lex(b"for(i=0;i<2;i++)\n i++\n");
+        let mut parser = Parser::new(&toks);
+        let Ok(Stmt::For { body, .. }) = parser.statement() else {
+            panic!("not a for");
+        };
+        assert_eq!(*body, Stmt::Empty);
+        assert!(matches!(parser.statement(), Ok(Stmt::Expr(_))));
+    }
+
+    #[test]
+    fn for_header_needs_its_separators_and_parens() {
+        let cases: [&[u8]; 3] = [
+            b"for(i=0 i<3;i++) c\n",
+            b"for(i=0;i<3;i++;) c\n",
+            b"for i=0;i<3;i++ c\n",
+        ];
+        for src in cases {
+            let toks = lex(src);
+            assert!(
+                matches!(
+                    Parser::new(&toks).statement(),
+                    Err(ParseError::Syntax { .. })
+                ),
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn for_body_may_end_at_the_end_of_input() {
+        let toks = lex(b"for(i=0;i<2;i++) c");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Ok(Stmt::For { .. })
+        ));
     }
 
     #[test]
