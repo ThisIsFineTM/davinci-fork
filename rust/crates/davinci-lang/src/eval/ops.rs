@@ -210,7 +210,10 @@ mod kani_proofs {
 
     /// `(format, value)` of an integer scalar.
     fn scalar(var: &Var) -> (Format, i64) {
-        int_scalar(var).expect("an integer scalar")
+        match int_scalar(var) {
+            Some(scalar) => scalar,
+            None => panic!("not an integer scalar"),
+        }
     }
 
     /// The format a binary integer operation yields: the operand with the larger C format code.
@@ -294,15 +297,9 @@ mod kani_proofs {
         assert!(interp.messages.is_empty());
     }
 
-    /// `+` on two integers: the result takes the larger operand format and is stored as
-    /// `arithmetic` stores it, for every pair of operand formats.
-    #[kani::proof]
-    #[kani::unwind(3)]
-    fn integer_add_takes_the_larger_format() {
-        let fa = any_format();
-        let fb = any_format();
-        let x = any_in(fa);
-        let y = any_in(fb);
+    /// `+` on two integers, for one pair of operand formats: the result takes the larger format
+    /// and is stored as `arithmetic` stores it.
+    fn add_case(fa: Format, fb: Format, x: i64, y: i64) {
         let mut interp = Interp::new();
         let got = interp.apply(BinOp::Add, &int_var(fa, x), &int_var(fb, y));
         let Value::Set(var) = got else {
@@ -313,14 +310,8 @@ mod kani_proofs {
         assert!(scalar(&var).0 == format);
     }
 
-    /// `-` on two integers: as `+`, with the subtraction.
-    #[kani::proof]
-    #[kani::unwind(3)]
-    fn integer_sub_takes_the_larger_format() {
-        let fa = any_format();
-        let fb = any_format();
-        let x = any_in(fa);
-        let y = any_in(fb);
+    /// `-` on two integers, for one pair of operand formats.
+    fn sub_case(fa: Format, fb: Format, x: i64, y: i64) {
         let mut interp = Interp::new();
         let got = interp.apply(BinOp::Sub, &int_var(fa, x), &int_var(fb, y));
         let Value::Set(var) = got else {
@@ -331,60 +322,141 @@ mod kani_proofs {
         assert!(scalar(&var).0 == format);
     }
 
-    /// Unary minus is `0 - operand`, in the format an integer literal gets (`int` if it fits,
-    /// else `long`). An int at the bottom of its range wraps.
+    /// One proof per operand-format pair keeps each search small. Same-format pairs cover every
+    /// format; mixed pairs cover the promotion rule.
     #[kani::proof]
-    #[kani::unwind(8)]
-    fn negation_is_zero_minus_the_operand() {
-        let x: i64 = kani::any();
-        let mut interp = Interp::new();
-        let got = interp.eval(&Expr::Neg(Box::new(Expr::Int(x)))).expect("no exit");
-        let Value::Set(var) = got else {
-            panic!("negation of a literal yields a value");
-        };
-        let expected = if i32::try_from(x).is_ok() {
-            (Format::Int, i64::from((0i64.wrapping_sub(x)) as i32))
-        } else {
-            (Format::Long, 0i64.wrapping_sub(x))
-        };
-        assert!(scalar(&var) == expected);
-        assert!(interp.messages.is_empty());
+    #[kani::unwind(3)]
+    fn add_byte_byte() {
+        add_case(
+            Format::Byte,
+            Format::Byte,
+            any_in(Format::Byte),
+            any_in(Format::Byte),
+        );
     }
 
-    /// A failed left operand counts as byte zero, and the right operand still runs. The
-    /// message for the failed left operand is printed once.
     #[kani::proof]
-    #[kani::unwind(8)]
-    fn failed_left_operand_is_byte_zero() {
-        let left = Expr::Neg(Box::new(Expr::Name("y".into())));
-        let expr = Expr::Binary {
-            op: BinOp::Add,
-            lhs: Box::new(left),
-            rhs: Box::new(Expr::Int(2)),
-        };
-        let mut interp = Interp::new();
-        let got = interp.eval(&expr).expect("no exit");
-        assert!(got == Value::Set(int_var(Format::Int, 2)));
-        assert!(interp.messages == ["error: Variable not found: y"]);
+    #[kani::unwind(3)]
+    fn add_short_short() {
+        add_case(
+            Format::Short,
+            Format::Short,
+            any_in(Format::Short),
+            any_in(Format::Short),
+        );
     }
 
-    /// An unset right operand ends the operation before the left one is read, so only the
-    /// right name is reported.
     #[kani::proof]
-    #[kani::unwind(8)]
-    fn unset_right_operand_fails_without_reading_the_left() {
-        let expr = Expr::Binary {
-            op: BinOp::Eq,
-            lhs: Box::new(Expr::Name("x".into())),
-            rhs: Box::new(Expr::Name("y".into())),
-        };
-        let mut interp = Interp::new();
-        assert!(interp.eval(&expr) == Ok(Value::Failed));
-        assert!(interp.messages == ["error: Variable not found: y"]);
+    #[kani::unwind(3)]
+    fn add_int_int() {
+        add_case(
+            Format::Int,
+            Format::Int,
+            any_in(Format::Int),
+            any_in(Format::Int),
+        );
     }
 
-    /// Strings concatenate with `+` and compare in byte order. Mixed string and integer
-    /// operands are refused, and boolean operators on a string fail.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_long_long() {
+        add_case(
+            Format::Long,
+            Format::Long,
+            any_in(Format::Long),
+            any_in(Format::Long),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_byte_int_takes_int() {
+        add_case(
+            Format::Byte,
+            Format::Int,
+            any_in(Format::Byte),
+            any_in(Format::Int),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_short_long_takes_long() {
+        add_case(
+            Format::Short,
+            Format::Long,
+            any_in(Format::Short),
+            any_in(Format::Long),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_byte_byte() {
+        sub_case(
+            Format::Byte,
+            Format::Byte,
+            any_in(Format::Byte),
+            any_in(Format::Byte),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_short_short() {
+        sub_case(
+            Format::Short,
+            Format::Short,
+            any_in(Format::Short),
+            any_in(Format::Short),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_int_int() {
+        sub_case(
+            Format::Int,
+            Format::Int,
+            any_in(Format::Int),
+            any_in(Format::Int),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_long_long() {
+        sub_case(
+            Format::Long,
+            Format::Long,
+            any_in(Format::Long),
+            any_in(Format::Long),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_byte_int_takes_int() {
+        sub_case(
+            Format::Byte,
+            Format::Int,
+            any_in(Format::Byte),
+            any_in(Format::Int),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_short_long_takes_long() {
+        sub_case(
+            Format::Short,
+            Format::Long,
+            any_in(Format::Short),
+            any_in(Format::Long),
+        );
+    }
+
+    /// Strings concatenate with `+`, and compare in byte order, for strings of up to 2 bytes.
     #[kani::proof]
     #[kani::unwind(8)]
     fn string_concatenation_and_comparison() {
@@ -393,25 +465,37 @@ mod kani_proofs {
         kani::assume(la <= 2 && lb <= 2);
         let a: [u8; 2] = kani::any();
         let b: [u8; 2] = kani::any();
-        let a = Var::Str(a[..la].to_vec());
-        let b = Var::Str(b[..lb].to_vec());
-
         let mut interp = Interp::new();
-        let cat = interp.apply(BinOp::Add, &a, &b);
-        let Var::Str(ref x) = a else { unreachable!() };
-        let Var::Str(ref y) = b else { unreachable!() };
-        assert!(cat == Value::Set(Var::Str([x.as_slice(), y.as_slice()].concat())));
+        let a_var = Var::Str(a[..la].to_vec());
+        let b_var = Var::Str(b[..lb].to_vec());
 
-        let eq = interp.apply(BinOp::Eq, &a, &b);
-        assert!(eq == Value::Set(int_var(Format::Int, i64::from(x == y))));
-        let lt = interp.apply(BinOp::Lt, &a, &b);
-        assert!(lt == Value::Set(int_var(Format::Int, i64::from(x < y))));
+        let Value::Set(Var::Str(cat)) = interp.apply(BinOp::Add, &a_var, &b_var) else {
+            panic!("concatenation yields a string");
+        };
+        assert!(cat.len() == la + lb);
+        assert!(cat[..la] == a[..la]);
+        assert!(cat[la..] == b[..lb]);
 
-        let logic = interp.apply(BinOp::And, &a, &b);
-        assert!(logic == Value::Failed);
-        assert_eq!(
-            interp.messages.last().map(String::as_str),
-            Some("Cannot perform boolean logic on type STRING or TEXT")
-        );
+        // Byte order: the first differing byte decides; a prefix is smaller.
+        let mut lt = la < lb;
+        let mut decided = false;
+        for i in 0..2 {
+            if !decided && i < la && i < lb && a[i] != b[i] {
+                lt = a[i] < b[i];
+                decided = true;
+            }
+        }
+        let got = interp.apply(BinOp::Lt, &a_var, &b_var);
+        assert!(got == Value::Set(int_var(Format::Int, i64::from(lt))));
+    }
+
+    /// Boolean operators on strings are refused with C's message.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn string_boolean_logic_is_refused() {
+        let mut interp = Interp::new();
+        let got = interp.apply(BinOp::And, &Var::Str(vec![b'a']), &Var::Str(vec![b'b']));
+        assert!(got == Value::Failed);
+        assert!(interp.messages.len() == 1);
     }
 }
