@@ -214,3 +214,43 @@ mod tests {
         assert_eq!(i.stmt(&stmt), Err(Quit(7)));
     }
 }
+
+/// Kani proofs of the integer value helpers. Run with
+/// `cargo kani -p davinci-lang`.
+#[cfg(kani)]
+mod kani_proofs {
+    use davinci_core::Format;
+
+    use super::{int_scalar, int_var};
+
+    /// An integer stored in a format reads back as the value truncated to that format.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn int_var_truncates_to_its_format_byte() {
+        let v: i64 = kani::any();
+        assert!(int_scalar(&int_var(Format::Byte, v)) == Some((Format::Byte, i64::from(v as u8))));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn int_var_truncates_to_its_format_short() {
+        let v: i64 = kani::any();
+        assert!(
+            int_scalar(&int_var(Format::Short, v)) == Some((Format::Short, i64::from(v as i16)))
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn int_var_truncates_to_its_format_int() {
+        let v: i64 = kani::any();
+        assert!(int_scalar(&int_var(Format::Int, v)) == Some((Format::Int, i64::from(v as i32))));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn int_var_keeps_long_values() {
+        let v: i64 = kani::any();
+        assert!(int_scalar(&int_var(Format::Long, v)) == Some((Format::Long, v)));
+    }
+}
