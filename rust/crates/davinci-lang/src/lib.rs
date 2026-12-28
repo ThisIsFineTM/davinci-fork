@@ -8,8 +8,8 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 
 use crate::eval::{Interp, Quit};
-use crate::lexer::lex;
 use crate::lexer::Token;
+use crate::lexer::lex;
 use crate::parser::{ParseError, Parser};
 
 pub mod ast;

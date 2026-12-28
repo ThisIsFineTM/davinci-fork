@@ -443,7 +443,9 @@ fn is_numeric(word: &str) -> bool {
 
 /// C `atoi` on a word that starts with digits: the leading digits, saturated at the largest value.
 fn atoi(word: &str) -> i64 {
-    let digits = word.find(|c: char| !c.is_ascii_digit()).unwrap_or(word.len());
+    let digits = word
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(word.len());
     word[..digits].parse().unwrap_or(i64::MAX)
 }
 
@@ -527,5 +529,105 @@ impl Ufuncs {
     /// Adds a define (C `store_ufunc`).
     pub fn store(&mut self, define: Rc<Define>) {
         self.list.push(define);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::lex;
+
+    /// The header of a define, read from the tokens after its `define` keyword.
+    fn header(src: &str) -> Header {
+        let toks = lex(src.as_bytes());
+        parse_header(&toks[1..])
+    }
+
+    #[test]
+    fn trailing_numbers_are_the_limits() {
+        let h = header("define f(a,b,1,3){ x }");
+        assert_eq!(h.params, ["a", "b"]);
+        assert_eq!((h.min_args, h.max_args), (1, 3));
+        assert!(h.messages.is_empty() && h.body_start.is_some());
+
+        let h = header("define f(a,2){ x }");
+        assert_eq!(h.params, ["a"]);
+        assert_eq!((h.min_args, h.max_args), (2, -1));
+    }
+
+    #[test]
+    fn header_errors_match_the_c_text_and_give_no_body() {
+        let h = header("define f(a,3,1){ x }");
+        assert_eq!(h.messages, ["min_args > max_args.\n"]);
+        assert_eq!(h.body_start, None);
+
+        let h = header("define f(_a){ x }");
+        assert_eq!(h.messages, ["error: Illegal argument name: _a"]);
+        assert_eq!(h.body_start, None);
+
+        let h = header("define f a{ x }");
+        assert_eq!(h.messages, ["error: loading function f, no args."]);
+        assert_eq!((h.min_args, h.max_args), (0, 0));
+
+        let h = header("define f(a-b){ x }");
+        assert_eq!(h.messages, ["error: function f, bad args."]);
+    }
+
+    #[test]
+    fn a_name_that_does_not_start_with_a_letter_is_not_stored() {
+        let h = header("define 9(a){ x }");
+        assert_eq!(
+            h.name_error.as_deref(),
+            Some("error: Function name must begin with a letter: 9")
+        );
+        assert!(header("define (a){ x }").name.is_empty());
+    }
+
+    #[test]
+    fn a_one_line_block_gets_the_line_breaks_c_adds() {
+        let toks = lex(b"{ y=3; z=4; }\n");
+        let body = &toks[..toks.len() - 2];
+        let split = split_body(body);
+        assert_eq!(split[1].tok, Tok::Newline);
+        assert_eq!(split[split.len() - 2].tok, Tok::Newline);
+        assert_eq!(split[split.len() - 1].tok, Tok::Punct(b'}'));
+    }
+
+    #[test]
+    fn a_block_already_on_its_lines_and_an_empty_block_are_left_alone() {
+        let toks = lex(b"{\n y=3\n}\n");
+        let body = &toks[..toks.len() - 1];
+        assert_eq!(split_body(body).len(), body.len());
+
+        let toks = lex(b"{}\n");
+        let body = &toks[..toks.len() - 2];
+        assert_eq!(split_body(body).len(), body.len());
+    }
+
+    #[test]
+    fn the_table_stores_replaces_and_destroys_by_name() {
+        let mut table = Ufuncs::default();
+        let define = |name: &str| {
+            Rc::new(Define {
+                name: name.to_string(),
+                text: Vec::new(),
+                name_error: None,
+                header_messages: Vec::new(),
+                body_messages: Vec::new(),
+                params: Vec::new(),
+                min_args: -1,
+                max_args: -1,
+                body: None,
+                body_refused: None,
+                refused: None,
+            })
+        };
+        table.store(define("f"));
+        table.store(define("g"));
+        assert!(table.locate("f").is_some());
+        assert!(table.destroy("f"));
+        assert!(table.locate("f").is_none());
+        assert!(!table.destroy("f"));
+        assert!(table.locate("g").is_some());
     }
 }

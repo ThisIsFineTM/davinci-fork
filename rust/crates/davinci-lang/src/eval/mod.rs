@@ -67,6 +67,14 @@ pub struct Interp<'w> {
     pub broken: usize,
     /// The user functions defined so far (C `ufunc_list`).
     pub ufuncs: Ufuncs,
+    /// The value of the last `return` in the running function (C `scope->rval`). `None` when it gave
+    /// nothing or there is no `return` yet.
+    pub rval: Option<Value>,
+    /// Set by `return` and read by the statement list and the loops, which then stop (C
+    /// `scope->returned`). It is cleared after every call.
+    pub returned: bool,
+    /// User functions running, outermost first. C segfaults at about 3000 (see `call.rs`).
+    pub call_depth: usize,
     /// Messages C prints to stdout: the parse errors in a function body, printed when it is stored.
     /// The driver writes them out after each statement.
     pub stdout: Vec<String>,
@@ -166,7 +174,7 @@ impl<'w> Interp<'w> {
                 if RESERVED.contains(&name) {
                     return Ok(self.not_ported(&format!("assigning {name}")));
                 }
-                self.scope.put(name, var.clone());
+                self.scope.put(name, Value::Set(var.clone()));
                 Value::Set(var)
             }
             Value::Name(source) => self.fail(format!("Variable not found: {source}")),
@@ -185,10 +193,19 @@ impl<'w> Interp<'w> {
     /// name, and the caller decides what that means.
     fn resolve(&self, value: Value) -> Value {
         match value {
-            Value::Name(name) => match self.scope.get(&name) {
-                Some(var) => Value::Set(var.clone()),
-                None => Value::Name(name),
-            },
+            Value::Name(name) => {
+                let next = match self.scope.get(&name) {
+                    Some(Value::Set(var)) => return Value::Set(var.clone()),
+                    Some(Value::Name(next)) => next.clone(),
+                    _ => return Value::Name(name),
+                };
+                // A parameter bound to a name that was unset where the call was made. C keeps the
+                // name and reads it in the scope of the call, so it is looked up here, once.
+                match self.scope.get(&next) {
+                    Some(Value::Set(var)) => Value::Set(var.clone()),
+                    _ => Value::Name(next),
+                }
+            }
             other => other,
         }
     }
@@ -296,7 +313,10 @@ mod tests {
             run_line(&mut i, "k+=(k=10);"),
             Some(int_var(Format::Int, 20))
         );
-        assert_eq!(i.scope.get("k"), Some(&int_var(Format::Int, 20)));
+        assert_eq!(
+            i.scope.get("k"),
+            Some(&Value::Set(int_var(Format::Int, 20)))
+        );
     }
 
     #[test]
@@ -314,7 +334,10 @@ mod tests {
         let mut i = Interp::new();
         run_line(&mut i, "s=\"ab\";");
         assert_eq!(run_line(&mut i, "s*=2;"), None);
-        assert_eq!(i.scope.get("s"), Some(&Var::Str(b"ab".to_vec())));
+        assert_eq!(
+            i.scope.get("s"),
+            Some(&Value::Set(Var::Str(b"ab".to_vec())))
+        );
         assert_eq!(i.messages, ["unable to compare strings and non-strings"]);
     }
 

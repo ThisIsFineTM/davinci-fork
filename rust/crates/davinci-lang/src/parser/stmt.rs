@@ -190,8 +190,8 @@ impl<'a> Parser<'a> {
             return eof;
         };
         let mut depth = 0usize;
-        for i in open..eof {
-            match self.toks[i].tok {
+        for (i, token) in self.toks.iter().enumerate().take(eof).skip(open) {
+            match token.tok {
                 Tok::Punct(b'{') => depth += 1,
                 Tok::Punct(b'}') => {
                     depth -= 1;
@@ -206,8 +206,9 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses a define's body (C `load_function`, body loop). The body is split as C splits it, then
-    /// read statement by statement. The last statement read is the body. A syntax error is printed
-    /// (to stdout, in C) and the parse goes on from the next line. A refused statement refuses the
+    /// read statement by statement. The last statement read is the body, and a syntax error leaves
+    /// none (C's error recovery). A syntax error is printed (to stdout, in C) and the parse goes on
+    /// from the next line. A refused statement refuses the
     /// body, which is reported when the function is called.
     fn parse_body(&self, define: &mut Define, body: &[Token]) {
         let mut toks = ufunc::split_body(body);
@@ -226,9 +227,13 @@ impl<'a> Parser<'a> {
                 Ok(stmt) => last = Some(stmt),
                 Err(ParseError::End) => break,
                 Err(ParseError::Syntax { at }) => {
-                    define
-                        .body_messages
-                        .push(crate::syntax_message(&toks, parser.column_start(), at));
+                    // C's `start: error separator` ends the recovered statement with no tree.
+                    last = None;
+                    define.body_messages.push(crate::syntax_message(
+                        &toks,
+                        parser.column_start(),
+                        at,
+                    ));
                     parser.recover(false);
                 }
                 Err(ParseError::NotPorted(what)) => {
