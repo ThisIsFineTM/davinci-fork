@@ -37,11 +37,20 @@ fn main() -> ExitCode {
     };
     let source = match source {
         Ok(bytes) => bytes,
-        Err(err) => {
+        // As `push_input_file` in `c/ff_source.c`: the file is reported and skipped, standard input
+        // is not read, and the run succeeds. C's `DV_SCRIPT_FILES` search is not ported.
+        Err(_) if script.is_some() => {
             eprintln!(
-                "davinci: cannot read {}: {err}",
-                script.as_deref().unwrap_or("stdin")
+                "error: Could not source file: {}",
+                script.as_deref().unwrap_or_default()
             );
+            if refused_option {
+                return ExitCode::from(davinci_lang::NOT_PORTED_STATUS as u8);
+            }
+            return ExitCode::SUCCESS;
+        }
+        Err(err) => {
+            eprintln!("davinci: cannot read stdin: {err}");
             return ExitCode::FAILURE;
         }
     };
