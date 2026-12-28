@@ -285,6 +285,19 @@ fn physical_sizes(org: Org, shape: Shape) -> [usize; 3] {
     out
 }
 
+/// The storage order of a cube, fastest axis first: for each physical axis, the script axis it holds
+/// (0 samples, 1 lines, 2 bands) and that axis's size. Element `i` of the buffer is at physical
+/// coordinates `(a0, a1, a2)` with `i = a0 + n0 * (a1 + n1 * a2)`, where `nK` is the size of
+/// physical axis `K`.
+pub fn storage_order(org: Org, shape: Shape) -> [(usize, usize); 3] {
+    let script = [shape.samples(), shape.lines(), shape.bands()];
+    let mut out = [(0, 0); 3];
+    for (k, size) in script.into_iter().enumerate() {
+        out[ORDERS[org.code() as usize][k]] = (k, size);
+    }
+    out
+}
+
 /// A subset of a cube, as C `extract_array` (`c/array.c`) takes it. `ranges` are the script's
 /// ranges on samples, lines and bands, in that order; an axis without one is the whole axis.
 ///
