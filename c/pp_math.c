@@ -299,7 +299,7 @@ pp_math(Var * a, int op, Var * b)
             break;
         }
         if (dzero) {
-            parse_error("Division by zero, %d times", dzero);
+            parse_error("Division by zero, %zu times", dzero);
         }
     }
 

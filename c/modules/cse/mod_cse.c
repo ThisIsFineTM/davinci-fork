@@ -351,7 +351,7 @@ static float *unshearc(float *w_pic, float angle, int x, int y, int z, float nul
   pic = (float *)calloc(sizeof(float), x*z*(y-abs(lshift)));
   
   if (pic == NULL) {
-    parse_error("ERROR! Unable to allocate %d bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
+    parse_error("ERROR! Unable to allocate %zu bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
     return NULL;
   }
   
