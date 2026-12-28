@@ -30,13 +30,25 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `concat: logical_OR | concat "//" logical_OR`. The concatenation operator is not ported.
+    /// `concat: logical_OR | concat "//" logical_OR`, left-associative, as `c/parser.y`. It is the
+    /// loosest binary level, so `"a"+"b"//"c"` is `("a"+"b")//"c"`.
     pub(super) fn concat(&mut self) -> Result<Expr> {
-        let expr = self.binary(Self::logical_and, &[(Tok::Op("||"), BinOp::Or)])?;
-        if *self.peek() == Tok::Op("//") {
-            return Err(ParseError::NotPorted("operator //".into()));
+        let mut lhs = self.logical_or()?;
+        while *self.peek() == Tok::Op("//") {
+            self.bump();
+            let rhs = self.logical_or()?;
+            self.count_operator()?;
+            lhs = Expr::Concat {
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            };
         }
-        Ok(expr)
+        Ok(lhs)
+    }
+
+    /// `logical_OR: logical_AND | logical_OR "||" logical_AND`.
+    fn logical_or(&mut self) -> Result<Expr> {
+        self.binary(Self::logical_and, &[(Tok::Op("||"), BinOp::Or)])
     }
 
     fn logical_and(&mut self) -> Result<Expr> {

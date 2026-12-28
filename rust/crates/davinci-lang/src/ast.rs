@@ -40,6 +40,9 @@ pub enum Expr {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
+    /// Concatenation `lhs // rhs` (C `ID_CAT`). Not a [`BinOp`]: its operands are read differently, and
+    /// a NULL operand gives the other one.
+    Concat { lhs: Box<Expr>, rhs: Box<Expr> },
     /// `name(args)` (C `ID_FUNCT`). Only builtins that are ported can run.
     Call { name: String, args: Vec<Expr> },
 }

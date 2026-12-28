@@ -11,6 +11,7 @@
 //! `call` (functions) and `stmt` (statements).
 
 mod call;
+mod concat;
 mod ops;
 mod real;
 mod stmt;
@@ -83,6 +84,7 @@ impl Interp {
             Expr::Assign { name, value } => return self.assign(name, value),
             Expr::Neg(operand) => return self.negate(operand),
             Expr::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs),
+            Expr::Concat { lhs, rhs } => return self.concat(lhs, rhs),
             Expr::Call { name, args } => return self.call(name, args),
         })
     }
