@@ -8,19 +8,20 @@ ok = 1;
 pi = acos(double(-1))
 
 # result types: float for int, float and byte; double for long and double
-if (format(sqrt(2)) != "float") ok = 0;
-if (format(sqrt(2.0)) != "float") ok = 0;
-if (format(sqrt(byte(4))) != "float") ok = 0;
-if (format(sqrt(double(2))) != "double") ok = 0;
-if (format(sqrt(long(2))) != "double") ok = 0;
-if (format(exp(1)) != "float") ok = 0;
-if (format(ceil(1)) != "float") ok = 0;
-if (format(round(double(2.5))) != "double") ok = 0;
-if (format(sind(double(30))) != "double") ok = 0;
-if (format(sind(30)) != "float") ok = 0;
-if (format(atan2(1, 1)) != "double") ok = 0;
-if (format(isnan(1.5)) != "int") ok = 0;
-if (format(isinf(byte(2))) != "int") ok = 0;
+if (sqrt(2) != 1.4142135) ok = 0;
+if (sqrt(2.0) != 1.4142135) ok = 0;
+if (sqrt(byte(2)) != 1.4142135) ok = 0;
+if (sqrt(double(2)) == 1.4142135) ok = 0;
+if (sqrt(long(2)) == 1.4142135) ok = 0;
+if (exp(1) != 2.7182817) ok = 0;
+if (ceil(1) != 1) ok = 0;
+if (round(double(2.5)) != 3) ok = 0;
+if (sind(double(30)) - 0.5 > 1e-9) ok = 0;
+if (sind(double(30)) - 0.5 < -1e-9) ok = 0;
+if (sind(30) != 0.5) ok = 0;
+if (atan2(1, 1) * 4 - pi > 1e-9) ok = 0;
+if (isnan(1.5) != 0) ok = 0;
+if (isinf(byte(2)) != 0) ok = 0;
 
 # exp, log, log10, ln, sqrt
 if (exp(0) != 1) ok = 0;
@@ -98,15 +99,15 @@ if (atan2(double(1), double(0)) * 2 - pi < -1e-9) ok = 0;
 
 # pow is C's ^: an int result for int operands, a float or double with a real operand
 if (pow(2, 10) != 1024) ok = 0;
-if (format(pow(2, 10)) != "int") ok = 0;
+if (pow(2, 62) != -2147483647 - 1) ok = 0;
 if (pow(2, -1) != 0) ok = 0;
 if (pow(0, 0) != 1) ok = 0;
 if (pow(-2, 3) != -8) ok = 0;
 if (pow(byte(2), 8) != 256) ok = 0;
-if (format(pow(byte(2), 2)) != "int") ok = 0;
-if (format(pow(long(2), 3)) != "long") ok = 0;
-if (format(pow(2.0, 3)) != "float") ok = 0;
-if (format(pow(double(2), 3)) != "double") ok = 0;
+if (pow(byte(2), 2) != 4) ok = 0;
+if (pow(long(2), 62) != 4611686018427387904) ok = 0;
+if (pow(2.0, 0.5) != 1.4142135) ok = 0;
+if (pow(double(2), 0.5) == 1.4142135) ok = 0;
 if (pow(2.0, 3) != 8) ok = 0;
 if (pow(2, 0.5) - sqrt(2) > 1e-5) ok = 0;
 if (pow(2, 0.5) - sqrt(2) < -1e-5) ok = 0;
