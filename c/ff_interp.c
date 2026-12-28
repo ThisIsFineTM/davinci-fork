@@ -96,7 +96,7 @@ Var *lookup(Var *v0, Var *v1, Var *v2, int before, double ignore)
         if (is_deleted(x[count]) || is_deleted(y[count]) ||
 		x[count] == ignore || y[count] == ignore) continue;
 		if (count && x[count] <= x[count-1]) {
-			parse_error("Error: data is not monotonically increasing x1[%d] = %f", i, x[count]);
+			parse_error("Error: data is not monotonically increasing x1[%zu] = %f", i, x[count]);
 			free(fdata);
 			free(x);
 			free(y);
@@ -189,7 +189,7 @@ Var *linear_interp(Var *v0, Var *v1, Var *v2, double ignore)
         if (is_deleted(x[count]) || is_deleted(y[count]) ||
 		x[count] == ignore || y[count] == ignore) continue;
 		if (count && x[count] <= x[count-1]) {
-			parse_error("Error: data is not monotonically increasing x1[%d] = %f", i, x[count]);
+			parse_error("Error: data is not monotonically increasing x1[%zu] = %f", i, x[count]);
 			free(fdata);
 			free(x);
 			free(y);

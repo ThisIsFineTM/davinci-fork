@@ -94,7 +94,7 @@ ff_fprintf(vfuncptr func, Var *arg)
 
   make_args(&ac, &av, func, arg);
   if (ac < 2) {
-    parse_error("%s: expected a filename and a format string");
+    parse_error("%s: expected a filename and a format string", func->name);
   } else {
     v = av[1];
     /* pop off the first argument.
@@ -109,7 +109,7 @@ ff_fprintf(vfuncptr func, Var *arg)
       v =e;
     }
     if (V_TYPE(v) != ID_STRING) {
-      parse_error("%s: expected a filename and a format string");
+      parse_error("%s: expected a filename and a format string", func->name);
     } else {
       /* CHECK THIS??? */
       filename = V_STRING(v);
