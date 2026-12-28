@@ -12,6 +12,7 @@
 
 mod call;
 mod concat;
+mod index;
 mod ops;
 mod real;
 mod stmt;
@@ -148,6 +149,7 @@ impl<'w> Interp<'w> {
             Expr::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs),
             Expr::Concat { lhs, rhs } => return self.concat(lhs, rhs),
             Expr::Call { name, args } => return self.call(name, args),
+            Expr::Index { base, ranges } => return self.index(base, ranges),
         })
     }
 

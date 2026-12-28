@@ -78,6 +78,29 @@ pub enum Expr {
     Concat { lhs: Box<Expr>, rhs: Box<Expr> },
     /// `name(args)` (C `ID_FUNCT`). Only builtins that are ported can run.
     Call { name: String, args: Vec<CallArg> },
+    /// `base[ranges]` (C `ID_ARRAY`): a subset of a numeric cube. Only reading is ported; assigning to
+    /// an index is refused by the parser.
+    Index {
+        base: Box<Expr>,
+        ranges: Vec<Subscript>,
+    },
+}
+
+/// One axis of an index, between commas (C `range2`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Subscript {
+    /// A single expression, `x[e]` (C `ID_RANGE` with the same node on both sides). C evaluates it
+    /// twice, once for each bound, so side effects in it happen twice.
+    Single(Expr),
+    /// `lo:hi`, `lo:`, `:hi` or nothing (C `ID_RANGE`). An absent bound is the default.
+    Range { lo: Option<Expr>, hi: Option<Expr> },
+    /// `lo:hi:step`, `lo::step`, `::step`, `lo:hi:` and `lo::` (C `ID_RSTEP`). The bounds are as in
+    /// [`Subscript::Range`]; the step is absent when there is none.
+    Stepped {
+        lo: Option<Expr>,
+        hi: Option<Expr>,
+        step: Option<Expr>,
+    },
 }
 
 /// One argument of a call: positional, or `name=value` (C `ID_ARG`, with or without `id '='`).

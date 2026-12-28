@@ -9,7 +9,8 @@ pub mod text;
 pub mod var;
 
 pub use array::{
-    Array, ArrayData, Format, Org, Shape, broadcast_shape, element_coordinates, element_index,
+    Array, ArrayData, AxisRange, Format, Org, Shape, broadcast_shape, element_coordinates,
+    element_index, extract,
 };
 pub use error::CoreError;
 pub use structure::Structure;
