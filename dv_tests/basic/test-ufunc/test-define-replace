@@ -1,0 +1,15 @@
+# A define that names a function already defined replaces it. A definition with the same text as the
+# one defined is not loaded again, and prints nothing (c/ufunc.c, load_function and save_ufunc).
+define rep(x){
+	return(1)
+}
+rep(x=0)
+define rep(x){
+	return(2)
+}
+rep(x=0)
+define rep(x){
+	return(2)
+}
+rep(x=0)
+exit(0)

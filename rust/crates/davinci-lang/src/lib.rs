@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 
 use crate::eval::{Interp, Quit};
+use crate::lexer::Token;
 use crate::lexer::lex;
 use crate::parser::{ParseError, Parser};
 
@@ -51,6 +52,9 @@ pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Resul
         match parser.statement() {
             Ok(stmt) => {
                 let result = interp.stmt(&stmt);
+                for line in std::mem::take(&mut interp.stdout) {
+                    writeln!(out, "{line}")?;
+                }
                 interp.check_io()?;
                 match result {
                     Ok(Some(value)) => match print::format_value(&value) {
@@ -67,17 +71,7 @@ pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Resul
             }
             Err(ParseError::End) => return Ok(finish(&interp, 0)),
             Err(ParseError::Syntax { at }) => {
-                // `yyerror`: "***" then the column in spaces, then "^ parse error, line N".
-                let column: usize = toks[parser.column_start()..=at]
-                    .iter()
-                    .map(|t| t.width)
-                    .sum();
-                writeln!(
-                    out,
-                    "***{}^ parse error, line {}",
-                    " ".repeat(column.max(1)),
-                    toks[at].line
-                )?;
+                writeln!(out, "{}", syntax_message(&toks, parser.column_start(), at))?;
                 parser.recover(false);
             }
             Err(ParseError::NotPorted(what)) => {
@@ -88,6 +82,17 @@ pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Resul
             }
         }
     }
+}
+
+/// The parse error C's `yyerror` prints for the token at `at`: "***" then the column in spaces, then
+/// "^ parse error, line N". The column counts the widths of the tokens from `column_start`.
+pub(crate) fn syntax_message(toks: &[Token], column_start: usize, at: usize) -> String {
+    let column: usize = toks[column_start..=at].iter().map(|t| t.width).sum();
+    format!(
+        "***{}^ parse error, line {}",
+        " ".repeat(column.max(1)),
+        toks[at].line
+    )
 }
 
 /// The status a run ends with: the script's, unless something was refused.

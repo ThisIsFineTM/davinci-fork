@@ -1,0 +1,15 @@
+# Keyword arguments bind the parameters of a define in the call's own scope (c/ufunc.c, dispatch_ufunc).
+# A repeated keyword keeps the last value. A keyword that names no parameter is an error, and the call
+# returns nothing. A name is matched exactly: keywords are case-sensitive and take no prefixes.
+define kw2(a,b){
+	return(a*10+b)
+}
+kw2(a=1,b=2)
+kw2(b=2,a=1)
+kw2(a=1,a=3,b=2)
+kw2(a=4,b=(2+3))
+kw2(a=1,c=2)
+kw2(A=1,b=2)
+kw2(a=1,ab=2)
+kw2(b=5,a=(9+q))
+exit(0)

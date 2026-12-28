@@ -11,9 +11,29 @@ use davinci_core::{Format, Var};
 use davinci_funcs::math::{self, Cast, Number};
 use davinci_funcs::{strings, system};
 
+use std::mem;
+use std::rc::Rc;
+
 use super::real;
 use super::{Eval, Interp, Quit, Value, int_scalar, int_var};
 use crate::ast::CallArg;
+use crate::scope::Scope;
+use crate::ufunc::{Define, is_builtin};
+
+/// Deepest nesting of user function calls. C segfaults at about 3000 nested calls (a C bug, reported
+/// and not fixed here). Past this depth the call is refused, so the Rust run stops with a message.
+/// Each level takes more than 4 KB of stack in a debug build, so the thread that runs the script
+/// needs a large stack: the `davinci` binary gives it 256 MB.
+pub const MAX_CALL_DEPTH: usize = 1000;
+
+/// The state of the calling function, kept while a user function runs (C `scope_push`, `scope_pop`).
+struct Frame {
+    scope: Scope,
+    broken: usize,
+    loop_depth: usize,
+    rval: Option<Value>,
+    returned: bool,
+}
 
 /// A parameter of a builtin, as C's alist names it. The name is what a keyword matches and what
 /// an error message prints.
@@ -47,7 +67,136 @@ enum Arg {
 }
 
 impl Interp<'_> {
+    /// A call `name(args)` (C `ID_FUNCT` and `V_func`). A C builtin of that name is always the one
+    /// that runs; otherwise a define of that name runs; otherwise the name is reported and the call
+    /// gives nothing. C clears `returned` after every call, so a `return` ends only its own call.
     pub(super) fn call(&mut self, name: &str, args: &[CallArg]) -> Eval {
+        let result = if is_builtin(name) {
+            self.builtin_call(name, args)
+        } else {
+            match self.ufuncs.locate(name) {
+                Some(define) => self.dispatch(&define, args),
+                None => Ok(self.fail(format!("Function not found: {name}"))),
+            }
+        };
+        self.returned = false;
+        result
+    }
+
+    /// C `dispatch_ufunc`. Every argument is evaluated first, in order. Then each one is bound in
+    /// the new scope: a keyword sets the parameter it names (a value with no value unsets it), and a
+    /// positional argument counts toward the limits and binds nothing. The body then runs in that
+    /// scope and the value of `return` is the call's value.
+    fn dispatch(&mut self, define: &Define, args: &[CallArg]) -> Eval {
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push((arg.name.as_deref(), self.eval(&arg.value)?));
+        }
+        let mut scope = Scope::new();
+        let mut argc: i64 = 0;
+        for (keyword, value) in values {
+            let value = self.resolve(value);
+            match keyword {
+                Some(key) => {
+                    if !define.params.iter().any(|param| param == key) {
+                        return Ok(self.fail(format!(
+                            "error: Unknown keyword to ufunc: {}(... {key}= ...)",
+                            define.name
+                        )));
+                    }
+                    match value {
+                        Value::Failed => scope.remove(key),
+                        value => scope.put(key, value),
+                    }
+                }
+                None => {
+                    // C leaves a positional argument with no value out of the count.
+                    if value == Value::Failed {
+                        continue;
+                    }
+                    argc += 1;
+                    if define.max_args >= 0 && argc > define.max_args {
+                        return Ok(self.fail(format!(
+                            "error: Too many arguments to ufunc: {}().  Only expecting {}",
+                            define.name, define.max_args
+                        )));
+                    }
+                }
+            }
+        }
+        if define.min_args > 0 && argc < define.min_args {
+            return Ok(self.fail(format!(
+                "error: Not enough arguments to ufunc: {}().  Expecting {}.",
+                define.name, define.min_args
+            )));
+        }
+        if self.call_depth >= MAX_CALL_DEPTH {
+            self.refused = true;
+            return Ok(self.fail(format!(
+                "error: user functions nested more than {MAX_CALL_DEPTH} deep: {}()",
+                define.name
+            )));
+        }
+        let outer = Frame {
+            scope: mem::replace(&mut self.scope, scope),
+            broken: mem::take(&mut self.broken),
+            loop_depth: mem::take(&mut self.loop_depth),
+            rval: self.rval.take(),
+            returned: mem::take(&mut self.returned),
+        };
+        self.call_depth += 1;
+        let ran = match (&define.body_refused, &define.body) {
+            (Some(reason), _) => {
+                self.not_ported(reason);
+                Ok(())
+            }
+            (None, Some(body)) => self.stmt_value(body).map(|_| ()),
+            // A function with no body gives nothing.
+            (None, None) => Ok(()),
+        };
+        self.call_depth -= 1;
+        let value = self.rval.take();
+        self.scope = outer.scope;
+        self.broken = outer.broken;
+        self.loop_depth = outer.loop_depth;
+        self.rval = outer.rval;
+        self.returned = outer.returned;
+        ran?;
+        Ok(value.unwrap_or(Value::Failed))
+    }
+
+    /// Stores a define, as C's `save_ufunc` does after `load_function` reads it. The checks and the
+    /// messages come in C's order: a bad name is printed and nothing else happens; a define with the
+    /// same text as the one stored is a silent no-op; otherwise the header and body messages are
+    /// printed, the old define is replaced, and "Loaded" or "Replacing" is printed.
+    pub(super) fn define(&mut self, define: &Define) {
+        if let Some(reason) = &define.refused {
+            self.not_ported(reason);
+            return;
+        }
+        if let Some(error) = &define.name_error {
+            self.message(error.clone());
+            return;
+        }
+        if self
+            .ufuncs
+            .locate(&define.name)
+            .is_some_and(|old| old.text == define.text)
+        {
+            return;
+        }
+        for message in &define.header_messages {
+            self.message(message.clone());
+        }
+        self.stdout.extend(define.body_messages.iter().cloned());
+        let replaced = self.ufuncs.destroy(&define.name);
+        let verb = if replaced { "Replacing" } else { "Loaded" };
+        self.message(format!("{verb} function {}", define.name));
+        self.ufuncs.store(Rc::new(define.clone()));
+    }
+
+    /// A call to one of the C builtins. The names that are not ported are refused.
+    fn builtin_call(&mut self, name: &str, args: &[CallArg]) -> Eval {
         match name {
             "exit" => self.exit_call(args),
             "system" => self.system_call(name, args),
@@ -463,5 +612,61 @@ mod tests {
         i.messages.clear();
         assert_eq!(run_line(&mut i, "exp(0, 1);"), None);
         assert_eq!(i.messages, ["Too many arguments to function: exp()"]);
+    }
+}
+
+#[cfg(test)]
+mod call_tests {
+    use crate::run;
+
+    /// Runs `src` as a script and returns its status, stdout and stderr.
+    fn script(src: &str) -> (i32, String, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = run(src.as_bytes(), &mut out, &mut err).expect("writes to memory");
+        (
+            status,
+            String::from_utf8(out).expect("utf8"),
+            String::from_utf8(err).expect("utf8"),
+        )
+    }
+
+    #[test]
+    fn keywords_bind_the_parameters_of_the_call() {
+        let (status, out, err) = script("define kw(a,b){ return(a*10+b) }\nkw(b=2,a=1)\n");
+        assert_eq!((status, out.as_str()), (0, "12\t\n"));
+        assert_eq!(err, "Loaded function kw\n");
+    }
+
+    #[test]
+    fn an_unknown_keyword_and_too_many_arguments_are_reported_and_give_nothing() {
+        let (status, out, err) = script("define kw(a,0,1){ return(a) }\nkw(b=1)\nkw(1,2)\n");
+        assert_eq!((status, out.as_str()), (0, ""));
+        assert_eq!(
+            err,
+            "Loaded function kw\n\
+             error: Unknown keyword to ufunc: kw(... b= ...)\n\
+             error: Too many arguments to ufunc: kw().  Only expecting 1\n"
+        );
+    }
+
+    #[test]
+    fn a_builtin_is_called_before_a_define_of_the_same_name() {
+        // The define would print 0; the builtin prints the root.
+        let (_, out, _) = script("define sqrt(x){ return(0) }\nsqrt(4)\n");
+        assert!(out.starts_with('2'), "{out:?}");
+    }
+
+    #[test]
+    fn recursion_past_the_limit_is_refused_with_a_message() {
+        // The script runs on a thread with a large stack, as the `davinci` binary runs it.
+        let worker = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(|| script("define r(n){ return(r(n=n+1)) }\nr(n=0)\n"))
+            .expect("thread");
+        let (status, out, err) = worker.join().expect("no overflow");
+        assert_eq!(status, crate::NOT_PORTED_STATUS);
+        assert_eq!(out, "");
+        assert!(err.ends_with("error: user functions nested more than 1000 deep: r()\n"));
     }
 }

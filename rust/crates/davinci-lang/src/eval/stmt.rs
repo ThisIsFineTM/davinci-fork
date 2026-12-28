@@ -25,17 +25,17 @@ impl Interp<'_> {
     /// Runs one statement and returns its value unprinted. Only the value of the outermost statement
     /// is printed (see [`Interp::stmt`]), so a statement inside a block drops its value silently: an
     /// unset name in it prints nothing.
-    fn stmt_value(&mut self, stmt: &Stmt) -> Result<Option<Value>, Quit> {
+    pub(super) fn stmt_value(&mut self, stmt: &Stmt) -> Result<Option<Value>, Quit> {
         match stmt {
             Stmt::Empty => Ok(None),
             Stmt::Expr(expr) => Ok(Some(self.eval_now(expr)?)),
             Stmt::Block(stmts) => {
                 let mut value = None;
                 for stmt in stmts {
-                    // C's statement list stops at a pending `break` or `continue`. The statements after
-                    // it do not run, and the block has no value, since the last statement did not run.
+                    // C's statement list stops at a pending `break`, `continue` or `return`. The statements
+                    // after it do not run, and the block has no value, since the last statement did not run.
                     // A failed write to stderr also stops it: the run is over (see `Interp::check_io`).
-                    if self.broken != 0 || self.io_error.is_some() {
+                    if self.broken != 0 || self.returned || self.io_error.is_some() {
                         return Ok(None);
                     }
                     value = self.stmt_value(stmt)?;
@@ -64,6 +64,21 @@ impl Interp<'_> {
             // level the depth is zero, so `break` does nothing there.
             Stmt::Break => {
                 self.broken = self.loop_depth;
+                Ok(None)
+            }
+            Stmt::Define(define) => {
+                self.define(define);
+                Ok(None)
+            }
+            // C `ID_RETURN`: the value is read once, here, in the scope of the function. A name that is
+            // unset stays a name (C keeps it; reading it later is not ported). `return` prints nothing.
+            Stmt::Return(expr) => {
+                let value = self.eval(expr)?;
+                self.rval = match self.resolve(value) {
+                    Value::Failed => None,
+                    value => Some(value),
+                };
+                self.returned = true;
                 Ok(None)
             }
             // C sets `broken` one past the depth: the loop goes on with its condition. At top level
@@ -120,7 +135,10 @@ impl Interp<'_> {
             }
             self.broken = 0;
             self.stmt_value(body)?;
-            if self.io_error.is_some() || (self.broken != 0 && self.broken <= self.loop_depth) {
+            if self.io_error.is_some()
+                || self.returned
+                || (self.broken != 0 && self.broken <= self.loop_depth)
+            {
                 return Ok(());
             }
         }
@@ -160,7 +178,10 @@ impl Interp<'_> {
             }
             self.broken = 0;
             self.stmt_value(body)?;
-            if self.io_error.is_some() || (self.broken != 0 && self.broken <= self.loop_depth) {
+            if self.io_error.is_some()
+                || self.returned
+                || (self.broken != 0 && self.broken <= self.loop_depth)
+            {
                 return Ok(());
             }
             // The step also runs after a `continue`, which leaves `broken` one past the depth.
@@ -248,7 +269,10 @@ mod tests {
     }
 
     fn value_of(interp: &Interp, name: &str) -> Option<Var> {
-        interp.scope.get(name).cloned()
+        match interp.scope.get(name) {
+            Some(Value::Set(var)) => Some(var.clone()),
+            _ => None,
+        }
     }
 
     #[test]
@@ -358,6 +382,6 @@ mod tests {
     fn a_block_runs_its_statements_in_order() {
         let mut i = Interp::new();
         run(&mut i, "{\n a=1\n a=a+2\n}\n");
-        assert_eq!(i.scope.get("a"), Some(&int_var(Format::Int, 3)));
+        assert_eq!(i.scope.get("a"), Some(&Value::Set(int_var(Format::Int, 3))));
     }
 }

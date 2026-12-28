@@ -486,10 +486,13 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W15 — user functions (`define`) and calls to them
 
-- [ ] Depends: W11. Files: `ufunc.rs`, `scope.rs`, `parser/stmt.rs`, `eval/call.rs`.
-- [ ] Change: `define name(args) { ... }` saved and called, as C's `save_ufunc`.
-- [ ] Acceptance: `basic/test-user-def-func`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W11. Files: `ufunc.rs`, `scope.rs`, `parser/stmt.rs`, `eval/call.rs`, `eval/stmt.rs`. Branch `port-w15b`, head 6aaf24b; PR not opened (no push credentials in the sandbox).
+- [x] Change: `define name(args) { ... }` saved and called, as C's `save_ufunc`; `return`; keyword and positional arguments.
+- [x] Acceptance: `basic/test-user-def-func` and the 13 `basic/test-ufunc/test-define-*` pins report no differences.
+- [x] Unit / Live / Perf: fmt, clippy, 83 unit tests; all 145 `basic/` scripts compared with C (no regressions).
+- Deviations (see PR body): unset-name keyword in arithmetic message (W20 `ops.rs`); second body caret column; token-based identical check; recursion cap 1000.
+- Not done: `$n`, `$argc` (W16b); define inside another statement, bare `define`, constructor bodies (W19) stay refused.
+- C bugs reported, not fixed: recursion about 3000 deep segfaults; freed-name return (see PR body).
 
 #### W16a — environment variables `$NAME`
 

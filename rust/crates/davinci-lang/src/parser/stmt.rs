@@ -6,7 +6,8 @@
 
 use super::{ParseError, Parser, Result};
 use crate::ast::{Expr, Stmt};
-use crate::lexer::Tok;
+use crate::lexer::{Tok, Token};
+use crate::ufunc::{self, Define};
 
 impl<'a> Parser<'a> {
     pub(super) fn statement_body(&mut self) -> Result<Stmt> {
@@ -21,6 +22,8 @@ impl<'a> Parser<'a> {
             Tok::Keyword("for") => self.for_statement(),
             Tok::Keyword("break") => self.jump(Stmt::Break),
             Tok::Keyword("continue") => self.jump(Stmt::Continue),
+            Tok::Keyword("return") => self.return_statement(),
+            Tok::Keyword("define") => self.define_statement(),
             Tok::Keyword("else") => Err(self.syntax()),
             Tok::Keyword(word) => Err(ParseError::NotPorted(format!("{word} statement"))),
             Tok::Punct(b'{') => self.brace(),
@@ -61,7 +64,9 @@ impl<'a> Parser<'a> {
     /// discards it silently, as C does.
     fn compound(&mut self) -> Result<Stmt> {
         let outer = std::mem::replace(&mut self.in_if_body, false);
+        self.blocks += 1;
         let body = self.compound_body();
+        self.blocks -= 1;
         self.in_if_body = outer;
         body
     }
@@ -122,9 +127,122 @@ impl<'a> Parser<'a> {
     /// still dropped.
     fn if_body(&mut self) -> Result<Stmt> {
         let outer = std::mem::replace(&mut self.in_if_body, true);
+        self.blocks += 1;
         let body = self.statement();
+        self.blocks -= 1;
         self.in_if_body = outer;
         body
+    }
+
+    /// `return expr separator` (C `jump_statement`).
+    fn return_statement(&mut self) -> Result<Stmt> {
+        self.bump();
+        let expr = self.expr()?;
+        self.separator()?;
+        Ok(Stmt::Return(expr))
+    }
+
+    /// `define name(args) { ... }` (C `ufunc` lexer state and `load_function`). The text runs from
+    /// `define` to the `}` that closes the first `{`, or to the end of input when there is no such
+    /// brace, which swallows the rest of the input as C does. The define is read here, so its name,
+    /// header and body are known when it runs; storing it and printing its messages happen then.
+    /// C's lexer returns a line end after the `}`, so the statement ends there.
+    fn define_statement(&mut self) -> Result<Stmt> {
+        let start = self.pos;
+        let end = self.define_end(start);
+        let closed = self.toks[end].tok == Tok::Punct(b'}');
+        let stop = if closed { end + 1 } else { end };
+        let text: Vec<Tok> = self.toks[start..stop]
+            .iter()
+            .map(|t| t.tok.clone())
+            .collect();
+        let header = ufunc::parse_header(&self.toks[start + 1..stop]);
+        let mut define = Define {
+            name: header.name.clone(),
+            text,
+            name_error: header.name_error.clone(),
+            header_messages: header.messages.clone(),
+            body_messages: Vec::new(),
+            params: header.params.clone(),
+            min_args: header.min_args,
+            max_args: header.max_args,
+            body: None,
+            body_refused: None,
+            refused: None,
+        };
+        if self.blocks > 0 || self.in_ufunc {
+            define.refused = Some("define inside another statement".into());
+        } else if header.name.is_empty() {
+            // C lists the functions here, on stdout.
+            define.refused = Some("listing the user functions".into());
+        } else if let (None, Some(body)) = (&header.name_error, header.body_start) {
+            self.parse_body(&mut define, &self.toks[start + 1 + body..stop]);
+        }
+        self.pos = stop;
+        self.column_start = self.pos;
+        Ok(Stmt::Define(Box::new(define)))
+    }
+
+    /// The index of the `}` that closes the first `{` at or after `start`, or of the end of input.
+    fn define_end(&self, start: usize) -> usize {
+        let eof = self.toks.len() - 1;
+        let Some(open) = (start..eof).find(|&i| self.toks[i].tok == Tok::Punct(b'{')) else {
+            return eof;
+        };
+        let mut depth = 0usize;
+        for (i, token) in self.toks.iter().enumerate().take(eof).skip(open) {
+            match token.tok {
+                Tok::Punct(b'{') => depth += 1,
+                Tok::Punct(b'}') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i;
+                    }
+                }
+                _ => {}
+            }
+        }
+        eof
+    }
+
+    /// Parses a define's body (C `load_function`, body loop). The body is split as C splits it, then
+    /// read statement by statement. The last statement read is the body, and a syntax error leaves
+    /// none (C's error recovery). A syntax error is printed (to stdout, in C) and the parse goes on
+    /// from the next line. A refused statement refuses the
+    /// body, which is reported when the function is called.
+    fn parse_body(&self, define: &mut Define, body: &[Token]) {
+        let mut toks = ufunc::split_body(body);
+        let line = toks.last().map_or(0, |t| t.line);
+        toks.push(Token {
+            tok: Tok::Eof,
+            width: 0,
+            line,
+        });
+        let mut parser = Parser::new(&toks);
+        parser.in_ufunc = true;
+        let mut last = None;
+        loop {
+            match parser.statement() {
+                Ok(Stmt::Empty) => {}
+                Ok(stmt) => last = Some(stmt),
+                Err(ParseError::End) => break,
+                Err(ParseError::Syntax { at }) => {
+                    // C's `start: error separator` ends the recovered statement with no tree.
+                    last = None;
+                    define.body_messages.push(crate::syntax_message(
+                        &toks,
+                        parser.column_start(),
+                        at,
+                    ));
+                    parser.recover(false);
+                }
+                Err(ParseError::NotPorted(what)) => {
+                    define.body_refused.get_or_insert(what);
+                    parser.recover(true);
+                }
+            }
+        }
+        define.body = last;
     }
 
     /// `while (cond) body`. The body is one statement, read as an if body, so the input may end right

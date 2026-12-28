@@ -1,0 +1,11 @@
+# A call to a name that is neither a builtin nor a define prints the message and gives nothing. The
+# script carries on (c/ff.c, ff_call).
+nosuch(1)
+x=nosuch(2)
+x
+nosuch
+define known(x){
+	return(x)
+}
+known(x=3)
+exit(0)
