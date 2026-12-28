@@ -388,7 +388,7 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [x] Acceptance: `basic/math-op/test-pow` reports `no differences`.
 - [x] Unit / Live: the common boxes. Live check: the dv_tests scripts that contain `^` (listed in the PR) and the
   `%` pin are unchanged against the parent, except where a later blocker now shows. Perf: not measured.
-- PR: branch `port-w6-pow`.
+- PR: [#42](https://github.com/ThisIsFineTM/davinci-fork/pull/42) (branch `port-w6-pow`).
 
 #### W7 — real literals
 
