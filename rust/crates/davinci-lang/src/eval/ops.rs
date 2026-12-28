@@ -1,10 +1,12 @@
-//! Binary and unary operators: integer scalars and strings.
+//! Binary and unary operators: integer, float and double scalars, and strings.
 //!
-//! To port from: `c/pp_math.c` (`pp_math`, `pp_math_strings`), `c/p.c` (`ID_UMINUS`).
+//! To port from: `c/pp_math.c` (`pp_math`, `pp_math_strings`, `DO_MATH_LOOP`, `DO_RELOP_LOOP`),
+//! `c/p.c` (`ID_UMINUS`).
 
 use davinci_core::{Format, Var};
 
-use super::{Eval, Interp, Value, int_scalar, int_var};
+use super::real::{real_var, round_to};
+use super::{Eval, Interp, Value, int_scalar, int_var, numeric_scalar};
 use crate::ast::{BinOp, Expr};
 
 impl Interp {
@@ -62,7 +64,7 @@ impl Interp {
             return self.apply_strings(op, a, b);
         }
         let (Some((fa, x)), Some((fb, y))) = (int_scalar(a), int_scalar(b)) else {
-            return self.not_ported("operations on arrays and non-integer values");
+            return self.apply_real(op, a, b);
         };
         let boolean = |t: bool| Value::Set(int_var(Format::Byte, i64::from(t)));
         match op {
@@ -93,6 +95,46 @@ impl Interp {
             return Value::Set(int_var(format, 0));
         }
         Value::Set(arithmetic(format, x.wrapping_div(y)))
+    }
+
+    /// `pp_math` for a float or double operand, with the other one an integer or real scalar. The
+    /// operation runs in `promote_format` of the two formats: a float with a long computes in double,
+    /// and other pairs take the larger format. Each operand is first converted to that format, so a
+    /// float rounds an int operand as C does. A result is rounded to the format too, which gives the
+    /// float result C's `(float)` store gives. Relational results are bytes.
+    fn apply_real(&mut self, op: BinOp, a: &Var, b: &Var) -> Value {
+        let (Some((fa, x)), Some((fb, y))) = (numeric_scalar(a), numeric_scalar(b)) else {
+            return self.not_ported("operations on arrays and non-integer values");
+        };
+        let format = Format::promote(fa, fb);
+        let (x, y) = (round_to(format, x), round_to(format, y));
+        let stored = |v: f64| Value::Set(real_var(format, round_to(format, v)));
+        let boolean = |t: bool| Value::Set(int_var(Format::Byte, i64::from(t)));
+        match op {
+            BinOp::Add => stored(x + y),
+            BinOp::Sub => stored(x - y),
+            BinOp::Mul => stored(x * y),
+            BinOp::Div => {
+                // C: a zero divisor stores 0 and counts one division by zero, as for integers.
+                if y == 0.0 {
+                    self.messages.push("Division by zero, 1 times".to_string());
+                    stored(0.0)
+                } else {
+                    stored(x / y)
+                }
+            }
+            // C `fmod` and `pow` on doubles, stored in the format.
+            BinOp::Mod => stored(x % y),
+            BinOp::Pow => stored(x.powf(y)),
+            BinOp::Or => boolean(x != 0.0 || y != 0.0),
+            BinOp::And => boolean(x != 0.0 && y != 0.0),
+            BinOp::Eq => boolean(x == y),
+            BinOp::Ne => boolean(x != y),
+            BinOp::Lt => boolean(x < y),
+            BinOp::Gt => boolean(x > y),
+            BinOp::Le => boolean(x <= y),
+            BinOp::Ge => boolean(x >= y),
+        }
     }
 
     /// `pp_math_strings`: concatenation and comparison of two strings. Any other operator on two
@@ -777,5 +819,76 @@ mod kani_proofs {
         let got = interp.apply(BinOp::And, &Var::Str(vec![b'a']), &Var::Str(vec![b'b']));
         assert!(got == Value::Failed);
         assert!(interp.messages.len() == 1);
+    }
+}
+
+#[cfg(test)]
+mod real_tests {
+    use super::*;
+    use crate::eval::real::{self, literal};
+
+    fn real_binary(op: BinOp, a: &str, b: &str) -> Expr {
+        // Literals are the only real values the parser makes, so the tests build them the same way.
+        let lit = |text: &str| Expr::Real(text.to_string());
+        Expr::Binary {
+            op,
+            lhs: Box::new(lit(a)),
+            rhs: Box::new(lit(b)),
+        }
+    }
+
+    fn scalar(value: Value) -> (Format, f64) {
+        match value {
+            Value::Set(var) => real::real_scalar(&var).expect("a float or double"),
+            other => panic!("not a value: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn float_operations_round_to_float() {
+        // C computes float operands in float: 16777216 + 1 stays at 16777216.
+        let mut i = Interp::new();
+        let sum = i.eval(&real_binary(BinOp::Add, "16777216.0", "1")).unwrap();
+        assert_eq!(scalar(sum), (Format::Float, 16_777_216.0));
+        let third = i.eval(&real_binary(BinOp::Div, "1", "3.0")).unwrap();
+        assert_eq!(scalar(third), (Format::Float, f64::from(1.0_f32 / 3.0_f32)));
+    }
+
+    #[test]
+    fn a_long_with_a_float_computes_in_double() {
+        // C `promote_format`: float with long is double.
+        let mut i = Interp::new();
+        let product = Expr::Binary {
+            op: BinOp::Mul,
+            lhs: Box::new(Expr::Real("1.5".into())),
+            rhs: Box::new(Expr::Int(4_294_967_296)),
+        };
+        assert_eq!(
+            scalar(i.eval(&product).unwrap()),
+            (Format::Double, 6_442_450_944.0)
+        );
+    }
+
+    #[test]
+    fn a_zero_divisor_stores_zero_and_counts_one() {
+        let mut i = Interp::new();
+        let quotient = i.eval(&real_binary(BinOp::Div, "1.5", "0.0")).unwrap();
+        assert_eq!(scalar(quotient), (Format::Float, 0.0));
+        assert_eq!(i.messages, ["Division by zero, 1 times"]);
+    }
+
+    #[test]
+    fn relations_and_or_yield_a_byte() {
+        let mut i = Interp::new();
+        let less = i.eval(&real_binary(BinOp::Lt, "1.5", "2")).unwrap();
+        assert_eq!(less, Value::Set(int_var(Format::Byte, 1)));
+        let or = i.eval(&real_binary(BinOp::Or, "0.0", "0.5")).unwrap();
+        assert_eq!(or, Value::Set(int_var(Format::Byte, 1)));
+    }
+
+    #[test]
+    fn a_double_literal_is_kept_as_a_double() {
+        let var = literal("1e39");
+        assert_eq!(real::real_scalar(&var), Some((Format::Double, 1e39)));
     }
 }

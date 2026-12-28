@@ -7,11 +7,12 @@
 //! does the same: `Interp::messages` collects the text for stderr, and [`Value::Failed`] stands for
 //! the NULL. The printed text is C's, so it can be compared with the oracle.
 //!
-//! The evaluator is split by family: `ops` (binary operators), `call` (functions) and `stmt`
-//! (statements).
+//! The evaluator is split by family: `ops` (binary operators), `real` (float and double scalars),
+//! `call` (functions) and `stmt` (statements).
 
 mod call;
 mod ops;
+mod real;
 mod stmt;
 
 use davinci_core::{Array, ArrayData, Format, Org, Shape, Var};
@@ -76,7 +77,7 @@ impl Interp {
                 };
                 Value::Set(int_var(format, *value))
             }
-            Expr::Real(_) => self.not_ported("real numbers"),
+            Expr::Real(text) => Value::Set(real::literal(text)),
             Expr::Str(bytes) => Value::Set(Var::Str(bytes.clone())),
             Expr::Name(name) => Value::Name(name.clone()),
             Expr::Assign { name, value } => return self.assign(name, value),
@@ -137,6 +138,16 @@ fn int_scalar(var: &Var) -> Option<(Format, i64)> {
         ArrayData::Int(d) => Some((Format::Int, i64::from(*d.first()?))),
         ArrayData::Long(d) => Some((Format::Long, *d.first()?)),
         ArrayData::Float(_) | ArrayData::Double(_) => None,
+    }
+}
+
+/// A 1x1x1 numeric scalar of any format: its format and value widened to double. Only the real
+/// operators read it, and a long meets one only when the other operand is a double or a float, so
+/// the widening is the conversion `DO_MATH_LOOP` makes to double.
+fn numeric_scalar(var: &Var) -> Option<(Format, f64)> {
+    match int_scalar(var) {
+        Some((format, value)) => Some((format, value as f64)),
+        None => real::real_scalar(var),
     }
 }
 
