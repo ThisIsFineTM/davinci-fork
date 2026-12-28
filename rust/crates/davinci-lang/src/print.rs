@@ -65,12 +65,13 @@ fn format_array(array: &Array) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     if count != 1 {
         let bytes = count.checked_mul(array.format().storage_bytes())?;
+        // C keeps each size in an `int` (`V_SIZE`), so a size from `create(-1,...)` prints as -1.
         out.extend_from_slice(
             format!(
                 "{}x{}x{} array of {}, {} format [{} bytes]\n",
-                shape.samples(),
-                shape.lines(),
-                shape.bands(),
+                shape.samples() as i32,
+                shape.lines() as i32,
+                shape.bands() as i32,
                 array.format().name()?,
                 array.org().name(),
                 grouped(bytes),
@@ -287,6 +288,21 @@ mod tests {
         assert_eq!(
             print(no_lines),
             "2x0x1 array of int, bsq format [0 bytes]\n"
+        );
+    }
+
+    /// C prints a size as an `int`: `create(-1,0,0)` holds `2^32 - 1` and prints `-1x0x0`.
+    #[test]
+    fn sizes_print_as_c_ints() {
+        let negative = Array::zeroed(
+            Org::Bsq,
+            Shape::new(u32::MAX as usize, 0, 0),
+            davinci_core::Format::Int,
+        )
+        .expect("zero");
+        assert_eq!(
+            print(negative),
+            "-1x0x0 array of int, bsq format [0 bytes]\n"
         );
     }
 
