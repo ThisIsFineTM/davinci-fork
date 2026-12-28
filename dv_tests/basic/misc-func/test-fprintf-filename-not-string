@@ -1,0 +1,10 @@
+# fprintf() with a file name that is not a string must report an error, not print a garbage name.
+# The driver runs tests with -v0, where parse_error() prints nothing, so the
+# error text comes from a child davinci that runs with verbose on.
+script = syscall("mktemp")[,1]
+syscall("echo verbose=1 > " + script)
+syscall("echo 'fprintf(5, \"x\")' >> " + script)
+results = syscall("davinci -q -f " + script + " 2>&1")
+syscall("rm -f " + script)
+if (length(results) >= 1 && results[,1] == "fprintf: expected a filename and a format string") exit(0);
+exit(1);
