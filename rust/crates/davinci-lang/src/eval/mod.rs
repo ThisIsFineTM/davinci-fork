@@ -19,7 +19,7 @@ mod stmt;
 use davinci_core::{Array, ArrayData, Format, Org, Shape, Var};
 use davinci_funcs::system::Environment;
 
-use crate::ast::Expr;
+use crate::ast::{BinOp, Expr};
 use crate::scope::{RESERVED, Scope};
 
 /// What an expression produced.
@@ -85,6 +85,7 @@ impl Interp {
             Expr::Str(bytes) => Value::Set(Var::Str(bytes.clone())),
             Expr::Name(name) => Value::Name(name.clone()),
             Expr::Assign { name, value } => return self.assign(name, value),
+            Expr::Update { name, op, value } => return self.update(name, *op, value),
             Expr::Neg(operand) => return self.negate(operand),
             Expr::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs),
             Expr::Concat { lhs, rhs } => return self.concat(lhs, rhs),
@@ -96,6 +97,20 @@ impl Interp {
     /// has been evaluated.
     fn assign(&mut self, name: &str, value: &Expr) -> Eval {
         let value = self.eval(value)?;
+        self.store(name, value)
+    }
+
+    /// `name OP= value` (C `ID_INC` and friends, `c/p.c`): `name = name OP value`. The operation reads
+    /// the name after the value has run, so `k += (k = 10)` adds 10, and a failed operation leaves
+    /// the name as it was.
+    fn update(&mut self, name: &str, op: BinOp, value: &Expr) -> Eval {
+        let current = Expr::Name(name.to_string());
+        let result = self.binary(op, &current, value)?;
+        self.store(name, result)
+    }
+
+    /// Stores a value under a name and yields it. A failed value stores nothing.
+    fn store(&mut self, name: &str, value: Value) -> Eval {
         Ok(match self.resolve(value) {
             Value::Set(var) => {
                 if RESERVED.contains(&name) {
@@ -220,6 +235,45 @@ mod tests {
             run_line(&mut i, "x=(1+y)+2;"),
             Some(int_var(Format::Int, 2))
         );
+    }
+
+    #[test]
+    fn compound_assignment_reads_the_name_after_the_value() {
+        // C `c/p.c`: `k += (k = 10)` is 10 + 10, since the name is read after the right side runs.
+        let mut i = Interp::new();
+        assert_eq!(run_line(&mut i, "k=1;"), Some(int_var(Format::Int, 1)));
+        assert_eq!(
+            run_line(&mut i, "k+=(k=10);"),
+            Some(int_var(Format::Int, 20))
+        );
+        assert_eq!(i.scope.get("k"), Some(&int_var(Format::Int, 20)));
+    }
+
+    #[test]
+    fn increments_yield_the_new_value() {
+        let mut i = Interp::new();
+        run_line(&mut i, "k=3;");
+        assert_eq!(run_line(&mut i, "k++;"), Some(int_var(Format::Int, 4)));
+        assert_eq!(run_line(&mut i, "k--;"), Some(int_var(Format::Int, 3)));
+        assert_eq!(run_line(&mut i, "k--;"), Some(int_var(Format::Int, 2)));
+    }
+
+    #[test]
+    fn a_failed_compound_assignment_keeps_the_name() {
+        // C: a string times a number reports the mixed operands and the name keeps its value.
+        let mut i = Interp::new();
+        run_line(&mut i, "s=\"ab\";");
+        assert_eq!(run_line(&mut i, "s*=2;"), None);
+        assert_eq!(i.scope.get("s"), Some(&Var::Str(b"ab".to_vec())));
+        assert_eq!(i.messages, ["unable to compare strings and non-strings"]);
+    }
+
+    #[test]
+    fn compound_assignment_to_an_unset_name_reports_it_and_stores_nothing() {
+        let mut i = Interp::new();
+        assert_eq!(run_line(&mut i, "u+=1;"), None);
+        assert_eq!(i.messages, ["error: Variable not found: u"]);
+        assert_eq!(i.scope.get("u"), None);
     }
 
     #[test]

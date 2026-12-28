@@ -415,11 +415,27 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W9 — compound assignment `+= -= *= /= ++ --`
 
-- [ ] Depends: W3, W4, W7. Files: `parser/expr.rs` (`expr_body`), `eval/ops.rs`.
-- [ ] Change: each form as C rewrites it (`x++` is `x=x+1` for names).
+- [x] Depends: W3, W4, W7. Files: `ast.rs` (`Expr::Update`), `parser/expr.rs` (`expr_body`), `eval/mod.rs` (`update`, `store`).
+- [x] Probe: each form on byte, short, int, long, float, double, literal reals and strings; unset names on either side;
+  right side as a whole expression; the value yielded and printed; `(k) += 2`; parse errors with a non-name left side.
+  Oracle results pinned in `basic/math-op/test-compound-assign` (RED commit def3861, then ef85d7b; Rust refused with
+  "not ported: compound assignment", exit 125). `format()` and string + number are not ported, so the pin reads the
+  result type through the value.
+- [x] Change: `name OP= e` is `name = name OP e`; the right side runs first and the name is read after it; `++` and `--`
+  are `+= 1` and `-= 1` and yield the new value; a failed operation stores nothing. Left over: none in this slice.
 - [ ] Acceptance: none alone. The five scripts that use it are `basic/math-op/test-float-long-promotion` (after B5),
   `io/fits/test-advanced_fits.dvrc` (after IO9), and `io/hdf5/test-new-org-dump`, `test-old-org-dump`, `test-old-new-org` (after IO14).
-- [ ] Unit / Live / Perf: the common boxes.
+  `test-float-long-promotion` still refuses, at `define` (`not ported: define statement`, a ufunc unit) and then `<<`, `function check`.
+- [x] Unit / Live / Perf: the common boxes. Unit: 4 new tests in `eval/mod.rs`; `cargo fmt --check` and
+  `cargo clippy --all-targets -- -D warnings` clean; `cargo test -p davinci-lang` 44 passed, `-p davinci` 31 passed.
+  Live: the pin and the numeric compound-vs-expansion probes show no differences (davinci-diff); the 43 scripts
+  that were `no differences` before stay so, and the pin is the 44th. Perf: not measured (a parser and eval branch; no hot path).
+- C bug found, not fixed here: a long with a string loses its digits and reads an uninitialised buffer. `c = long(7);
+  c += "x"; c;` prints `"x"` or `"\xe0\xbb" "x"` (the bytes are garbage), and the same binary gives either over six runs
+  of one script. `int(3) += "x"` gives `"3x"`, so long should give `"7x"`. Reproducer: `c = long(7); c += "x"; c;`,
+  run six times in one script on the oracle.
+  Left out of the pin; the fix goes to main as its own PR (owner's C-bug rule).
+- PR: branch `port-w9-compound` (opening, see the PR).
 
 #### W10 — keyword arguments in calls
 
