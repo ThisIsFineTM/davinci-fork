@@ -3,6 +3,7 @@
 #include <string.h>
 #include <errno.h>
 #include <math.h>
+#include <stdint.h>
 
 #ifdef rfunc
 #include "rfunc.h"
@@ -766,6 +767,16 @@ ff_create(vfuncptr func, Var * arg)
   alist[8].name = NULL;
 
   if (parse_args(func, arg, alist) == 0) return(NULL);
+
+  /* x*y*z must fit in size_t, or the product wraps (2^64 wraps to 0) and the
+     fill writes past the allocation. A zero dimension gives 0 and is not an
+     overflow. */
+  if (x != 0 && y != 0 && z != 0 &&
+      (x > SIZE_MAX / y || x * y > SIZE_MAX / z)) {
+    parse_error("create(): dimensions too large: %lux%lux%lu\n",
+                (unsigned long)x, (unsigned long)y, (unsigned long)z);
+    return(NULL);
+  }
 
   dsize = (size_t)x*(size_t)y*(size_t)z;
 
