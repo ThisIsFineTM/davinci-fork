@@ -708,11 +708,11 @@ mod array_tests {
         let mut i = Interp::new();
         i.scope.put(
             "x",
-            cube(
+            Value::Set(cube(
                 Org::Bsq,
                 Shape::new(3, 1, 1),
                 ArrayData::Byte(vec![250, 253, 255]),
-            ),
+            )),
         );
         assert_eq!(
             parts(i.eval(&binary(BinOp::Add, name("x"), int(10))).unwrap()),
@@ -748,11 +748,11 @@ mod array_tests {
         let mut i = Interp::new();
         i.scope.put(
             "x",
-            cube(
+            Value::Set(cube(
                 Org::Bsq,
                 Shape::new(3, 1, 1),
                 ArrayData::Byte(vec![250, 253, 255]),
-            ),
+            )),
         );
         assert_eq!(
             parts(i.eval(&binary(BinOp::Div, name("x"), int(0))).unwrap()),
@@ -796,11 +796,11 @@ mod array_tests {
         let mut i = Interp::new();
         i.scope.put(
             "z",
-            cube(
+            Value::Set(cube(
                 Org::Bsq,
                 Shape::new(2, 1, 1),
                 ArrayData::Int(vec![-2_147_483_647, -2_147_483_648]),
-            ),
+            )),
         );
         assert_eq!(
             parts(i.eval(&binary(BinOp::Sub, name("z"), int(2))).unwrap()).2,
@@ -824,11 +824,11 @@ mod array_tests {
         let mut i = Interp::new();
         i.scope.put(
             "y",
-            cube(
+            Value::Set(cube(
                 Org::Bsq,
                 Shape::new(2, 1, 1),
                 ArrayData::Short(vec![-32000, -32768]),
-            ),
+            )),
         );
         assert_eq!(
             parts(i.eval(&binary(BinOp::Sub, name("y"), int(1000))).unwrap()).2,
@@ -840,11 +840,11 @@ mod array_tests {
         );
         i.scope.put(
             "q",
-            cube(
+            Value::Set(cube(
                 Org::Bsq,
                 Shape::new(2, 1, 1),
                 ArrayData::Long(vec![4_294_967_296, 4_294_967_296]),
-            ),
+            )),
         );
         assert_eq!(
             parts(i.eval(&binary(BinOp::Mul, name("q"), name("q"))).unwrap()).2,
@@ -866,21 +866,21 @@ mod array_tests {
         let shape = Shape::new(3, 2, 2);
         i.scope.put(
             "a",
-            cube(
+            Value::Set(cube(
                 Org::Bil,
                 shape,
                 buffer_of(Org::Bil, shape, |x, y, z| 1 + logical(shape, x, y, z)),
-            ),
+            )),
         );
         i.scope.put(
             "b",
-            cube(
+            Value::Set(cube(
                 Org::Bsq,
                 shape,
                 buffer_of(Org::Bsq, shape, |x, y, z| {
                     100 + 10 * logical(shape, x, y, z)
                 }),
-            ),
+            )),
         );
         let sum = |x, y, z| 101 + 11 * logical(shape, x, y, z);
         assert_eq!(
@@ -900,19 +900,19 @@ mod array_tests {
         let shape = Shape::new(3, 2, 2);
         i.scope.put(
             "a",
-            cube(
+            Value::Set(cube(
                 Org::Bil,
                 shape,
                 buffer_of(Org::Bil, shape, |x, y, z| 1 + logical(shape, x, y, z)),
-            ),
+            )),
         );
         i.scope.put(
             "c",
-            cube(
+            Value::Set(cube(
                 Org::Bip,
                 Shape::new(3, 1, 1),
                 ArrayData::Int(vec![1000, 1100, 1200]),
-            ),
+            )),
         );
         let column = |x: usize| 1000 + 100 * x as i32;
         assert_eq!(
@@ -944,23 +944,43 @@ mod array_tests {
         let mut i = Interp::new();
         i.scope.put(
             "p",
-            cube(Org::Bsq, Shape::new(2, 3, 1), ArrayData::Int(vec![1; 6])),
+            Value::Set(cube(
+                Org::Bsq,
+                Shape::new(2, 3, 1),
+                ArrayData::Int(vec![1; 6]),
+            )),
         );
         i.scope.put(
             "r",
-            cube(Org::Bsq, Shape::new(3, 2, 1), ArrayData::Int(vec![1; 6])),
+            Value::Set(cube(
+                Org::Bsq,
+                Shape::new(3, 2, 1),
+                ArrayData::Int(vec![1; 6]),
+            )),
         );
         i.scope.put(
             "s",
-            cube(Org::Bsq, Shape::new(3, 1, 1), ArrayData::Int(vec![1; 3])),
+            Value::Set(cube(
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Int(vec![1; 3]),
+            )),
         );
         i.scope.put(
             "t",
-            cube(Org::Bsq, Shape::new(1, 2, 1), ArrayData::Int(vec![1; 2])),
+            Value::Set(cube(
+                Org::Bsq,
+                Shape::new(1, 2, 1),
+                ArrayData::Int(vec![1; 2]),
+            )),
         );
         i.scope.put(
             "u",
-            cube(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![1; 2])),
+            Value::Set(cube(
+                Org::Bsq,
+                Shape::new(2, 1, 1),
+                ArrayData::Int(vec![1; 2]),
+            )),
         );
         for (a, b) in [("p", "r"), ("s", "t"), ("u", "s")] {
             assert_eq!(run(&mut i, &format!("{a}+{b}")), Value::Failed);
@@ -976,7 +996,11 @@ mod array_tests {
         let mut i = Interp::new();
         i.scope.put(
             "a",
-            cube(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![1, 2])),
+            Value::Set(cube(
+                Org::Bsq,
+                Shape::new(2, 1, 1),
+                ArrayData::Int(vec![1, 2]),
+            )),
         );
         assert_eq!(
             parts(run(&mut i, "a+1.5")),
@@ -1000,7 +1024,11 @@ mod array_tests {
         let mut i = Interp::new();
         i.scope.put(
             "a",
-            cube(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![1, 2])),
+            Value::Set(cube(
+                Org::Bsq,
+                Shape::new(2, 1, 1),
+                ArrayData::Int(vec![1, 2]),
+            )),
         );
         assert_eq!(run(&mut i, "a<2"), Value::Failed);
         assert!(i.refused);

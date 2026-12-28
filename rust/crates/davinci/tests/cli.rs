@@ -100,7 +100,7 @@ fn an_unclosed_brace_without_an_assignment_is_a_compound_statement() {
 
 #[test]
 fn constructs_outside_the_slice_are_not_ported() {
-    let path = script("not-ported", "define x=1\nx=1\nx\n");
+    let path = script("not-ported", "a={1}\nx=1\nx\n");
     let out = davinci(&path);
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("not ported"),
