@@ -126,6 +126,8 @@ do_add_strings(char *s1, Var *v, int flag)
         case SHORT:
         case INT:
             sprintf(buf, "%d", extract_int(v,0)); break;
+        case LONG:
+            sprintf(buf, "%ld", extract_long(v,0)); break;
         case FLOAT:
         case DOUBLE:
             sprintf(buf, "%.*g", SCALE, extract_double(v,0)); break;
