@@ -1,0 +1,60 @@
+# Reading elements and slices of a 2x1x1 int array (made with `//`), as C does it: `a[i]`, `a[,i]`, slices
+# with a step, index 0 meaning the whole axis, an unset index meaning the whole axis, and the errors that
+# carry on (`Illegal range value.`, `Too many range values`, `(r1)`/`(r2)` invalid range value, unset
+# base). Also: a long or a real index is invalid, a byte index is fine, an index of a multi-element array
+# takes its first element, and `i++` inside an index runs twice (C `ID_RANGE` evaluates a single index
+# expression twice). Each statement echoes its value; the messages go to stderr. Exits 0 when all of it runs.
+a=1//2
+a[1]
+a[2]
+a[0]
+a[3]
+a[:1]
+a[::2]
+a[1:]
+a[2:1]
+a[0:0]
+a[:0]
+a[1:2:1]
+a[1:2:0]
+a[1:2:-1]
+a[1:2:2]
+a[1::2]
+a[1,1,1]
+a[1,2]
+a[1,1,1,1]
+a[,1]
+a[,2]
+a[1,]
+a[]
+a[1][1]
+a[1][2]
+a[1.5]
+a[::1.5]
+a[1:1.5]
+a[1.5:2]
+a["x"]
+a[5000000000]
+a[1:5000000000]
+a[u]
+a[u,1]
+a[::u]
+a[y]
+i=1
+a[i++]
+i
+a[1//2]
+b=(1==1)//(1==0)
+b[1]
+b[2]
+b[(1==1)//(1==0)]
+c=5000000000//6000000000
+c[2]
+d=1.5//2.5
+d[2:2]
+e=7
+e[1]
+e[2]
+y[1]
+a[1]+a[2]
+exit(0);
