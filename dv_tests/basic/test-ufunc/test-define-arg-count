@@ -1,0 +1,16 @@
+# Positional arguments count toward min_args and max_args (c/ufunc.c, dispatch_ufunc) and do not bind a
+# parameter. A keyword does not count. The trailing numbers of a parameter list set the limits.
+define need1(a,1){
+	return(7)
+}
+need1(3)
+need1()
+need1(a=3)
+need1(1,2,3)
+define upto2(a,1,2){
+	return(7)
+}
+upto2(1,2)
+upto2(1,2,3)
+upto2(a=1)
+exit(0)

@@ -1,0 +1,23 @@
+# A header error is printed at the define, and the function is kept with no body, so it returns nothing:
+# a missing argument list, a bad argument list, an illegal argument name, and min_args above max_args.
+# A name that does not start with a letter is an error, and nothing is defined.
+define nohead{
+	return(1)
+}
+nohead()
+define badargs(a-b){
+	return(1)
+}
+badargs()
+define illegal(_a){
+	return(1)
+}
+illegal(_a=2)
+define minmax(a,3,1){
+	return(a)
+}
+minmax(a=1)
+define 9(a){
+	return(1)
+}
+exit(0)

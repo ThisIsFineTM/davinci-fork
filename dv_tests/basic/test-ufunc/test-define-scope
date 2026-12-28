@@ -1,0 +1,12 @@
+# The assignments in a define are local to its call (c/symbol.c, get_sym reads only the current scope).
+# A global name is not visible inside the call, and an assignment inside it leaves the global alone.
+define setlocal(x){
+	y=x+1
+	gl=100
+	return(y)
+}
+gl=5
+setlocal(x=1)
+y
+gl
+exit(0)
