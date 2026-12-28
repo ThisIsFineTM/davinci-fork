@@ -1,0 +1,18 @@
+# process builtins: system() returns the wait status of `sh -c`, putenv() sets a variable that
+# child processes see. C: ff_system and ff_putenv in c/ff.c.
+ok = 1;
+rc = system("exit 3");
+if (rc != 768) ok = 0;
+rc = system("kill -9 $$");
+if (rc != 9) ok = 0;
+rc = system("true");
+if (rc != 0) ok = 0;
+putenv("B1_PIN_VAR", "hello");
+rc = system("[ x$B1_PIN_VAR = xhello ]");
+if (rc != 0) ok = 0;
+putenv("B1_PIN_VAR", "again");
+rc = system("[ x$B1_PIN_VAR = xagain ]");
+if (rc != 0) ok = 0;
+putenv("NOVAL");
+if (ok) exit(0);
+exit(1);
