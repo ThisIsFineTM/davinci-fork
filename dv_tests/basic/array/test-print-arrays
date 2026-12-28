@@ -1,0 +1,18 @@
+# Printing an array: a summary line (`2x1x1 array of int, bsq format [8 bytes]`), then its values, tab
+# after each and a newline per line (C `pp_print_var` and `dump_var`, `c/pp.c`). Only what a script can
+# build now: two-element arrays from `//` of two numbers, and their arithmetic, in int, float and double.
+# Each bare expression prints once. An assignment prints its value, so `x=...` prints and then `x` prints
+# again. Division by zero writes to stderr and gives zeros. Exits 0 when all of it runs.
+1//2
+1.5//2.5
+1e39//2e39
+(1//2)*1.5
+(1//2)*1e39
+(1//2)*1e-5
+(1//2)/3
+(1//2)/0
+(1//2)^2
+0-(1//2)
+x=(1//2)*1.5
+x
+exit(0);
