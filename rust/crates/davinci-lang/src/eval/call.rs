@@ -7,7 +7,8 @@
 //!
 //! Arguments are matched by `parse_args` (`c/newfunc.c`), which also takes `name=value` keywords.
 
-use davinci_core::{Format, Var};
+use davinci_core::{Format, Org, Var};
+use davinci_funcs::generate::{self, CreateSpec, Refusal};
 use davinci_funcs::math::{self, Cast, Number};
 use davinci_funcs::{strings, system};
 
@@ -47,12 +48,21 @@ enum Param {
     Val(&'static str),
     /// `ID_UNK`: any value. The function checks its type.
     Any(&'static str),
+    /// `DOUBLE`: a numeric value, read as its first element. Its refusal says "expected DOUBLE".
+    Dbl(&'static str),
+    /// `ID_ENUM`: a name or a string that matches one of the options, ignoring ASCII case.
+    Enum(&'static str, &'static [&'static str]),
 }
 
 impl Param {
     fn name(self) -> &'static str {
         match self {
-            Param::Str(name) | Param::Int(name) | Param::Val(name) | Param::Any(name) => name,
+            Param::Str(name)
+            | Param::Int(name)
+            | Param::Val(name)
+            | Param::Any(name)
+            | Param::Dbl(name)
+            | Param::Enum(name, _) => name,
         }
     }
 }
@@ -64,6 +74,8 @@ enum Arg {
     Str(Vec<u8>),
     Int(i64),
     Var(Var),
+    /// The option an `Enum` parameter matched, as C's canonical spelling.
+    Choice(&'static str),
 }
 
 impl Interp<'_> {
@@ -211,6 +223,9 @@ impl Interp<'_> {
             "atoi" | "atol" | "atof" | "atod" => self.ascii_call(name, args),
             "atan2" => self.atan2_call(name, args),
             "pow" => self.pow_call(name, args),
+            "create" => self.create_call(args),
+            "clone" => self.clone_call(args),
+            "random" | "rand" | "rnoise" => self.random_call(name, args),
             _ => match (math::unary(name), math::predicate(name)) {
                 (Some(f), _) => self.dfunc_call(name, f, args),
                 (None, Some(p)) => self.predicate_call(name, p, args),
@@ -308,14 +323,31 @@ impl Interp<'_> {
                     self.fail(format!("Illegal argument to function {name}()\n"));
                     return Ok(None);
                 }
+                // C `ID_ENUM`: a bare name, or a string, matched against the options. A name that is not
+                // an option is refused, and so is any other value.
+                (value, Param::Enum(key, options)) => {
+                    let text = match &value {
+                        Value::Name(text) => Some(text.as_bytes()),
+                        Value::Set(Var::Str(bytes)) => Some(bytes.as_slice()),
+                        _ => None,
+                    };
+                    match text.and_then(|text| choose(options, text)) {
+                        Some(option) => Arg::Choice(option),
+                        None => {
+                            self.fail(format!("Illegal argument to function {name}(...{key}...)"));
+                            return Ok(None);
+                        }
+                    }
+                }
                 (Value::Name(var), _) => {
                     self.fail(format!("{name}: Variable not found: {var}"));
                     return Ok(None);
                 }
                 (Value::Set(Var::Str(bytes)), Param::Str(_)) => Arg::Str(bytes),
+                // C: an INT argument must have a format up to int, so a long is refused too.
                 (Value::Set(var), Param::Int(key)) => match int_scalar(&var) {
-                    Some((_, value)) => Arg::Int(value),
-                    None => {
+                    Some((format, value)) if format != Format::Long => Arg::Int(value),
+                    _ => {
                         self.fail(format!(
                             "Illegal argument {name}(...{key}=...), expected INT"
                         ));
@@ -337,6 +369,15 @@ impl Interp<'_> {
                     }
                     _ => Arg::Var(var),
                 },
+                (Value::Set(var), Param::Dbl(key)) => match var {
+                    Var::Str(_) | Var::Text(_) | Var::Struct(_) => {
+                        self.fail(format!(
+                            "Illegal argument {name}(...{key}=...), expected DOUBLE"
+                        ));
+                        return Ok(None);
+                    }
+                    _ => Arg::Var(var),
+                },
                 (Value::Set(var), Param::Any(_)) => Arg::Var(var),
             };
             slots[j] = Some(parsed);
@@ -347,6 +388,136 @@ impl Interp<'_> {
                 .map(|slot| slot.unwrap_or(Arg::Missing))
                 .collect(),
         ))
+    }
+
+    /// C `ff_create`: a cube of `x` by `y` by `z` elements, filled from `start` and `step` when `init`
+    /// is nonzero. The sizes are C's `size_t`s written from INT arguments (see `size_arg`).
+    fn create_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(
+            "create",
+            args,
+            &[
+                Param::Int("x"),
+                Param::Int("y"),
+                Param::Int("z"),
+                Param::Enum("org", generate::ORGS),
+                Param::Enum("format", generate::FORMATS),
+                Param::Dbl("start"),
+                Param::Dbl("step"),
+                Param::Int("init"),
+            ],
+        )?
+        else {
+            return Ok(Value::Failed);
+        };
+        let Ok([x, y, z, org, format, start, step, init]) = <[Arg; 8]>::try_from(parsed) else {
+            return Ok(Value::Failed);
+        };
+        let spec = CreateSpec {
+            x: size_arg(&x),
+            y: size_arg(&y),
+            z: size_arg(&z),
+            org: match org {
+                Arg::Choice(option) => generate::org_named(option),
+                _ => Org::Bsq,
+            },
+            format: match format {
+                Arg::Choice(option) => generate::format_named(option),
+                _ => Format::Int,
+            },
+            start: match start {
+                Arg::Var(var) => generate::first_double(&var),
+                _ => 0.0,
+            },
+            step: match step {
+                Arg::Var(var) => generate::first_double(&var),
+                _ => 1.0,
+            },
+            init: match init {
+                Arg::Int(value) => value != 0,
+                _ => true,
+            },
+        };
+        Ok(match generate::create(spec) {
+            Ok(var) => Value::Set(var),
+            Err(refusal) => self.refusal(refusal),
+        })
+    }
+
+    /// C `ff_replicate`: the object tiled `x` by `y` by `z` times. The object is an array, a string or
+    /// a text, and its count arguments are C's `int`s.
+    fn clone_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(
+            "clone",
+            args,
+            &[
+                Param::Any("object"),
+                Param::Int("x"),
+                Param::Int("y"),
+                Param::Int("z"),
+            ],
+        )?
+        else {
+            return Ok(Value::Failed);
+        };
+        let Ok([object, x, y, z]) = <[Arg; 4]>::try_from(parsed) else {
+            return Ok(Value::Failed);
+        };
+        let Arg::Var(object) = object else {
+            // C: `v == NULL`.
+            return Ok(self.fail("clone: No object specified\n"));
+        };
+        Ok(
+            match generate::clone(&object, int_arg(&x, 1), int_arg(&y, 1), int_arg(&z, 1)) {
+                Ok(var) => Value::Set(var),
+                Err(refusal) => self.refusal(refusal),
+            },
+        )
+    }
+
+    /// C `ff_random`, as `random`, `rand` and `rnoise` (each with its own default `type`). The seed is
+    /// C's `extract_int` of the first element.
+    fn random_call(&mut self, name: &str, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(
+            name,
+            args,
+            &[
+                Param::Int("x"),
+                Param::Int("y"),
+                Param::Int("z"),
+                Param::Val("seed"),
+                Param::Enum("type", generate::TYPES),
+            ],
+        )?
+        else {
+            return Ok(Value::Failed);
+        };
+        let Ok([x, y, z, seed, kind]) = <[Arg; 5]>::try_from(parsed) else {
+            return Ok(Value::Failed);
+        };
+        let dims = [int_arg(&x, 1), int_arg(&y, 1), int_arg(&z, 1)];
+        let seed = match seed {
+            Arg::Var(var) => Some(generate::first_int(&var)),
+            _ => None,
+        };
+        let source = match kind {
+            Arg::Choice(option) => generate::source_for(option),
+            _ => generate::default_source(name),
+        };
+        Ok(
+            match generate::random(&mut self.rng, name, dims, seed, source) {
+                Ok(var) => Value::Set(var),
+                Err(refusal) => self.refusal(refusal),
+            },
+        )
+    }
+
+    /// Reports a refusal from a generator: an error prints and gives NULL, and not ported stops the run.
+    fn refusal(&mut self, refusal: Refusal) -> Value {
+        match refusal {
+            Refusal::Error(message) => self.fail(message),
+            Refusal::NotPorted(what) => self.not_ported(&what),
+        }
     }
 
     /// C `ff_system`: the command's wait status, as an int.
@@ -542,6 +713,28 @@ impl Interp<'_> {
         };
         Ok(Value::Set(math::convert(to, Number::Real(value))))
     }
+}
+
+/// An INT argument as C reads it. A missing one keeps its default, `1` here.
+fn int_arg(arg: &Arg, default: i32) -> i32 {
+    match arg {
+        Arg::Int(value) => *value as i32,
+        _ => default,
+    }
+}
+
+/// A size argument of `create`. C keeps the sizes in `size_t`s that start at 1 and take an INT in
+/// their low four bytes, so a negative value becomes `2^32` minus its magnitude.
+fn size_arg(arg: &Arg) -> u64 {
+    u64::from(int_arg(arg, 1) as u32)
+}
+
+/// The option of an `ID_ENUM` that `text` names, ignoring ASCII case (C `strcasecmp`).
+fn choose(options: &'static [&'static str], text: &[u8]) -> Option<&'static str> {
+    options
+        .iter()
+        .copied()
+        .find(|option| option.as_bytes().eq_ignore_ascii_case(text))
 }
 
 /// A 1x1x1 numeric array as a cast reads it. `None` for any other shape.

@@ -79,6 +79,9 @@ pub struct Interp<'w> {
     /// Messages C prints to stdout: the parse errors in a function body, printed when it is stored.
     /// The driver writes them out after each statement.
     pub stdout: Vec<String>,
+    /// The generator state of `random`, `rand` and `rnoise`: glibc's `random` and `drand48` streams,
+    /// which C seeds from the clock when it starts.
+    pub rng: davinci_funcs::generate::Rng,
 }
 
 impl<'w> Interp<'w> {

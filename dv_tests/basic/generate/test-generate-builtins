@@ -1,0 +1,103 @@
+# generate builtins: create, clone and the random fills random, rand, rnoise.
+# create: C ff_create (c/ff.c). clone: C ff_replicate and replicate_text (c/ff.c).
+# random, rand, rnoise: C ff_random (c/ff_random.c), with glibc random(), drand48(), mrand48()
+# and the Box-Muller pairs of g_random(). Every random stream here is seeded, because C seeds
+# the unseeded streams from the clock at start. Expected values are observed on the C oracle.
+# Each statement's value prints as C prints it. Errors print to stderr and the script goes on.
+
+# create: formats, orders, initial values, saturation, step 0, init=0, keywords.
+create(3,1,1,format=byte);
+create(3,2,1,format=int,start=5,step=2);
+create(3,1,1,format=float,start=0.5,step=0.25);
+create(3,1,1,format=double,start=1,step=0.1);
+create(2,2,2,format=long,start=-3,step=1);
+create(4,1,1,format=short,start=-40000,step=20000);
+create(3,1,1,format=byte,start=-5,step=100);
+create(3,1,1,format=int,start=3e9,step=0);
+create(3,1,1,step=0,start=7);
+create(3,1,1,init=0);
+create(3,2,1,org=bil,format=int);
+create(3,2,1,org=bip,format=int,start=1);
+create(2,3,2,org=bil,format=int);
+create(2,3,2,org=zxy,format=int);
+create(2,2,2,format=DOUBLE,start=1);
+create(2,2,2,format=byte,org=bil,start=1.7,step=1.3);
+create(x=2,y=1,z=1);
+create(3,1,1,format=int,step=1.5,start=0);
+create(1,1,1,start=2.5,format=byte);
+create(3,1,1,format=float,start=1e40);
+create(2,1,1,format=double,start=1,step=0.1,init=0);
+create(2,1,1,format=long,start=1,step=1e30);
+create(0,2,2);
+create(2,2,0,format=int);
+create(3,1,1,start=create(2,1,1,format=double,start=3.9));
+create(-1,0,0);
+create(2,2,2,org=foo);
+create(2,2,2,format=foo);
+create(2,1,1,format=int,start="x");
+create(3,1,1,init=1.5);
+create(4294967297,1,1,format=byte);
+create(0,0,0);
+create(1073741824,1073741824,16,format=byte);
+
+# clone: arrays of each order and format, tiling, string objects, bad arguments.
+# Clone of a string to two or more lines makes a Text Buffer, which is not printed by the Rust
+# binary yet, so those statements are not pinned here.
+clone(1.0,3,2,1);
+clone(create(3,2,1,format=int),2,2,1);
+clone(create(3,2,1,format=int),1,1,2);
+clone(create(2,2,2,org=bil,format=int),2,1,1);
+clone(create(2,2,2,org=bip,format=int),1,2,1);
+clone(create(2,3,2,format=byte),2,3,1);
+clone(create(3,2,2,format=short,org=bip,start=1),1,2,1);
+clone(create(2,2,2,format=double,org=bip,start=1),1,1,2);
+clone(create(2,2,2,format=long,org=bil,start=1),1,2,1);
+clone(create(3,3,1,format=float,org=bip,start=1),2,2,2);
+clone(create(0,2,2),2,1,1);
+clone(3.7,2,1,1);
+clone(1,2,2,2);
+clone(create(2,3,2,format=float),0,1,1);
+clone(x=2);
+clone(create(2,2,1,format=int,start=1),-1);
+clone(create(2,1,1,format=double,start=1.5),2.9,1,1);
+clone("ab",3);
+clone("abc",1,1);
+
+# random, rand, rnoise: each stream, the seed as int and as double, keywords, errors.
+random(3,seed=1);
+random(3,seed=1,type=random);
+random(3,seed=1,type=rand);
+rand(3,seed=0);
+random(3,seed=-5,type=mrand48);
+random(3,seed=7,type=drand48);
+random(3,seed=7,type=uniform);
+random(3,seed=7,type=normal);
+random(3,seed=7,type=gaussian);
+random(3,seed=7,type=rnoise);
+rnoise(3,seed=7);
+random(3,2,2,seed=3,type=normal);
+random(x=0);
+rand(y=-1);
+random(z=0,type=rand);
+random(type=gauss,seed=1);
+random(type=Normal,seed=2);
+random(seed="a");
+random(seed=2.9,type=rand);
+random(seed=4294967297,type=rand);
+random(2,2,2,seed=1);
+random(seed=-1,type=random);
+random(3,seed=1,type=bogus);
+random(3,seed=1,type=normal,x=2);
+random(4,type=drand48,seed=-7);
+random(3,type=mrand48,seed=2147483647);
+random(type=random,x=2.5,seed=1);
+
+# The streams carry on from one call to the next, and normal keeps a pending value.
+random(2,type=normal,seed=10);random(2,type=normal);
+random(2,type=normal,seed=10);random(2,type=normal,seed=10);random(2,type=normal);
+random(2,type=rand,seed=5);random(2,type=random);random(2,type=mrand48);random(2,type=drand48);
+random(2,type=drand48,seed=0);random(2,type=drand48);
+random(2,type=rnoise,seed=-3);rnoise(1);random(1,type=normal);
+random(3,type=normal,seed=5);random(4,type=normal);random(1,type=normal);
+
+exit(0);
