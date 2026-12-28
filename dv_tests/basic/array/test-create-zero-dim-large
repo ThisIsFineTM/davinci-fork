@@ -1,0 +1,5 @@
+# A zero dimension makes the array empty, whatever the other sizes are. The
+# element count is 0 here, so the size check for create() must not reject it.
+a = create(2147483647,2147483647,0,format=byte);
+if (type(a) == "byte" && length(a) == 0) exit(0);
+exit(1);
