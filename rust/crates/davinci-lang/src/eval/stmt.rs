@@ -117,12 +117,6 @@ impl Interp {
             if !truth {
                 return Ok(());
             }
-            // C runs a NULL body by dereferencing it, and the process dies with SIGSEGV. The run
-            // refuses the statement instead.
-            if matches!(body, Stmt::Empty) {
-                self.not_ported("while with an empty body");
-                return Ok(());
-            }
             self.broken = 0;
             self.stmt_value(body)?;
             if self.broken != 0 && self.broken <= self.loop_depth {
