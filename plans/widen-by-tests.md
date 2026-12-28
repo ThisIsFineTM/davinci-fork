@@ -356,9 +356,18 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W4 — division `/`
 
-- [ ] Depends: W3. Files: as W3. Change: C's integer and float division, division by zero as C prints it.
-- [ ] Acceptance: `basic/math-op/test-div`, `test-sub-div`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W3. Files: `parser/expr.rs` (`mult` level), `eval/ops.rs`, `ast.rs` (`BinOp::Div`). Change: C's integer
+  division, division by zero as C prints it. Float division waits for W7: the language has no float values yet.
+- [x] Pin: `basic/math-op/test-div-types` (new; passes on C, refused on Rust before the port).
+- [ ] Acceptance: `basic/math-op/test-div` reports `no differences`. `test-sub-div` still refuses at the real literal `1.0`
+  (W7).
+- [x] Unit / Live: the common boxes. Live check on `basic/`: no script that was `no differences` on the parent
+  changed. Perf: not measured.
+- [x] C bug found: `MIN / -1` traps (SIGFPE). Fixed: `main` [#39](https://github.com/ThisIsFineTM/davinci-fork/pull/39),
+  and `c/pp_math.c` in this PR. Test `basic/math-op/test-div-overflow`.
+- [x] String operators: `-`, `*`, `/` on two strings give int 0; mixed operands refuse with C's message. Ruled: match C
+  (divergences, "Ambiguous behaviors", D).
+- PR: branch `port-w4-div`.
 
 #### W5 — modulus `%`
 
