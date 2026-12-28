@@ -7,6 +7,9 @@ A pass is cached under a key made of the Kani version, the workspace manifests a
 the proof's crate and of the workspace crates it depends on. Uncommitted edits count. Any change there
 reruns all of that crate's proofs. Failures and timeouts are never cached.
 
+Build output and run logs go to /dev/shm (RAM); only the small pass records stay on disk. Set
+CARGO_TARGET_DIR to build somewhere else.
+
 usage: scripts/kani-proofs.py [-p CRATE] [--harness SUBSTRING] [--no-cache]
 """
 
@@ -23,6 +26,7 @@ TIMEOUT = os.environ.get("KANI_PROOF_TIMEOUT", "5m")
 MEMORY = os.environ.get("KANI_MEM_MAX", "32G")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORKSPACE = ROOT / "rust"
+SCRATCH = pathlib.Path("/dev/shm") / f"davinci-kani-{hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]}"
 
 
 def output(*cmd, cwd=WORKSPACE):
@@ -94,7 +98,9 @@ def main():
 
     common = output("git", "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=ROOT).strip()
     cache = pathlib.Path(os.environ.get("KANI_CACHE_DIR", pathlib.Path(common) / "kani-cache"))
-    logs = cache / "logs"
+    os.environ.setdefault("CARGO_TARGET_DIR", str(SCRATCH / "target"))
+    logs = SCRATCH / "logs"
+    cache.mkdir(parents=True, exist_ok=True)
     logs.mkdir(parents=True, exist_ok=True)
     version = output("cargo", "kani", "--version")
     dirs = crate_dirs()

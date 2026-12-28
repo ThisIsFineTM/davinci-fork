@@ -79,6 +79,7 @@ Every translated function gets a Kani harness or a Verus specification, written 
 - Run Kani proofs with `scripts/kani-proofs.py` (`-p CRATE`, `--harness NAME`). It limits each proof to
   5 minutes and 32 GiB with no swap, and skips a proof that passed until its crate, a workspace crate it depends
   on, or Kani changes. A proof over a limit is not verified: make it smaller.
+- `/tmp` is on disk here. Put builds and transient logs under `/dev/shm`.
 
 Tool locations and harness placement: [the widening plan](plans/widen-by-tests.md#formal-verification-placement).
 
