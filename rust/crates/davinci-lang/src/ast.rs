@@ -4,6 +4,8 @@
 //! The C tree mixes nodes and values. Here statements and expressions are separate types, and
 //! literals are plain values until evaluation.
 
+use crate::ufunc::Define;
+
 /// A statement, as one `start` production of `c/parser.y` accepts it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
@@ -35,6 +37,11 @@ pub enum Stmt {
     Break,
     /// `continue` (C `ID_CONT`): goes on with the innermost loop's condition.
     Continue,
+    /// `return(expr)` (C `ID_RETURN`): ends the running user function with the value of `expr`, or
+    /// with nothing when `expr` has no value.
+    Return(Expr),
+    /// `define name(args) { ... }` (C `save_ufunc`). Storing it happens when the statement runs.
+    Define(Box<Define>),
 }
 
 /// An expression.

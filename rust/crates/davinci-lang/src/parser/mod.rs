@@ -54,6 +54,11 @@ pub struct Parser<'a> {
     /// Set while an `if` or `else` body is parsed, outside any `{ }`. The end of input then ends the
     /// body's last line, as a newline would, so the `if` runs (see `if_statement`).
     in_if_body: bool,
+    /// Compound statements and `if`, `while` and `for` bodies open around the current statement. A
+    /// `define` is refused inside any of them.
+    blocks: usize,
+    /// Set while a user function's body is parsed. A `define` is refused there too.
+    in_ufunc: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -65,6 +70,8 @@ impl<'a> Parser<'a> {
             nesting: 0,
             operators: 0,
             in_if_body: false,
+            blocks: 0,
+            in_ufunc: false,
         }
     }
 
