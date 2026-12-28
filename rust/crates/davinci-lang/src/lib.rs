@@ -137,7 +137,57 @@ mod verification {
 
 #[cfg(test)]
 mod tests {
-    use super::with_final_newline;
+    use std::io::{self, Write};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::{run, with_final_newline};
+
+    /// Sends each write down a channel. Its second write fails, so a run that keeps going after a
+    /// failed write stops there.
+    struct Lines {
+        sent: mpsc::Sender<String>,
+        writes: usize,
+    }
+
+    impl Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            if self.writes > 1 {
+                return Err(io::Error::other("stderr is closed"));
+            }
+            let _ = self.sent.send(String::from_utf8_lossy(buf).into_owned());
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Every pass of this loop fails, and the loop never ends. C prints each message as it occurs,
+    /// so the first one reaches stderr while the loop still runs. Messages held until the statement
+    /// ends never arrive here, and the receive times out. The run is on its own thread so that the
+    /// timeout can fail the test.
+    #[test]
+    fn a_loop_writes_each_message_as_it_occurs() {
+        let (sent, first) = mpsc::channel();
+        let (done, outcome) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut err = Lines { sent, writes: 0 };
+            let mut out = Vec::new();
+            let result = run(b"i=0\nwhile(i<1) zz+1\n", &mut out, &mut err);
+            let _ = done.send(result.is_err());
+        });
+        let message = first
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a message is written while the loop runs");
+        assert_eq!(message, "error: Variable not found: zz\n");
+        let stopped_on_write_error = outcome
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the run ends after the failed write");
+        assert!(stopped_on_write_error);
+    }
 
     /// The same property as the Kani proof, checked on every input of up to 3 bytes drawn from
     /// NUL, `a`, CR and LF. This runs when Kani is not available.
