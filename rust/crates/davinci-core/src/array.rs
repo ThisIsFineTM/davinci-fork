@@ -897,12 +897,18 @@ mod kani_proofs {
     /// The intermediate terms are never larger than the final index, so no other overflow path exists.
     fn index_fits_at(org: Org, s: usize, l: usize, b: usize) {
         let (x, y, z): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
-        kani::assume(x < s && y < l && z < b);
+        // Branches, not `kani::assume`: CBMC makes an assumption global. The grid has s = 0, and
+        // no coordinate is in range there, so an assumption would hold for no run and every
+        // assertion would pass vacuously.
+        if x >= s || y >= l || z >= b {
+            return;
+        }
         let spec = cpos_spec(
             org, s as u128, l as u128, b as u128, x as u128, y as u128, z as u128,
         );
-        kani::assume(spec.is_some());
-        let v = spec.unwrap();
+        let Some(v) = spec else {
+            return;
+        };
         match element_index(org, Shape::new(s, l, b), x, y, z) {
             Ok(i) => {
                 assert!(fits_usize(v));
