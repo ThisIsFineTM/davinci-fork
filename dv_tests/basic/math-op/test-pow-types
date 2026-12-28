@@ -1,0 +1,64 @@
+# Power `^` on scalar integers. C computes `pow` on doubles and stores the result in the promoted format. An int
+# result is cast without saturating, so 2^31 and 0^-1 give INT_MIN. A long result loses its low bits above 2^53,
+# and a result past the long range gives LONG_MIN. `^` groups left to right, binds tighter than `*`, `/` and `%`,
+# and takes a unary operand on the right, so -2^2 is (-2)^2. A negative exponent truncates toward zero (2^-1 is 0).
+# Two string operands give int 0.
+if (2^5 != 32) exit(1);
+if (3^4 != 81) exit(2);
+if (0^0 != 1) exit(3);
+if (5^0 != 1) exit(4);
+if (1^100 != 1) exit(5);
+if ((-2)^3 != -8) exit(6);
+if ((-2)^2 != 4) exit(7);
+if (-2^2 != 4) exit(8);
+if (2^3^2 != 64) exit(9);
+if (2*3^2 != 18) exit(10);
+if (2^3*2 != 16) exit(11);
+if (7%2^2 != 3) exit(12);
+if (12/2^2 != 3) exit(13);
+if (2^-1 != 0) exit(14);
+if (2^-2 != 0) exit(15);
+if (2^-1^2 != 0) exit(16);
+if (2^-2^2 != 0) exit(17);
+if (2^-(-3) != 8) exit(18);
+if (7^-2 != 0) exit(19);
+if (0^-1 != -2147483647-1) exit(20);
+if (2^31 != -2147483647-1) exit(21);
+if (2^32 != -2147483647-1) exit(22);
+if (46341^2 != -2147483647-1) exit(23);
+if (10^9 != 1000000000) exit(24);
+if (10^10 != -2147483647-1) exit(25);
+if ((-3)^3 != -27) exit(26);
+if ((-1)^1000001 != -1) exit(27);
+if (3^0 != 1) exit(28);
+if (0^5 != 0) exit(29);
+if (0^-5 != -2147483647-1) exit(30);
+if (2^2^2^2 != 256) exit(31);
+x = 5;
+if (x^2 != 25) exit(32);
+if (-x^2 != 25) exit(33);
+if (x^x != 3125) exit(34);
+if (2^x != 32) exit(35);
+if ((x^2)^2 != 625) exit(36);
+if (2^(3^2) != 512) exit(37);
+if ((1==0)^(1==0) != 1) exit(38);
+if ((1==1)^(1==0)^3 != 1) exit(39);
+if (3^(1==1) != 3) exit(40);
+if ((1==1)^-1 != 1) exit(41);
+if ((1==0)^(1==1) != 0) exit(42);
+if ((1==0)^2 != 0) exit(43);
+if (2^-(1==1) != 1) exit(44);
+if (4294967296^1 != 4294967296) exit(45);
+if (4294967297^1 != 4294967297) exit(46);
+if (9007199254740993^1 != 9007199254740992) exit(47);
+if (4294967296^2 != -9223372036854775807-1) exit(48);
+if ((4294967296+1)^2 != -9223372036854775807-1) exit(49);
+if (3037000500^2 != -9223372036854775807-1) exit(50);
+if (3037000499^2 != 9223372030926248960) exit(51);
+if (9223372036854775807^1 != -9223372036854775807-1) exit(52);
+if (1099511627776^1 != 1099511627776) exit(53);
+if (1099511627776^2 != -9223372036854775807-1) exit(54);
+if (4294967296^-1 != 0) exit(55);
+if (4294967296^0 != 1) exit(56);
+if ("ab"^"c" != 0) exit(57);
+exit(0);
