@@ -367,7 +367,7 @@ mod tests {
 mod kani_proofs {
     use davinci_core::{Array, ArrayData, Org, Shape, Var};
 
-    use super::format_value;
+    use super::{format_g7, format_value};
 
     /// A string prints as its bytes in double quotes and a newline, for any bytes.
     #[kani::proof]

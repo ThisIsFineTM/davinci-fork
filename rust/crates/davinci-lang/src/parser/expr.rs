@@ -227,3 +227,88 @@ fn binary_node(op: BinOp, lhs: Expr, rhs: Expr) -> Expr {
         rhs: Box::new(rhs),
     }
 }
+
+/// Kani proofs of the multiplicative and power levels. Run with `cargo kani -p davinci-lang`.
+#[cfg(kani)]
+mod kani_proofs {
+    use crate::ast::{BinOp, Expr};
+    use crate::lexer::{Tok, Token};
+    use crate::parser::Parser;
+
+    fn token(tok: Tok) -> Token {
+        Token {
+            tok,
+            width: 1,
+            line: 1,
+        }
+    }
+
+    fn two() -> Expr {
+        Expr::Int(2)
+    }
+
+    /// One of `* / % ^`, as its token and its node.
+    fn any_operator() -> (Tok, BinOp) {
+        match kani::any::<u8>() % 4 {
+            0 => (Tok::Punct(b'*'), BinOp::Mul),
+            1 => (Tok::Punct(b'/'), BinOp::Div),
+            2 => (Tok::Punct(b'%'), BinOp::Mod),
+            _ => (Tok::Punct(b'^'), BinOp::Pow),
+        }
+    }
+
+    /// `2 op1 2 op2 2` parses as C's grammar gives it. `^` binds tighter than `* / %`, and each
+    /// level is left-associative. So `^` then `^` is `(2^2)^2`, `*` then `^` is `2*(2^2)`, and any
+    /// other pair is `(2 op1 2) op2 2`.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn mult_and_power_follow_c_precedence_and_associativity() {
+        let (t1, op1) = any_operator();
+        let (t2, op2) = any_operator();
+        let toks = vec![
+            token(Tok::Int("2".to_string())),
+            token(t1),
+            token(Tok::Int("2".to_string())),
+            token(t2),
+            token(Tok::Int("2".to_string())),
+            token(Tok::Eof),
+        ];
+        let mut parser = Parser::new(&toks);
+        let got = parser.mult();
+        let expected = if op1 != BinOp::Pow && op2 == BinOp::Pow {
+            Expr::Binary {
+                op: op1,
+                lhs: Box::new(two()),
+                rhs: Box::new(Expr::Binary {
+                    op: BinOp::Pow,
+                    lhs: Box::new(two()),
+                    rhs: Box::new(two()),
+                }),
+            }
+        } else {
+            Expr::Binary {
+                op: op2,
+                lhs: Box::new(Expr::Binary {
+                    op: op1,
+                    lhs: Box::new(two()),
+                    rhs: Box::new(two()),
+                }),
+                rhs: Box::new(two()),
+            }
+        };
+        assert!(got == Ok(expected));
+    }
+
+    /// `power` does not take a multiplicative operator: `2 * 2` leaves `*` for the caller.
+    #[kani::proof]
+    fn power_stops_before_a_multiplicative_operator() {
+        let toks = vec![
+            token(Tok::Int("2".to_string())),
+            token(Tok::Punct(b'*')),
+            token(Tok::Int("2".to_string())),
+            token(Tok::Eof),
+        ];
+        let mut parser = Parser::new(&toks);
+        assert!(parser.power() == Ok(two()));
+    }
+}
