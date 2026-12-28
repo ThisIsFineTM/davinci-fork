@@ -66,3 +66,70 @@ mod tests {
         assert_eq!(Var::Str(vec![]).format(), None);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+    use crate::array::{Org, Shape};
+
+    /// A numeric cube of format `f` is named `want` by `type_name` and reports `f` as its format.
+    fn check_array_name(f: Format, want: &str) {
+        let v = Var::Array(Array::zeroed(Org::Bsq, Shape::new(1, 1, 1), f).unwrap());
+        assert_eq!(v.type_name(), want);
+        assert_eq!(v.format(), Some(f));
+        // Dropping a `Var` makes CBMC unroll its recursive drop glue; see `structure.rs`.
+        std::mem::forget(v);
+    }
+
+    /// `ff_format` prints the `FORMAT2STR` name for numeric cubes (`c/ff.c:652`, `c/init.c`).
+    /// One harness per storable format, so each string compare is a separate proof.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn type_name_of_byte_array_is_byte() {
+        check_array_name(Format::Byte, "byte");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn type_name_of_short_array_is_short() {
+        check_array_name(Format::Short, "short");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn type_name_of_int_array_is_int() {
+        check_array_name(Format::Int, "int");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn type_name_of_float_array_is_float() {
+        check_array_name(Format::Float, "float");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn type_name_of_long_array_is_long() {
+        check_array_name(Format::Long, "long");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn type_name_of_double_array_is_double() {
+        check_array_name(Format::Double, "double");
+    }
+
+    /// The non-array values have fixed names and no format (`c/ff.c:652`).
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn type_name_of_non_array_values_matches_c() {
+        let s = Var::Str(vec![]);
+        let t = Var::Text(crate::text::TextArray::default());
+        let st = Var::Struct(crate::structure::Structure::new());
+        assert_eq!(s.type_name(), "STRING");
+        assert_eq!(t.type_name(), "TEXT");
+        assert_eq!(st.type_name(), "STRUCT");
+        assert_eq!(s.format(), None);
+        std::mem::forget((s, t, st));
+    }
+}

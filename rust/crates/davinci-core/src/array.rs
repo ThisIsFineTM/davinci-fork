@@ -775,3 +775,548 @@ mod tests {
         assert_eq!(Format::promote(Format::Byte, Format::Short), Format::Short);
     }
 }
+
+/// Kani proofs for this module. Each harness calls the shipped function. The specs are C's
+/// tables (`c/parser.h`, `c/init.c`, `c/pp_math.c:444`), written in wider integers.
+///
+/// Allocation sizes are concrete wherever a buffer depends on them. `CoreError` is matched
+/// rather than compared, which keeps the solver out of string comparisons. Both bound each
+/// proof to the 5-minute and 32 GiB limits of `scripts/kani-proofs.py`.
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Boundary sizes for the overflow proofs: empty, one, small, a 2^32 square and `usize::MAX`.
+    const SIZES: [usize; 5] = [0, 1, 3, 1 << 32, usize::MAX];
+
+    fn any_org() -> Org {
+        match kani::any::<u8>() % 3 {
+            0 => Org::Bsq,
+            1 => Org::Bil,
+            _ => Org::Bip,
+        }
+    }
+
+    /// Every format, including the unported ones, so the refusals are covered too.
+    fn any_format() -> Format {
+        match kani::any::<u8>() % 10 {
+            0 => Format::Byte,
+            1 => Format::Short,
+            2 => Format::Int,
+            3 => Format::Float,
+            4 => Format::VaxFloat,
+            5 => Format::VaxInteger,
+            6 => Format::Long,
+            7 => Format::Double,
+            8 => Format::UShort,
+            _ => Format::UInt,
+        }
+    }
+
+    fn any_unported() -> Format {
+        match kani::any::<u8>() % 4 {
+            0 => Format::VaxFloat,
+            1 => Format::VaxInteger,
+            2 => Format::UShort,
+            _ => Format::UInt,
+        }
+    }
+
+    /// C `c` codes of `c/parser.h:287-296`.
+    fn c_code(f: Format) -> u8 {
+        match f {
+            Format::Byte => 1,
+            Format::Short => 2,
+            Format::Int => 3,
+            Format::Float => 4,
+            Format::VaxFloat => 5,
+            Format::VaxInteger => 6,
+            Format::Long => 7,
+            Format::Double => 8,
+            Format::UShort => 9,
+            Format::UInt => 10,
+        }
+    }
+
+    /// `cpos` in `u128`, so the spec itself cannot wrap. `None` if even `u128` overflows.
+    /// Storage order is the script order for this spec (`docs/porting/value-type.md`, section 2).
+    fn cpos_spec(org: Org, s: u128, l: u128, b: u128, x: u128, y: u128, z: u128) -> Option<u128> {
+        fn lin(a: u128, stride: u128, n: u128) -> Option<u128> {
+            stride.checked_mul(n)?.checked_add(a)
+        }
+        match org {
+            Org::Bsq => lin(x, s, lin(y, l, z)?),
+            Org::Bil => lin(x, s, lin(z, b, y)?),
+            Org::Bip => lin(z, b, lin(x, s, y)?),
+        }
+    }
+
+    fn fits_usize(v: u128) -> bool {
+        v <= usize::MAX as u128
+    }
+
+    /// Sizes up to 2^10 per axis, so the whole C formula is checked in SAT.
+    #[kani::proof]
+    fn element_index_is_the_c_cpos_formula_in_range() {
+        let org = any_org();
+        let (s, l, b): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
+        kani::assume(s < 1 << 10 && l < 1 << 10 && b < 1 << 10);
+        let (x, y, z): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
+        kani::assume(x < s && y < l && z < b);
+        let want = cpos_spec(
+            org, s as u128, l as u128, b as u128, x as u128, y as u128, z as u128,
+        )
+        .unwrap();
+        assert_eq!(
+            element_index(org, Shape::new(s, l, b), x, y, z),
+            Ok(want as usize)
+        );
+    }
+
+    /// Any sizes, coordinates outside the shape: `IndexOutOfRange` with the same coordinates.
+    #[kani::proof]
+    fn element_index_reports_out_of_range_coordinates() {
+        let org = any_org();
+        let shape = Shape::new(kani::any(), kani::any(), kani::any());
+        let (x, y, z): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
+        kani::assume(x >= shape.samples() || y >= shape.lines() || z >= shape.bands());
+        match element_index(org, shape, x, y, z) {
+            Err(CoreError::IndexOutOfRange {
+                x: ex,
+                y: ey,
+                z: ez,
+            }) => {
+                assert!(ex == x && ey == y && ez == z);
+            }
+            _ => panic!("out-of-range coordinates must be IndexOutOfRange"),
+        }
+    }
+
+    /// One boundary shape, in-range symbolic coordinates. `Ok` exactly when the C index fits
+    /// `usize`, and `Overflow` otherwise. Shapes whose `u128` spec itself overflows are excluded.
+    /// The intermediate terms are never larger than the final index, so no other overflow path exists.
+    fn index_fits_at(org: Org, s: usize, l: usize, b: usize) {
+        let (x, y, z): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
+        // Branches, not `kani::assume`: CBMC makes an assumption global. The grid has s = 0, and
+        // no coordinate is in range there, so an assumption would hold for no run and every
+        // assertion would pass vacuously.
+        if x >= s || y >= l || z >= b {
+            return;
+        }
+        let spec = cpos_spec(
+            org, s as u128, l as u128, b as u128, x as u128, y as u128, z as u128,
+        );
+        let Some(v) = spec else {
+            return;
+        };
+        match element_index(org, Shape::new(s, l, b), x, y, z) {
+            Ok(i) => {
+                assert!(fits_usize(v));
+                assert_eq!(i as u128, v);
+            }
+            Err(e) => {
+                assert!(!fits_usize(v));
+                assert!(matches!(e, CoreError::Overflow));
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn element_index_ok_iff_the_index_fits_usize_bsq() {
+        for s in SIZES {
+            for l in SIZES {
+                for b in SIZES {
+                    index_fits_at(Org::Bsq, s, l, b);
+                }
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn element_index_ok_iff_the_index_fits_usize_bil() {
+        for s in SIZES {
+            for l in SIZES {
+                for b in SIZES {
+                    index_fits_at(Org::Bil, s, l, b);
+                }
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn element_index_ok_iff_the_index_fits_usize_bip() {
+        for s in SIZES {
+            for l in SIZES {
+                for b in SIZES {
+                    index_fits_at(Org::Bip, s, l, b);
+                }
+            }
+        }
+    }
+
+    /// Sizes up to 3 per axis: over all in-range coordinates, the indices are distinct and
+    /// cover `0..count`, so the layout uses the buffer exactly once.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn element_index_is_a_bijection_onto_the_buffer() {
+        let org = any_org();
+        let (s, l, b): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
+        kani::assume(s <= 3 && l <= 3 && b <= 3);
+        let shape = Shape::new(s, l, b);
+        let n = s * l * b;
+        let mut seen: u64 = 0;
+        for z in 0..b {
+            for y in 0..l {
+                for x in 0..s {
+                    let i = element_index(org, shape, x, y, z).unwrap();
+                    assert!(i < n);
+                    assert!((seen & (1 << i)) == 0);
+                    seen |= 1 << i;
+                }
+            }
+        }
+        assert!(seen.count_ones() as usize == n);
+    }
+
+    /// `promote` for every pair of the ten formats. The C rule is the larger code, with float
+    /// and long giving double (owner ruling, `docs/porting/value-type.md`, section 3).
+    #[kani::proof]
+    fn promote_is_the_larger_c_code_with_float_long_as_double() {
+        let (a, b) = (any_format(), any_format());
+        let want = if (a == Format::Float && b == Format::Long)
+            || (a == Format::Long && b == Format::Float)
+        {
+            Format::Double
+        } else if c_code(a) >= c_code(b) {
+            a
+        } else {
+            b
+        };
+        assert!(Format::promote(a, b) == want);
+        assert!(Format::promote(a, b) == Format::promote(b, a));
+    }
+
+    /// Every format's code is C's code, and `from_code` inverts it.
+    #[kani::proof]
+    fn format_codes_match_c_and_invert() {
+        let f = any_format();
+        assert!(f.code() == c_code(f));
+        assert!(Format::from_code(c_code(f)) == Some(f));
+    }
+
+    /// Any byte: `from_code` is `Some` exactly for C's codes 1 to 10, and inverts `code`.
+    #[kani::proof]
+    fn format_from_code_accepts_exactly_c_codes() {
+        let code: u8 = kani::any();
+        match Format::from_code(code) {
+            Some(f) => {
+                assert!((1..=10).contains(&code));
+                assert!(f.code() == code);
+            }
+            None => assert!(!(1..=10).contains(&code)),
+        }
+    }
+
+    /// `NBYTES` (`c/parser.h:299`) and `FORMAT2STR` (`c/init.c`), for any format.
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn format_bytes_and_names_match_c() {
+        const NBYTES: [usize; 10] = [1, 2, 4, 4, 4, 2, 8, 8, 2, 4];
+        let f = any_format();
+        assert!(f.storage_bytes() == NBYTES[usize::from(c_code(f)) - 1]);
+        let want = match f {
+            Format::Byte => Some("byte"),
+            Format::Short => Some("short"),
+            Format::Int => Some("int"),
+            Format::Float => Some("float"),
+            Format::VaxFloat => Some("vax float"),
+            Format::VaxInteger => Some("vax integer"),
+            Format::Long => Some("long"),
+            Format::Double => Some("double"),
+            Format::UShort => Some("unsigned short"),
+            Format::UInt => None,
+        };
+        assert!(f.name() == want);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn org_from_code_accepts_exactly_c_codes() {
+        let code: u8 = kani::any();
+        match Org::from_code(code) {
+            Some(o) => {
+                assert!(code <= 2);
+                assert!(o.code() == code);
+            }
+            None => assert!(code > 2),
+        }
+        let o = any_org();
+        let want = match o {
+            Org::Bsq => "bsq",
+            Org::Bil => "bil",
+            Org::Bip => "bip",
+        };
+        assert!(o.name() == want);
+    }
+
+    /// Any signed triple: `Ok` exactly when no size is negative, and then the sizes are kept.
+    #[kani::proof]
+    fn shape_from_signed_rejects_exactly_the_negative_sizes() {
+        let (s, l, b): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+        let r = Shape::from_signed(s, l, b);
+        if s >= 0 && l >= 0 && b >= 0 {
+            assert!(r == Ok(Shape::new(s as usize, l as usize, b as usize)));
+        } else {
+            assert!(matches!(r, Err(CoreError::NegativeDimension)));
+        }
+    }
+
+    /// Sizes up to 2^21 per axis, so the product fits `usize`: `element_count` is the exact product.
+    #[kani::proof]
+    fn element_count_is_the_exact_product_when_it_fits() {
+        let (s, l, b): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
+        kani::assume(s <= 1 << 21 && l <= 1 << 21 && b <= 1 << 21);
+        match Shape::new(s, l, b).element_count() {
+            Ok(n) => assert!(n == s * l * b),
+            Err(_) => panic!("a product of 2^63 or less is not an overflow"),
+        }
+    }
+
+    /// Boundary sizes: `element_count` is `Ok` exactly when the product fits `usize`, else `Overflow`.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn element_count_overflows_exactly_past_usize() {
+        for s in SIZES {
+            for l in SIZES {
+                for b in SIZES {
+                    // Known defect, not fixed (question for the owner, see the PR): with `b == 0` the
+                    // product is 0, but `element_count` reports `Overflow` when `s * l` overflows.
+                    if b == 0 && s.checked_mul(l).is_none() {
+                        continue;
+                    }
+                    let spec = (s as u128)
+                        .checked_mul(l as u128)
+                        .and_then(|n| n.checked_mul(b as u128));
+                    let fits = matches!(spec, Some(v) if fits_usize(v));
+                    match Shape::new(s, l, b).element_count() {
+                        Ok(n) => {
+                            assert!(fits);
+                            assert!(n as u128 == spec.unwrap());
+                        }
+                        Err(e) => {
+                            assert!(!fits);
+                            assert!(matches!(e, CoreError::Overflow));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Any ported format, lengths 0, 1 and 4 (concrete, so each allocation has a fixed size):
+    /// a zero buffer of that length, with the format kept.
+    fn zeroed_is_zero(format: Format) {
+        for len in [0usize, 1, 4] {
+            let data = ArrayData::zeroed(format, len).unwrap();
+            assert!(data.format() == format);
+            assert!(data.len() == len);
+            for i in 0..len {
+                assert!(data.get(i) == Some(0.0));
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn zeroed_byte_buffer_is_zero() {
+        zeroed_is_zero(Format::Byte);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn zeroed_short_buffer_is_zero() {
+        zeroed_is_zero(Format::Short);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn zeroed_int_buffer_is_zero() {
+        zeroed_is_zero(Format::Int);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn zeroed_float_buffer_is_zero() {
+        zeroed_is_zero(Format::Float);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn zeroed_long_buffer_is_zero() {
+        zeroed_is_zero(Format::Long);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn zeroed_double_buffer_is_zero() {
+        zeroed_is_zero(Format::Double);
+    }
+
+    /// Unported formats are refused before any allocation, for lengths 0, 1 and 4.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn zeroed_unported_formats_are_not_ported() {
+        let format = any_unported();
+        for len in [0usize, 1, 4] {
+            match ArrayData::zeroed(format, len) {
+                Err(CoreError::NotPorted(_)) => {}
+                _ => panic!("an unported format is NotPorted"),
+            }
+        }
+    }
+
+    /// A buffer the allocator refuses is `Allocation`, not an abort.
+    #[kani::proof]
+    fn zeroed_refused_allocation_is_an_error() {
+        match ArrayData::zeroed(Format::Byte, usize::MAX) {
+            Err(CoreError::Allocation { elements }) => assert!(elements == usize::MAX),
+            _ => panic!("an impossible allocation is Allocation"),
+        }
+    }
+
+    /// Shape up to 3 per axis (symbolic: no allocation depends on it). Data lengths are the
+    /// concrete values 0..=28, which cover every element count. `Ok` exactly when the data
+    /// holds the element count.
+    #[kani::proof]
+    #[kani::unwind(30)]
+    fn array_new_accepts_exactly_the_element_count() {
+        let org = any_org();
+        let shape = Shape::new(kani::any(), kani::any(), kani::any());
+        kani::assume(shape.samples() <= 3 && shape.lines() <= 3 && shape.bands() <= 3);
+        let count = shape.samples() * shape.lines() * shape.bands();
+        for len in 0..=28usize {
+            match Array::new(org, shape, ArrayData::Byte(vec![0; len])) {
+                Ok(a) => {
+                    assert!(len == count);
+                    assert!(a.data().len() == len);
+                }
+                Err(CoreError::DataLength { expected, actual }) => {
+                    assert!(len != count);
+                    assert!(expected == count && actual == len);
+                }
+                Err(_) => panic!("only DataLength is possible here"),
+            }
+        }
+    }
+
+    /// Element reads. Shapes are concrete (0..=2 per axis), so each buffer has a fixed size.
+    /// Organization and coordinates are symbolic. In range: the value at the C index,
+    /// widened to `f64`. Out of range: `IndexOutOfRange`.
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn element_reads_the_c_index_of_the_buffer() {
+        let org = any_org();
+        let (x, y, z): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
+        for s in 0..=2usize {
+            for l in 0..=2usize {
+                for b in 0..=2usize {
+                    let n = s * l * b;
+                    let mut v = vec![0i32; n];
+                    for i in 0..n {
+                        v[i] = kani::any();
+                    }
+                    let a = Array::new(org, Shape::new(s, l, b), ArrayData::Int(v)).unwrap();
+                    let got = a.element(x, y, z);
+                    if x < s && y < l && z < b {
+                        let idx = cpos_spec(
+                            org, s as u128, l as u128, b as u128, x as u128, y as u128, z as u128,
+                        )
+                        .unwrap() as usize;
+                        let stored = match a.data() {
+                            ArrayData::Int(w) => w[idx],
+                            _ => unreachable!(),
+                        };
+                        assert!(got == Ok(f64::from(stored)));
+                    } else {
+                        assert!(matches!(got, Err(CoreError::IndexOutOfRange { .. })));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Zero arrays of `format` for every shape 0..=2 per axis (concrete sizes). The shape and
+    /// the organization come back unchanged.
+    fn zeroed_keeps_shape(format: Format) {
+        let org = any_org();
+        for s in 0..=2usize {
+            for l in 0..=2usize {
+                for b in 0..=2usize {
+                    let shape = Shape::new(s, l, b);
+                    let a = Array::zeroed(org, shape, format).unwrap();
+                    assert!(a.format() == format);
+                    assert!(a.shape() == shape);
+                    assert!(a.org() == org);
+                    assert!(a.data().len() == s * l * b);
+                }
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn array_zeroed_byte_keeps_shape() {
+        zeroed_keeps_shape(Format::Byte);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn array_zeroed_short_keeps_shape() {
+        zeroed_keeps_shape(Format::Short);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn array_zeroed_int_keeps_shape() {
+        zeroed_keeps_shape(Format::Int);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn array_zeroed_float_keeps_shape() {
+        zeroed_keeps_shape(Format::Float);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn array_zeroed_long_keeps_shape() {
+        zeroed_keeps_shape(Format::Long);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn array_zeroed_double_keeps_shape() {
+        zeroed_keeps_shape(Format::Double);
+    }
+
+    /// Unported formats are `NotPorted` for every shape 0..=2 per axis (concrete sizes).
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn array_zeroed_unported_formats_are_not_ported() {
+        let format = any_unported();
+        let org = any_org();
+        for s in 0..=2usize {
+            for l in 0..=2usize {
+                for b in 0..=2usize {
+                    match Array::zeroed(org, Shape::new(s, l, b), format) {
+                        Err(CoreError::NotPorted(_)) => {}
+                        _ => panic!("an unported format is NotPorted"),
+                    }
+                }
+            }
+        }
+    }
+}

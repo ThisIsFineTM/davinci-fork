@@ -50,3 +50,24 @@ mod tests {
         assert_eq!(t.row(0), Some(&[0xff, 0xfe][..]));
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Two rows of any byte each. The row count is the list length, and `row(i)` is row `i`
+    /// for `i < count` and `None` after. C keeps `Row` and `text` apart (`c/parser.h:135-138`).
+    #[kani::proof]
+    fn row_indexes_the_list_and_count_is_its_length() {
+        let (r0, r1): (u8, u8) = (kani::any(), kani::any());
+        let t = TextArray::new(vec![vec![r0], vec![r1]]);
+        assert_eq!(t.len(), 2);
+        assert_eq!(t.is_empty(), false);
+        let i: usize = kani::any();
+        match i {
+            0 => assert_eq!(t.row(i), Some(&[r0][..])),
+            1 => assert_eq!(t.row(i), Some(&[r1][..])),
+            _ => assert_eq!(t.row(i), None),
+        }
+    }
+}

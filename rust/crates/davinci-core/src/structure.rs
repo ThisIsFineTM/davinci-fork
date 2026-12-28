@@ -110,3 +110,115 @@ mod tests {
         assert_eq!(s.get(b""), None);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    const NAMES: [&[u8]; 3] = [b"a", b"b", b"c"];
+
+    /// The one byte a harness stores in a `Var::Str`.
+    fn byte(v: &Var) -> u8 {
+        match v {
+            Var::Str(s) => s[0],
+            _ => unreachable!(),
+        }
+    }
+
+    /// A structure with the fields `pre` in order, each holding a concrete byte. The names in
+    /// `pre` are distinct, so the fixture is what `set` would leave. It is built directly, not by
+    /// calling `set`, which made CBMC too slow with two fields.
+    fn build(pre: &[&[u8]]) -> Structure {
+        let mut fields = Vec::new();
+        for (i, name) in pre.iter().enumerate() {
+            fields.push(Field {
+                name: Some(name.to_vec()),
+                value: Var::Str(vec![i as u8 + 1]),
+            });
+        }
+        Structure { fields }
+    }
+
+    /// Fields `pre` set beforehand (names and values concrete), then one more `set` of name `n`
+    /// with any byte. Replacing keeps the position and returns the old value. Appending adds one
+    /// field. Other names are untouched. C: `add_struct`, which replaces through `Narray_replace`.
+    ///
+    /// The names are concrete: every name case is its own harness below (replace the first or
+    /// second field, or append). With symbolic names CBMC did not finish in five minutes.
+    fn check_set(pre: &[&[u8]], n: &[u8]) {
+        let mut s = build(pre);
+        // Rebuilt, not cloned: a derived `clone` over the recursive `Var` did not finish in CBMC.
+        let before = build(pre);
+        let b: u8 = kani::any();
+        let ret = s.set(n, Var::Str(vec![b]));
+
+        assert!(s.get(n).map(byte) == Some(b));
+        if before.get(n).is_some() {
+            assert!(ret.as_ref().map(byte) == before.get(n).map(byte));
+            assert!(s.len() == before.len());
+        } else {
+            assert!(ret.is_none());
+            assert!(s.len() == before.len() + 1);
+        }
+        for i in 0..before.len() {
+            assert!(s.fields()[i].name.as_deref() == before.fields()[i].name.as_deref());
+        }
+        for m in NAMES {
+            if m != n {
+                assert!(s.get(m).map(byte) == before.get(m).map(byte));
+            }
+        }
+        // Dropping a `Structure` makes CBMC unroll the recursive drop glue of `Var`, which took
+        // more than five minutes. The harness leaks instead; `set` itself never drops anything.
+        std::mem::forget(s);
+        std::mem::forget(before);
+        std::mem::forget(ret);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn set_into_empty_structure_appends() {
+        check_set(&[], b"a");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn set_replaces_the_only_field() {
+        check_set(&[b"a"], b"a");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn set_appends_after_one_field() {
+        check_set(&[b"a"], b"b");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn set_replaces_the_first_of_two_fields() {
+        check_set(&[b"a", b"b"], b"a");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn set_replaces_the_second_of_two_fields() {
+        check_set(&[b"a", b"b"], b"b");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn set_appends_after_two_fields() {
+        check_set(&[b"a", b"b"], b"c");
+    }
+
+    /// An unnamed field never matches a name, not even the empty name.
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn push_unnamed_never_matches_a_name() {
+        let mut s = Structure::new();
+        s.push_unnamed(Var::Str(vec![]));
+        assert!(s.len() == 1);
+        assert!(s.fields()[0].name.is_none());
+        assert!(s.get(b"").is_none());
+    }
+}
