@@ -261,6 +261,102 @@ pub fn element_coordinates(org: Org, shape: Shape, i: usize) -> (usize, usize, u
     }
 }
 
+/// One axis of a subset, as the script gives it: `lo`, `hi` and `step`, 1-based, where `0` means the
+/// default (the first element, the last element, every element). C `Range` (`c/parser.h`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AxisRange {
+    pub lo: i64,
+    pub hi: i64,
+    pub step: i64,
+}
+
+/// The physical axis that script axis `k` (0 samples, 1 lines, 2 bands) occupies in
+/// organization `org`. C `orders` (`c/array.c`). Physical axis 0 is the fastest in memory.
+const ORDERS: [[usize; 3]; 3] = [[0, 1, 2], [0, 2, 1], [1, 2, 0]];
+
+/// The physical sizes of a cube: its sizes on the three physical axes of `org` (C `V_SIZE`).
+/// BIL is samples, bands, lines in memory order; BIP is bands, samples, lines.
+fn physical_sizes(org: Org, shape: Shape) -> [usize; 3] {
+    let script = [shape.samples(), shape.lines(), shape.bands()];
+    let mut out = [0; 3];
+    for (k, size) in script.into_iter().enumerate() {
+        out[ORDERS[org.code() as usize][k]] = size;
+    }
+    out
+}
+
+/// A subset of a cube, as C `extract_array` (`c/array.c`) takes it. `ranges` are the script's
+/// ranges on samples, lines and bands, in that order; an axis without one is the whole axis.
+///
+/// Returns `None` where C reports `Illegal range value.`: after the defaults, a bound below 1, a step
+/// below 1, `lo` above `hi`, or `hi` past the axis. The result has the same organization. The
+/// elements are copied in the order C copies them (the last physical axis outermost), so the
+/// result's memory layout is C's.
+pub fn extract(array: &Array, ranges: &[AxisRange]) -> Option<Array> {
+    let org = array.org();
+    let sizes = physical_sizes(org, array.shape());
+    let mut lo = [0i64; 3];
+    let mut hi = [0i64; 3];
+    let mut step = [1i64; 3];
+    for (k, &axis) in ORDERS[org.code() as usize].iter().enumerate() {
+        let range = ranges.get(k).copied().unwrap_or_default();
+        let max = i64::try_from(sizes[axis]).ok()?;
+        let lo_k = if range.lo == 0 { 1 } else { range.lo };
+        let hi_k = if range.hi == 0 { max } else { range.hi };
+        let step_k = if range.step == 0 { 1 } else { range.step };
+        if lo_k < 0 || hi_k < 0 || step_k < 0 || lo_k > hi_k || hi_k > max {
+            return None;
+        }
+        lo[axis] = lo_k - 1;
+        hi[axis] = hi_k - 1;
+        step[axis] = step_k;
+    }
+
+    let mut count = [0usize; 3];
+    for axis in 0..3 {
+        let n = (hi[axis] - lo[axis]) / step[axis] + 1;
+        count[axis] = usize::try_from(n).ok()?;
+    }
+
+    let [s0, s1, _] = sizes;
+    let mut indices = Vec::new();
+    let mut i = lo[2];
+    while i <= hi[2] {
+        let row = i as usize * s0 * s1;
+        let mut j = lo[1];
+        while j <= hi[1] {
+            let base = row + j as usize * s0;
+            let mut k = lo[0];
+            while k <= hi[0] {
+                indices.push(base + k as usize);
+                k += step[0];
+            }
+            j += step[1];
+        }
+        i += step[2];
+    }
+
+    let data = gather(array.data(), &indices);
+    let shape = Shape::new(
+        count[ORDERS[org.code() as usize][0]],
+        count[ORDERS[org.code() as usize][1]],
+        count[ORDERS[org.code() as usize][2]],
+    );
+    Array::new(org, shape, data).ok()
+}
+
+/// The elements at the given buffer positions, in that order.
+fn gather(data: &ArrayData, indices: &[usize]) -> ArrayData {
+    match data {
+        ArrayData::Byte(v) => ArrayData::Byte(indices.iter().map(|&i| v[i]).collect()),
+        ArrayData::Short(v) => ArrayData::Short(indices.iter().map(|&i| v[i]).collect()),
+        ArrayData::Int(v) => ArrayData::Int(indices.iter().map(|&i| v[i]).collect()),
+        ArrayData::Long(v) => ArrayData::Long(indices.iter().map(|&i| v[i]).collect()),
+        ArrayData::Float(v) => ArrayData::Float(indices.iter().map(|&i| v[i]).collect()),
+        ArrayData::Double(v) => ArrayData::Double(indices.iter().map(|&i| v[i]).collect()),
+    }
+}
+
 /// The shape of an element-wise operation on cubes of shapes `a` and `b`, or `None` if the
 /// operation is refused.
 ///
@@ -1447,5 +1543,173 @@ mod kani_proofs {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod extract_tests {
+    //! Expected values are the C binary's output (`create` with `org=`, then the subset), read in
+    //! script order: samples fastest, then lines, then bands. C fills a created cube by script
+    //! coordinates, so the same values hold for every organization.
+    use super::*;
+
+    /// A cube whose element at script coordinates `(x, y, z)` is `value(x, y, z)`, stored at its
+    /// buffer position for `org`.
+    fn cube(org: Org, shape: Shape, value: impl Fn(usize, usize, usize) -> i32) -> Array {
+        let mut data = vec![0i32; shape.element_count().unwrap()];
+        for z in 0..shape.bands() {
+            for y in 0..shape.lines() {
+                for x in 0..shape.samples() {
+                    data[element_index(org, shape, x, y, z).unwrap()] = value(x, y, z);
+                }
+            }
+        }
+        Array::new(org, shape, ArrayData::Int(data)).unwrap()
+    }
+
+    /// The elements in script order: samples fastest, then lines, then bands.
+    fn script_values(a: &Array) -> Vec<i64> {
+        let s = a.shape();
+        let mut out = Vec::new();
+        for z in 0..s.bands() {
+            for y in 0..s.lines() {
+                for x in 0..s.samples() {
+                    out.push(a.element(x, y, z).unwrap() as i64);
+                }
+            }
+        }
+        out
+    }
+
+    fn dims(a: &Array) -> (usize, usize, usize) {
+        (a.shape().samples(), a.shape().lines(), a.shape().bands())
+    }
+
+    /// `lo:hi:step` on one axis; `AxisRange::default()` is the whole axis.
+    fn r(lo: i64, hi: i64, step: i64) -> AxisRange {
+        AxisRange { lo, hi, step }
+    }
+
+    fn big(org: Org) -> Array {
+        // 3 samples, 4 lines, 2 bands: value = 1 + x + 3y + 12z.
+        cube(org, Shape::new(3, 4, 2), |x, y, z| {
+            (1 + x + 3 * y + 12 * z) as i32
+        })
+    }
+
+    #[test]
+    fn the_whole_cube_is_the_cube_in_every_organization() {
+        for org in [Org::Bsq, Org::Bil, Org::Bip] {
+            let a = big(org);
+            let all = extract(&a, &[]).unwrap();
+            assert_eq!(dims(&all), (3, 4, 2));
+            assert_eq!(script_values(&all), (1..=24).collect::<Vec<i64>>());
+            let zero = extract(&a, &[r(0, 0, 0), r(0, 0, 0), r(0, 0, 0)]).unwrap();
+            assert_eq!(zero, all);
+        }
+    }
+
+    #[test]
+    fn a_single_index_takes_a_plane_as_c_does() {
+        // C: `x[,2]`, `x[2]`, `x[,,2]`, `x[,4]`, `x[,,1]`, `x[2,2,1]` on the 3x4x2 cube.
+        for org in [Org::Bsq, Org::Bil, Org::Bip] {
+            let a = big(org);
+            let line_2 = extract(&a, &[AxisRange::default(), r(2, 2, 0)]).unwrap();
+            assert_eq!(dims(&line_2), (3, 1, 2));
+            assert_eq!(script_values(&line_2), [4, 5, 6, 16, 17, 18]);
+
+            let sample_2 = extract(&a, &[r(2, 2, 0)]).unwrap();
+            assert_eq!(dims(&sample_2), (1, 4, 2));
+            assert_eq!(script_values(&sample_2), [2, 5, 8, 11, 14, 17, 20, 23]);
+
+            let band_2 = extract(
+                &a,
+                &[AxisRange::default(), AxisRange::default(), r(2, 2, 0)],
+            )
+            .unwrap();
+            assert_eq!(dims(&band_2), (3, 4, 1));
+            assert_eq!(script_values(&band_2), (13..=24).collect::<Vec<i64>>());
+
+            let last_line = extract(&a, &[AxisRange::default(), r(4, 4, 0)]).unwrap();
+            assert_eq!(script_values(&last_line), [10, 11, 12, 22, 23, 24]);
+
+            let one = extract(&a, &[r(2, 2, 0), r(2, 2, 0), r(2, 2, 0)]).unwrap();
+            assert_eq!(dims(&one), (1, 1, 1));
+            assert_eq!(script_values(&one), [1 + 1 + 3 + 12]);
+
+            let corner = extract(&a, &[r(3, 3, 0), r(2, 2, 0), r(2, 2, 0)]).unwrap();
+            assert_eq!(script_values(&corner), [18]);
+        }
+    }
+
+    #[test]
+    fn slices_with_a_step_take_every_nth_element_as_c_does() {
+        // C on a 3x2x2 cube, value = 1 + x + 3y + 6z.
+        for org in [Org::Bsq, Org::Bil, Org::Bip] {
+            let a = cube(org, Shape::new(3, 2, 2), |x, y, z| {
+                (1 + x + 3 * y + 6 * z) as i32
+            });
+            // x[1:2,1:2,1:2]
+            let inner = extract(&a, &[r(1, 2, 0), r(1, 2, 0), r(1, 2, 0)]).unwrap();
+            assert_eq!(dims(&inner), (2, 2, 2));
+            assert_eq!(script_values(&inner), [1, 2, 4, 5, 7, 8, 10, 11]);
+            // x[::2,::2,::2]: the first and third samples of the first line and band.
+            let every = extract(&a, &[r(0, 0, 2), r(0, 0, 2), r(0, 0, 2)]).unwrap();
+            assert_eq!(dims(&every), (2, 1, 1));
+            assert_eq!(script_values(&every), [1, 3]);
+            // x[,,2]
+            let band = extract(
+                &a,
+                &[AxisRange::default(), AxisRange::default(), r(2, 2, 0)],
+            )
+            .unwrap();
+            assert_eq!(dims(&band), (3, 2, 1));
+            assert_eq!(script_values(&band), [7, 8, 9, 10, 11, 12]);
+        }
+    }
+
+    #[test]
+    fn a_step_over_the_whole_axis_from_one_to_last() {
+        // C `x[1:3:2,2,1]` on the 3x4x2 cube: samples 1 and 3, line 2, band 1.
+        for org in [Org::Bsq, Org::Bil, Org::Bip] {
+            let a = big(org);
+            let sub = extract(&a, &[r(1, 3, 2), r(2, 2, 0), r(1, 1, 0)]).unwrap();
+            assert_eq!(dims(&sub), (2, 1, 1));
+            assert_eq!(script_values(&sub), [4, 6]);
+        }
+    }
+
+    #[test]
+    fn illegal_ranges_give_none_as_c_reports_them() {
+        // C: `Illegal range value.` for `x[3,1,3]`-style bounds past the axis, `lo > hi`, a negative
+        // bound or step, and a bound on an axis of size zero.
+        for org in [Org::Bsq, Org::Bil, Org::Bip] {
+            let a = big(org);
+            // The last element of each axis is legal; one past it is not.
+            let edge = extract(&a, &[r(1, 3, 0), r(1, 4, 0), r(1, 2, 0)]).unwrap();
+            assert_eq!(dims(&edge), (3, 4, 2));
+            assert!(extract(&a, &[r(1, 3, 0), r(1, 4, 0), r(1, 3, 0)]).is_none());
+            let empty = Array::zeroed(Org::Bsq, Shape::new(0, 1, 1), Format::Int).unwrap();
+            assert!(extract(&empty, &[]).is_none());
+            assert!(extract(&a, &[r(4, 4, 0), r(1, 1, 0), r(1, 1, 0)]).is_none());
+            assert!(extract(&a, &[r(1, 1, 0), r(1, 5, 0), r(1, 1, 0)]).is_none());
+            assert!(extract(&a, &[r(2, 1, 0)]).is_none());
+            assert!(extract(&a, &[r(-1, 1, 0)]).is_none());
+            assert!(extract(&a, &[r(1, -1, 0)]).is_none());
+            assert!(extract(&a, &[r(1, 2, -1)]).is_none());
+        }
+    }
+
+    #[test]
+    fn the_element_type_is_kept() {
+        let a = Array::new(
+            Org::Bsq,
+            Shape::new(2, 1, 1),
+            ArrayData::Double(vec![1.5, 2.5]),
+        )
+        .unwrap();
+        let sub = extract(&a, &[r(2, 2, 0)]).unwrap();
+        assert_eq!(sub.data(), &ArrayData::Double(vec![2.5]));
+        assert_eq!(sub.format(), Format::Double);
     }
 }

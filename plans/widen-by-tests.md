@@ -524,10 +524,12 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W18 — indexing `x[i]`, `x[,i]`, slices (R1 ruled: match C exactly)
 
-- [ ] Depends: W20. Files: `parser/postfix.rs`, `eval/index.rs` (new), `davinci-core/src/array.rs` (orchestrator; ask).
-- [ ] Change: indexing as C does it, index 0 included (R1).
-- [ ] Acceptance: `basic/array/test-replace`, `basic/array/test64-replace`, `basic/array/test-where` (after B3).
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W20 (merged, #65). Files: `parser/postfix.rs`, `parser/expr.rs`, `ast.rs`, `eval/index.rs` (new), `davinci-core/src/array.rs` (`extract`, `AxisRange`).
+- [x] Change: reads only. `x[i]`, `x[,i]`, `x[a:b:c]`, `x[::c]`, `x[a:]`, up to three ranges, index 0 and unset indices as the whole axis (R1), the `Illegal range value.`, `Too many range values` and `(r1)`/`(r2)` messages, `i++` in an index evaluated twice, as C does. Assigning to an index (`x[r] = v`, `x[where(...)] = v`) is refused at parse time (`not ported: assignment to an index`). Strings, text and structures are refused at eval time.
+- [x] Pin: `basic/array/index/test-index-read` (new; RED: C rc 0, Rust rc 125 `not ported: [`; GREEN: `davinci-diff` `no differences`, rc 0).
+- [x] Unit: `davinci-core` `extract_tests` (expected values read from C output for 3x4x2 and 3x2x2 cubes in bsq, bil and bip).
+- [ ] Acceptance: `basic/array/test-replace`, `basic/array/test64-replace`, `basic/array/test-where` need indexed assignment (not in W18 reads; see the port PR's question) and `create` (B7). `basic/array/test64-access` needs B7.
+- [x] Unit / Live / Perf: the common boxes. Live: about 110 one-dimensional probe scripts (not in the tree) on C and Rust with `davinci-diff`: no differences, except the refusals for indexed assignment and string indexing. `dv_tests/basic/` tally on the head: 72 scripts with no differences, the new pin among them; the only paths this change touches are statements with a `[` outside strings and comments, which the base refused at parse. Perf: not measured (no hot loop; `extract` runs once per index).
 
 #### W20 — array arithmetic on numeric cubes
 

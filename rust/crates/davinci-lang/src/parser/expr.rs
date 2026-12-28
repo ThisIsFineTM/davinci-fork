@@ -17,7 +17,7 @@ impl<'a> Parser<'a> {
         match self.peek() {
             Tok::Punct(b'=') => {
                 let Expr::Name(name) = lhs else {
-                    return Err(self.syntax());
+                    return Err(self.assigned_to_non_name(&lhs));
                 };
                 self.bump();
                 let value = Box::new(self.expr()?);
@@ -26,7 +26,7 @@ impl<'a> Parser<'a> {
             Tok::Op(op @ ("+=" | "-=" | "*=" | "/=" | "++" | "--")) => {
                 let op = *op;
                 let Expr::Name(name) = lhs else {
-                    return Err(self.syntax());
+                    return Err(self.assigned_to_non_name(&lhs));
                 };
                 self.bump();
                 let (op, value) = match op {
@@ -49,6 +49,15 @@ impl<'a> Parser<'a> {
                 })
             }
             _ => Ok(lhs),
+        }
+    }
+
+    /// The error for an assignment whose target is not a plain name. An index is valid C (`x[1] = 5`)
+    /// but its assignment is not ported; anything else is a syntax error.
+    fn assigned_to_non_name(&self, target: &Expr) -> ParseError {
+        match target {
+            Expr::Index { .. } => ParseError::NotPorted("assignment to an index".into()),
+            _ => self.syntax(),
         }
     }
 

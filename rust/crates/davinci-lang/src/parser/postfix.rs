@@ -4,24 +4,94 @@
 //! To port from: `c/parser.y` (`postfix`, `primary`, `ID_CONSTRUCT`, `args`).
 
 use super::{ParseError, Parser, Result};
-use crate::ast::{CallArg, Expr};
+use crate::ast::{CallArg, Expr, Subscript};
 use crate::lexer::Tok;
 
 impl<'a> Parser<'a> {
-    /// Calls on a name. Indexing, members and help are not ported.
+    /// Calls on a name and subscripts, applied left to right: `f(1)[2]`, `x[1][2]`. Members and help
+    /// are not ported.
     pub(super) fn postfix(&mut self) -> Result<Expr> {
-        let expr = self.primary()?;
-        match (self.peek(), expr) {
-            (Tok::Punct(b'('), Expr::Name(name)) => {
-                self.bump();
-                let args = self.args()?;
-                Ok(Expr::Call { name, args })
+        let mut expr = self.primary()?;
+        loop {
+            match (self.peek().clone(), expr) {
+                (Tok::Punct(b'('), Expr::Name(name)) => {
+                    self.bump();
+                    let args = self.args()?;
+                    expr = Expr::Call { name, args };
+                }
+                (Tok::Punct(b'['), base) => {
+                    self.bump();
+                    let ranges = self.subscripts()?;
+                    expr = Expr::Index {
+                        base: Box::new(base),
+                        ranges,
+                    };
+                }
+                (Tok::Punct(b'(' | b'.' | b'@'), _) => {
+                    return Err(ParseError::NotPorted(self.peek_text()));
+                }
+                (_, expr) => return Ok(expr),
             }
-            (Tok::Punct(b'[' | b'.' | b'(' | b'@'), _) => {
-                Err(ParseError::NotPorted(self.peek_text()))
-            }
-            (_, expr) => Ok(expr),
         }
+    }
+
+    /// The ranges after `[`, through `]`, separated by commas (C `ranges`). `x[]` has one empty range.
+    fn subscripts(&mut self) -> Result<Vec<Subscript>> {
+        let mut ranges = vec![self.subscript()?];
+        while *self.peek() == Tok::Punct(b',') {
+            self.bump();
+            ranges.push(self.subscript()?);
+        }
+        self.expect(b']')?;
+        Ok(ranges)
+    }
+
+    /// One range between commas (C `range2`, `range`). The grammar is `a`, `a:`, `:b`, `a:b`, and
+    /// then an optional second colon with a step: `a:b:c`, `a::c`, `::c`, `a:b:` and `a::`.
+    fn subscript(&mut self) -> Result<Subscript> {
+        if matches!(self.peek(), Tok::Punct(b',' | b']')) {
+            return Ok(Subscript::Range { lo: None, hi: None });
+        }
+        if *self.peek() == Tok::Punct(b':') && *self.peek_second() == Tok::Punct(b':') {
+            self.bump();
+            self.bump();
+            let step = self.expr()?;
+            return Ok(Subscript::Stepped {
+                lo: None,
+                hi: None,
+                step: Some(step),
+            });
+        }
+        let (lo, hi) = if *self.peek() == Tok::Punct(b':') {
+            self.bump();
+            (None, Some(self.expr()?))
+        } else {
+            let first = self.expr()?;
+            if *self.peek() != Tok::Punct(b':') {
+                return Ok(Subscript::Single(first));
+            }
+            self.bump();
+            if self.at_range_end() {
+                (Some(first), None)
+            } else {
+                (Some(first), Some(self.expr()?))
+            }
+        };
+        if *self.peek() != Tok::Punct(b':') {
+            return Ok(Subscript::Range { lo, hi });
+        }
+        self.bump();
+        let step = if self.at_range_end() {
+            None
+        } else {
+            Some(self.expr()?)
+        };
+        Ok(Subscript::Stepped { lo, hi, step })
+    }
+
+    /// True where a range has no more part: a comma, the closing bracket or another colon.
+    fn at_range_end(&self) -> bool {
+        matches!(self.peek(), Tok::Punct(b',' | b']' | b':'))
     }
 
     /// Arguments after `(`, through `)`. A positional argument is a `concat`. A keyword argument is
