@@ -1,0 +1,37 @@
+# Concatenation `//` on strings (C `ID_CAT` in c/p.c, `do_cat` and `cat_string_text` in c/ff.c). Two strings join
+# in order. `//` binds looser than `+`, `*` and the comparisons, so "a"+"b"//"c" is "abc". A number on either side
+# prints "cat(), Can't mix numbers with non-numbers!" and the result is NULL. An unset name prints
+# "cat(), improper object specified". A NULL operand gives the other operand, and the message stays printed once.
+if (("ab"//"cd") != "abcd") exit(1);
+if (("ab"//"") != "ab") exit(2);
+if (("" // "") != "") exit(3);
+if (("" // "x") != "x") exit(4);
+if (("a"//"b"//"c") != "abc") exit(5);
+if (("a"+"b"//"c") != "abc") exit(6);
+if (("a"//"b"+"c") != "abc") exit(7);
+if (("x"//"yy"+"z"//"w") != "xyyzw") exit(8);
+if (("x"//" ") != "x ") exit(9);
+if (("x"//'y') != "xy") exit(10);
+if (("x"//"a\"b") != "xa\"b") exit(11);
+
+s = "q";
+if (("a"//s//"b") != "aqb") exit(12);
+
+if (("x"//"y"*2) != "x") exit(13);
+if (("x"//"y"&&1) != "x") exit(14);
+if (("x"//-"y") != "x") exit(15);
+
+m1 = 1//"a"//"b";
+if (m1 != "b") exit(16);
+m2 = "a"//(1//"b");
+if (m2 != "a") exit(17);
+
+e1 = "a" // 1;
+e2 = 1 // "a";
+e3 = "a" // e_unset;
+e4 = "x" // "y" == "xy";
+
+# A bare line prints its value, as C does: a string result is printed in quotes.
+"a" // "b"
+
+exit(0);
