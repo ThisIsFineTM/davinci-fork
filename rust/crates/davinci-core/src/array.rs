@@ -240,6 +240,58 @@ pub fn element_index(
     index.ok_or(CoreError::Overflow)
 }
 
+/// The 0-based `(x, y, z)` of buffer position `i`: the inverse of [`element_index`].
+///
+/// Only for `i` below the element count of a shape with no zero size.
+///
+/// C: `xpos` (`c/pp_math.c:483`), which decodes the buffer position by the physical
+/// sizes and maps them to the axes of the organization.
+pub fn element_coordinates(org: Org, shape: Shape, i: usize) -> (usize, usize, usize) {
+    let (s, l, b) = (shape.samples, shape.lines, shape.bands);
+    match org {
+        Org::Bsq => (i % s, (i / s) % l, i / (s * l)),
+        Org::Bil => {
+            let t = i / s;
+            (i % s, t / b, t % b)
+        }
+        Org::Bip => {
+            let t = i / b;
+            (t % s, t / s, i % b)
+        }
+    }
+}
+
+/// The shape of an element-wise operation on cubes of shapes `a` and `b`, or `None` if the
+/// operation is refused.
+///
+/// Along each axis the sizes are equal or one of them is 1, and no size is zero. The axes whose
+/// sizes differ must all be on one side: the product of the differing sizes on one side is 1. The
+/// result takes the larger size on each axis.
+///
+/// C: `math_operable` (`c/pp_math.c:584`) and the sizes `pp_math` gives the result. C numbers the
+/// axes in each operand's own organization, but the sizes are the same on either reading.
+pub fn broadcast_shape(a: Shape, b: Shape) -> Option<Shape> {
+    let sizes_a = [a.samples, a.lines, a.bands];
+    let sizes_b = [b.samples, b.lines, b.bands];
+    let (mut differ_a, mut differ_b) = (1usize, 1usize);
+    let mut out = [0usize; 3];
+    for axis in 0..3 {
+        let (va, vb) = (sizes_a[axis], sizes_b[axis]);
+        if (va != 1 && vb != 1 && va != vb) || va == 0 || vb == 0 {
+            return None;
+        }
+        if va != vb {
+            differ_a = differ_a.saturating_mul(va);
+            differ_b = differ_b.saturating_mul(vb);
+        }
+        out[axis] = va.max(vb);
+    }
+    if differ_a != 1 && differ_b != 1 {
+        return None;
+    }
+    Some(Shape::new(out[0], out[1], out[2]))
+}
+
 /// A buffer of `len` default (zero) elements. An allocation the allocator refuses is
 /// `Allocation`, not a panic or an abort.
 fn zeros<T: Default + Clone>(len: usize) -> Result<Vec<T>, CoreError> {
@@ -311,7 +363,7 @@ impl ArrayData {
 
     /// The element at buffer position `i`, widened to `f64`. `None` if `i` is out of range.
     /// `Long` values beyond 2^53 are rounded.
-    fn get(&self, i: usize) -> Option<f64> {
+    pub fn value_at(&self, i: usize) -> Option<f64> {
         Some(match self {
             Self::Byte(v) => f64::from(*v.get(i)?),
             Self::Short(v) => f64::from(*v.get(i)?),
@@ -319,6 +371,18 @@ impl ArrayData {
             Self::Long(v) => *v.get(i)? as f64,
             Self::Float(v) => f64::from(*v.get(i)?),
             Self::Double(v) => *v.get(i)?,
+        })
+    }
+
+    /// The element at buffer position `i` as an exact integer. `None` for a float or double, or
+    /// if `i` is out of range.
+    pub fn int_at(&self, i: usize) -> Option<i64> {
+        Some(match self {
+            Self::Byte(v) => i64::from(*v.get(i)?),
+            Self::Short(v) => i64::from(*v.get(i)?),
+            Self::Int(v) => i64::from(*v.get(i)?),
+            Self::Long(v) => *v.get(i)?,
+            Self::Float(_) | Self::Double(_) => return None,
         })
     }
 }
@@ -370,7 +434,7 @@ impl Array {
     pub fn element(&self, x: usize, y: usize, z: usize) -> Result<f64, CoreError> {
         let i = element_index(self.org, self.shape, x, y, z)?;
         self.data
-            .get(i)
+            .value_at(i)
             .ok_or(CoreError::IndexOutOfRange { x, y, z })
     }
 }
@@ -782,6 +846,71 @@ mod tests {
 /// Allocation sizes are concrete wherever a buffer depends on them. `CoreError` is matched
 /// rather than compared, which keeps the solver out of string comparisons. Both bound each
 /// proof to the 5-minute and 32 GiB limits of `scripts/kani-proofs.py`.
+#[cfg(test)]
+mod element_wise_tests {
+    use super::*;
+
+    const ORGS: [Org; 3] = [Org::Bsq, Org::Bil, Org::Bip];
+
+    #[test]
+    fn coordinates_invert_element_index_in_every_org() {
+        let shape = Shape::new(3, 2, 4);
+        for org in ORGS {
+            for i in 0..shape.element_count().expect("24 elements") {
+                let (x, y, z) = element_coordinates(org, shape, i);
+                assert_eq!(element_index(org, shape, x, y, z), Ok(i), "{org:?} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn scalars_and_equal_shapes_broadcast_to_the_larger_shape() {
+        let cube = Shape::new(3, 2, 4);
+        let one = Shape::new(1, 1, 1);
+        assert_eq!(broadcast_shape(cube, cube), Some(cube));
+        assert_eq!(broadcast_shape(cube, one), Some(cube));
+        assert_eq!(broadcast_shape(one, one), Some(one));
+    }
+
+    #[test]
+    fn one_differing_axis_on_one_side_is_allowed() {
+        // The differing axes are all on one side, so the other side is 1 along them.
+        assert_eq!(
+            broadcast_shape(Shape::new(3, 1, 1), Shape::new(3, 2, 4)),
+            Some(Shape::new(3, 2, 4))
+        );
+        assert_eq!(
+            broadcast_shape(Shape::new(2, 1, 1), Shape::new(1, 1, 1)),
+            Some(Shape::new(2, 1, 1))
+        );
+    }
+
+    #[test]
+    fn differing_on_two_axes_or_with_neither_one_is_refused() {
+        // C `math_operable`: a line against a plane differs on two axes.
+        assert_eq!(
+            broadcast_shape(Shape::new(3, 1, 1), Shape::new(1, 2, 4)),
+            None
+        );
+        assert_eq!(
+            broadcast_shape(Shape::new(2, 2, 2), Shape::new(3, 2, 2)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_zero_size_is_refused() {
+        assert_eq!(
+            broadcast_shape(Shape::new(0, 2, 2), Shape::new(1, 2, 2)),
+            None
+        );
+        assert_eq!(
+            broadcast_shape(Shape::new(0, 1, 1), Shape::new(0, 1, 1)),
+            None
+        );
+    }
+}
+
 #[cfg(kani)]
 mod kani_proofs {
     use super::*;

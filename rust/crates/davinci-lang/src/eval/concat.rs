@@ -1,10 +1,11 @@
 //! Concatenation `//` (C `ID_CAT`): `do_cat` and `cat_string_text` in `c/ff.c`, reached from the
 //! `ID_CAT` case of `evaluate` in `c/p.c`.
 //!
-//! Two strings join. A number on one side is refused with C's message. Two numbers make a
-//! two-element array in C, and arrays are not ported, so that case is refused. Text is not ported.
+//! Two strings join. A number on one side is refused with C's message. Two one-element numbers of one
+//! format make a two-element array, as C's `do_cat` does along the samples axis. Longer operands are
+//! not ported. Text is not ported.
 
-use davinci_core::Var;
+use davinci_core::{Array, ArrayData, Shape, Var};
 
 use super::{Eval, Interp, Value};
 use crate::ast::Expr;
@@ -43,7 +44,10 @@ impl Interp<'_> {
                 if x.format() != y.format() {
                     return self.fail("cat(), Data formats must match.");
                 }
-                self.not_ported("concatenating numbers")
+                match join_scalars(x, y) {
+                    Some(array) => Value::Set(Var::Array(array)),
+                    None => self.not_ported("concatenating numbers"),
+                }
             }
             (Var::Array(_), _) | (_, Var::Array(_)) => {
                 self.fail("cat(), Can't mix numbers with non-numbers!")
@@ -51,6 +55,27 @@ impl Interp<'_> {
             _ => self.not_ported("concatenating text"),
         }
     }
+}
+
+/// Two 1x1x1 numbers of one format and organization, joined in order into a 2x1x1 array (C `do_cat`
+/// along the samples axis). `None` for any other shape.
+fn join_scalars(a: &Array, b: &Array) -> Option<Array> {
+    let one = Shape::new(1, 1, 1);
+    if a.shape() != one || b.shape() != one || a.org() != b.org() {
+        return None;
+    }
+    let data = match (a.data(), b.data()) {
+        (ArrayData::Byte(x), ArrayData::Byte(y)) => ArrayData::Byte([x.as_slice(), y].concat()),
+        (ArrayData::Short(x), ArrayData::Short(y)) => ArrayData::Short([x.as_slice(), y].concat()),
+        (ArrayData::Int(x), ArrayData::Int(y)) => ArrayData::Int([x.as_slice(), y].concat()),
+        (ArrayData::Long(x), ArrayData::Long(y)) => ArrayData::Long([x.as_slice(), y].concat()),
+        (ArrayData::Float(x), ArrayData::Float(y)) => ArrayData::Float([x.as_slice(), y].concat()),
+        (ArrayData::Double(x), ArrayData::Double(y)) => {
+            ArrayData::Double([x.as_slice(), y].concat())
+        }
+        _ => return None,
+    };
+    Array::new(a.org(), Shape::new(2, 1, 1), data).ok()
 }
 
 #[cfg(test)]
@@ -98,9 +123,22 @@ mod tests {
     }
 
     #[test]
-    fn two_numbers_make_an_array_and_are_not_ported() {
+    fn two_numbers_make_a_two_element_array_in_order() {
+        // C: `1//2` is a 2x1x1 int array holding 1 then 2 (probed on the oracle).
         let mut i = Interp::new();
-        assert_eq!(run_line(&mut i, "1//2;"), None);
-        assert!(i.refused);
+        let joined = run_line(&mut i, "1//2;").expect("a value");
+        let Var::Array(array) = joined else {
+            panic!("an array");
+        };
+        assert_eq!(array.shape(), Shape::new(2, 1, 1));
+        assert_eq!(array.data(), &ArrayData::Int(vec![1, 2]));
+        assert!(!i.refused);
+    }
+
+    #[test]
+    fn numbers_of_different_formats_do_not_join() {
+        let mut i = Interp::new();
+        assert_eq!(run_line(&mut i, "1//2.5;"), None);
+        assert_eq!(i.messages, ["cat(), Data formats must match."]);
     }
 }

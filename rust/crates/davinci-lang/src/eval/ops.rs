@@ -1,11 +1,13 @@
-//! Binary and unary operators: integer, float and double scalars, and strings.
+//! Binary and unary operators: integer, float and double scalars and arrays, and strings.
 //!
-//! To port from: `c/pp_math.c` (`pp_math`, `pp_math_strings`, `DO_MATH_LOOP`, `DO_RELOP_LOOP`),
-//! `c/p.c` (`ID_UMINUS`).
+//! To port from: `c/pp_math.c` (`pp_math`, `pp_math_strings`, `DO_MATH_LOOP`, `DO_RELOP_LOOP`,
+//! `math_operable`), `c/p.c` (`ID_UMINUS`).
 
-use davinci_core::{Format, Var};
+use davinci_core::{
+    Array, ArrayData, Format, Shape, Var, broadcast_shape, element_coordinates, element_index,
+};
 
-use super::real::{real_var, round_to};
+use super::real::round_to;
 use super::{Eval, Interp, Value, int_scalar, int_var, numeric_scalar};
 use crate::ast::{BinOp, Expr};
 
@@ -63,78 +65,99 @@ impl Interp<'_> {
         if matches!(a, Var::Str(_)) || matches!(b, Var::Str(_)) {
             return self.apply_strings(op, a, b);
         }
-        let (Some((fa, x)), Some((fb, y))) = (int_scalar(a), int_scalar(b)) else {
-            return self.apply_real(op, a, b);
+        let (Var::Array(x), Var::Array(y)) = (a, b) else {
+            return self.not_ported("operations on arrays and non-integer values");
         };
-        let boolean = |t: bool| Value::Set(int_var(Format::Byte, i64::from(t)));
-        match op {
-            BinOp::Add => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_add(y))),
-            BinOp::Sub => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_sub(y))),
-            BinOp::Mul => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_mul(y))),
-            BinOp::Div => self.divide(Format::promote(fa, fb), x, y),
-            BinOp::Mod => Value::Set(remainder(Format::promote(fa, fb), x, y)),
-            BinOp::Pow => Value::Set(power(Format::promote(fa, fb), x, y)),
-            BinOp::Or => boolean(x != 0 || y != 0),
-            BinOp::And => boolean(x != 0 && y != 0),
-            BinOp::Eq => boolean(x == y),
-            BinOp::Ne => boolean(x != y),
-            BinOp::Lt => boolean(x < y),
-            BinOp::Gt => boolean(x > y),
-            BinOp::Le => boolean(x <= y),
-            BinOp::Ge => boolean(x >= y),
+        if is_arithmetic(op) {
+            return self.array_math(op, x, y);
         }
+        if x.shape() == Shape::new(1, 1, 1) && y.shape() == Shape::new(1, 1, 1) {
+            return self.relation(op, a, b);
+        }
+        self.not_ported("relations on arrays")
     }
 
-    /// C `ID_DIV` on scalars: the quotient truncates toward zero, in the promoted format. A zero
-    /// divisor stores 0 and prints `Division by zero, 1 times` (`pp_math`, `dzero`); the operation
-    /// carries on. `wrapping_div` keeps the one overflow, `MIN / -1`, from trapping. The int case
-    /// wraps through `int_var`, and long wraps here.
-    fn divide(&mut self, format: Format, x: i64, y: i64) -> Value {
-        if y == 0 {
-            self.message("Division by zero, 1 times");
-            return Value::Set(int_var(format, 0));
+    /// `pp_math` on two numeric cubes, element by element (C `DO_MATH_LOOP`). The result has the
+    /// broadcast shape. Its organization is that of the operand with more elements, or `b` on a tie,
+    /// as C takes `V_ORDER` of the larger one. Its format is the promoted format of the operands, and
+    /// each operand is converted to it element by element. A zero divisor stores 0 and is counted, and
+    /// the count is reported once, after the loop, as C's `pp_math` does.
+    fn array_math(&mut self, op: BinOp, a: &Array, b: &Array) -> Value {
+        let Some(shape) = broadcast_shape(a.shape(), b.shape()) else {
+            return self.fail(
+                "math operation illegal, sizes differ on more than 1 axis or an axis is zero",
+            );
+        };
+        let format = Format::promote(a.format(), b.format());
+        let org = if a.data().len() > b.data().len() {
+            a.org()
+        } else {
+            b.org()
+        };
+        let Ok(count) = shape.element_count() else {
+            return self.not_ported("arrays this large");
+        };
+        let mut zero_divisors = 0;
+        let integers = is_integer(format);
+        let mut ints = Vec::new();
+        let mut reals = Vec::new();
+        let reserved = if integers {
+            ints.try_reserve_exact(count)
+        } else {
+            reals.try_reserve_exact(count)
+        };
+        if reserved.is_err() {
+            return self.fail(format!(
+                "Unable to alloc {} bytes.",
+                count.saturating_mul(format.storage_bytes())
+            ));
         }
-        Value::Set(arithmetic(format, x.wrapping_div(y)))
+        for i in 0..count {
+            let (x, y, z) = element_coordinates(org, shape, i);
+            let (Some(ia), Some(ib)) = (operand_index(a, x, y, z), operand_index(b, x, y, z))
+            else {
+                return self.not_ported("arrays of this shape");
+            };
+            if integers {
+                let (Some(va), Some(vb)) = (a.data().int_at(ia), b.data().int_at(ib)) else {
+                    return self.not_ported("arrays of this shape");
+                };
+                ints.push(int_op(op, format, va, vb, &mut zero_divisors));
+            } else {
+                let (Some(va), Some(vb)) = (a.data().value_at(ia), b.data().value_at(ib)) else {
+                    return self.not_ported("arrays of this shape");
+                };
+                let (va, vb) = (round_to(format, va), round_to(format, vb));
+                reals.push(real_op(op, format, va, vb, &mut zero_divisors));
+            }
+        }
+        let data = if integers {
+            int_data(format, ints)
+        } else {
+            real_data(format, reals)
+        };
+        let Ok(array) = Array::new(org, shape, data) else {
+            return self.not_ported("arrays of this size");
+        };
+        if zero_divisors > 0 {
+            self.message(format!("Division by zero, {zero_divisors} times"));
+        }
+        Value::Set(Var::Array(array))
     }
 
-    /// `pp_math` for a float or double operand, with the other one an integer or real scalar. The
-    /// operation runs in `promote_format` of the two formats: a float with a long computes in double,
-    /// and other pairs take the larger format. Each operand is first converted to that format, so a
-    /// float rounds an int operand as C does. A result is rounded to the format too, which gives the
-    /// float result C's `(float)` store gives. Relational results are bytes.
-    fn apply_real(&mut self, op: BinOp, a: &Var, b: &Var) -> Value {
+    /// Relations and logical operators on two scalars (C `DO_RELOP_LOOP` at one element). The result
+    /// is a byte, 0 or 1. Two integers compare exactly. Otherwise both operands are rounded to the
+    /// promoted format first, as C's `(T1)` conversions do.
+    fn relation(&mut self, op: BinOp, a: &Var, b: &Var) -> Value {
+        if let (Some((_, x)), Some((_, y))) = (int_scalar(a), int_scalar(b)) {
+            return Value::Set(int_var(Format::Byte, i64::from(truth(op, x, y))));
+        }
         let (Some((fa, x)), Some((fb, y))) = (numeric_scalar(a), numeric_scalar(b)) else {
             return self.not_ported("operations on arrays and non-integer values");
         };
         let format = Format::promote(fa, fb);
-        let (x, y) = (round_to(format, x), round_to(format, y));
-        let stored = |v: f64| Value::Set(real_var(format, round_to(format, v)));
-        let boolean = |t: bool| Value::Set(int_var(Format::Byte, i64::from(t)));
-        match op {
-            BinOp::Add => stored(x + y),
-            BinOp::Sub => stored(x - y),
-            BinOp::Mul => stored(x * y),
-            BinOp::Div => {
-                // C: a zero divisor stores 0 and counts one division by zero, as for integers.
-                if y == 0.0 {
-                    self.message("Division by zero, 1 times");
-                    stored(0.0)
-                } else {
-                    stored(x / y)
-                }
-            }
-            // C `fmod` and `pow` on doubles, stored in the format.
-            BinOp::Mod => stored(x % y),
-            BinOp::Pow => stored(x.powf(y)),
-            BinOp::Or => boolean(x != 0.0 || y != 0.0),
-            BinOp::And => boolean(x != 0.0 && y != 0.0),
-            BinOp::Eq => boolean(x == y),
-            BinOp::Ne => boolean(x != y),
-            BinOp::Lt => boolean(x < y),
-            BinOp::Gt => boolean(x > y),
-            BinOp::Le => boolean(x <= y),
-            BinOp::Ge => boolean(x >= y),
-        }
+        let holds = truth(op, round_to(format, x), round_to(format, y));
+        Value::Set(int_var(Format::Byte, i64::from(holds)))
     }
 
     /// `pp_math_strings`: concatenation and comparison of two strings. Any other operator on two
@@ -173,41 +196,154 @@ impl Interp<'_> {
     }
 }
 
-/// The stored result of `+` or `-` in `format`. C computes it in the promoted format and stores it
+/// `+ - * / % ^`: the operators whose result is a number of the promoted format.
+fn is_arithmetic(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Pow
+    )
+}
+
+/// Whether a promoted format computes in integers (byte, short, int, long) rather than in floats.
+fn is_integer(format: Format) -> bool {
+    matches!(
+        format,
+        Format::Byte | Format::Short | Format::Int | Format::Long
+    )
+}
+
+/// The buffer position of the element that operand `operand` supplies to the result element at
+/// `(x, y, z)`. An axis of size 1 is broadcast: the modulo gives 0 there (C `rpos`).
+fn operand_index(operand: &Array, x: usize, y: usize, z: usize) -> Option<usize> {
+    let shape = operand.shape();
+    element_index(
+        operand.org(),
+        shape,
+        x % shape.samples(),
+        y % shape.lines(),
+        z % shape.bands(),
+    )
+    .ok()
+}
+
+/// The truth value of a relation or logical operator, as C's `DO_RELOP_LOOP` computes it. The
+/// arithmetic operators are not relations; they are never passed here and give false.
+fn truth<T: PartialOrd + Default>(op: BinOp, x: T, y: T) -> bool {
+    let zero = T::default();
+    match op {
+        BinOp::Or => x != zero || y != zero,
+        BinOp::And => x != zero && y != zero,
+        BinOp::Eq => x == y,
+        BinOp::Ne => x != y,
+        BinOp::Lt => x < y,
+        BinOp::Gt => x > y,
+        BinOp::Le => x <= y,
+        BinOp::Ge => x >= y,
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Pow => false,
+    }
+}
+
+/// One element of an integer operation, stored in `format` (C `DO_MATH_LOOP` with integer types).
+/// A zero divisor stores 0 and is counted. The relations are never passed here.
+fn int_op(op: BinOp, format: Format, x: i64, y: i64, zero_divisors: &mut usize) -> i64 {
+    match op {
+        BinOp::Add => arithmetic(format, x.wrapping_add(y)),
+        BinOp::Sub => arithmetic(format, x.wrapping_sub(y)),
+        BinOp::Mul => arithmetic(format, x.wrapping_mul(y)),
+        // `wrapping_div` keeps the one overflow, `MIN / -1`, from trapping. C wraps it too.
+        BinOp::Div => {
+            if y == 0 {
+                *zero_divisors += 1;
+                0
+            } else {
+                arithmetic(format, x.wrapping_div(y))
+            }
+        }
+        BinOp::Mod => stored_double(format, (x as f64) % (y as f64)),
+        BinOp::Pow => stored_double(format, (x as f64).powf(y as f64)),
+        BinOp::Or
+        | BinOp::And
+        | BinOp::Eq
+        | BinOp::Ne
+        | BinOp::Lt
+        | BinOp::Gt
+        | BinOp::Le
+        | BinOp::Ge => 0,
+    }
+}
+
+/// One element of a float or double operation, stored in `format` (C `DO_MATH_LOOP` with float and
+/// double types). The operands are already rounded to `format`. A zero divisor stores 0 and is
+/// counted, as for integers.
+fn real_op(op: BinOp, format: Format, x: f64, y: f64, zero_divisors: &mut usize) -> f64 {
+    let stored = |v: f64| round_to(format, v);
+    match op {
+        BinOp::Add => stored(x + y),
+        BinOp::Sub => stored(x - y),
+        BinOp::Mul => stored(x * y),
+        BinOp::Div => {
+            if y == 0.0 {
+                *zero_divisors += 1;
+                0.0
+            } else {
+                stored(x / y)
+            }
+        }
+        // C `fmod` and `pow` on doubles, stored in the format.
+        BinOp::Mod => stored(x % y),
+        BinOp::Pow => stored(x.powf(y)),
+        BinOp::Or
+        | BinOp::And
+        | BinOp::Eq
+        | BinOp::Ne
+        | BinOp::Lt
+        | BinOp::Gt
+        | BinOp::Le
+        | BinOp::Ge => 0.0,
+    }
+}
+
+/// The element buffer of an integer result. Each value is already in the range of `format`.
+fn int_data(format: Format, values: Vec<i64>) -> ArrayData {
+    match format {
+        Format::Byte => ArrayData::Byte(values.into_iter().map(|v| v as u8).collect()),
+        Format::Short => ArrayData::Short(values.into_iter().map(|v| v as i16).collect()),
+        Format::Long => ArrayData::Long(values),
+        _ => ArrayData::Int(values.into_iter().map(|v| v as i32).collect()),
+    }
+}
+
+/// The element buffer of a float or double result. Each value is already rounded to `format`.
+fn real_data(format: Format, values: Vec<f64>) -> ArrayData {
+    match format {
+        Format::Float => ArrayData::Float(values.into_iter().map(|v| v as f32).collect()),
+        _ => ArrayData::Double(values),
+    }
+}
+
+/// The stored value of `+` or `-` in `format`. C computes it in the promoted format and stores it
 /// with `saturate_byte` or `saturate_short` (`c/pp_math.c`, `DO_MATH_LOOP`): a byte result clamps to
-/// 0..=255 and a short one to the short range. Int and long wrap, as C's stores do.
-fn arithmetic(format: Format, value: i64) -> Var {
-    let stored = match format {
+/// 0..=255 and a short one to the short range. An int result wraps to 32 bits, and a long one is
+/// kept, as C's stores do.
+fn arithmetic(format: Format, value: i64) -> i64 {
+    match format {
         Format::Byte => value.clamp(0, 255),
         Format::Short => value.clamp(i64::from(i16::MIN), i64::from(i16::MAX)),
+        Format::Int => i64::from(value as i32),
         _ => value,
-    };
-    int_var(format, stored)
+    }
 }
 
-/// C `ID_MOD` on scalars, `DO_MATH_LOOP`: `(T2)_S_(fmod((double)v1, (double)v2))`. Both operands go through
-/// `double`, so a long above 2^53 loses low bits, as in C.
-fn remainder(format: Format, x: i64, y: i64) -> Var {
-    stored_double(format, (x as f64) % (y as f64))
-}
-
-/// C `ID_POW` on scalars, `DO_MATH_LOOP`: `(T2)_S_(pow((double)v1, (double)v2))`. The double result is stored
-/// as `%` stores its own, so an int result past the int range gives INT_MIN and a long one gives LONG_MIN.
-fn power(format: Format, x: i64, y: i64) -> Var {
-    stored_double(format, (x as f64).powf(y as f64))
-}
-
-/// Stores a double result in `format` as C's `(T2)_S_(v)` does. A NaN, which `fmod` gives for a zero divisor,
-/// is stored at the lower bound of byte and short (0 and -32768), and at the minimum of int and long
-/// (`cvttsd2si` on x86-64).
-fn stored_double(format: Format, r: f64) -> Var {
-    let stored = match format {
+/// Stores a double result in `format` as C's `(T2)_S_(v)` does, for `%` and `^`. A NaN, which `fmod`
+/// gives for a zero divisor, is stored at the lower bound of byte and short (0 and -32768), and at
+/// the minimum of int and long (`cvttsd2si` on x86-64).
+fn stored_double(format: Format, r: f64) -> i64 {
+    match format {
         Format::Byte => saturate(r, 0.0, 255.0) as i64,
         Format::Short => saturate(r, f64::from(i16::MIN), f64::from(i16::MAX)) as i64,
         Format::Int => c_int(r),
         _ => c_long(r),
-    };
-    int_var(format, stored)
+    }
 }
 
 /// C's `saturate(v, lo, hi)` macro: `v > lo ? (v < hi ? v : hi) : lo`. NaN fails `v > lo` and takes `lo`.
@@ -246,16 +382,10 @@ mod tests {
     #[test]
     fn byte_and_short_results_saturate_and_int_wraps() {
         // C `saturate_byte` and `saturate_short` clamp; int stores wrap.
-        assert_eq!(arithmetic(Format::Byte, -1), int_var(Format::Byte, 0));
-        assert_eq!(arithmetic(Format::Byte, 256), int_var(Format::Byte, 255));
-        assert_eq!(
-            arithmetic(Format::Short, -40000),
-            int_var(Format::Short, -32768)
-        );
-        assert_eq!(
-            arithmetic(Format::Int, 2_147_483_648),
-            int_var(Format::Int, -2_147_483_648)
-        );
+        assert_eq!(arithmetic(Format::Byte, -1), 0);
+        assert_eq!(arithmetic(Format::Byte, 256), 255);
+        assert_eq!(arithmetic(Format::Short, -40000), -32768);
+        assert_eq!(arithmetic(Format::Int, 2_147_483_648), -2_147_483_648);
     }
 
     #[test]
@@ -418,11 +548,16 @@ mod tests {
             i.eval(&modulus(4_294_967_296, 0)),
             Ok(Value::Set(int_var(Format::Long, i64::MIN)))
         );
-        assert_eq!(remainder(Format::Byte, 1, 0), int_var(Format::Byte, 0));
+        let mut zero_divisors = 0;
         assert_eq!(
-            remainder(Format::Short, 1, 0),
-            int_var(Format::Short, -32768)
+            int_op(BinOp::Mod, Format::Byte, 1, 0, &mut zero_divisors),
+            0
         );
+        assert_eq!(
+            int_op(BinOp::Mod, Format::Short, 1, 0, &mut zero_divisors),
+            -32768
+        );
+        assert_eq!(zero_divisors, 0);
         assert!(i.messages.is_empty());
     }
 
@@ -497,6 +632,382 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod array_tests {
+    //! Element-wise arithmetic on cubes. Values are given by logical coordinates `(x, y, z)`, as C's
+    //! `a[i,j,k]` reads them; `buffer_of` places each one at its position in the organization. The
+    //! expected values were printed by the C binary (`create` and `a[i,j,k]` probes in the W20 PR).
+    use davinci_core::Org;
+
+    use super::*;
+    use crate::lexer::lex;
+    use crate::parser::Parser;
+
+    fn name(n: &str) -> Expr {
+        Expr::Name(n.to_string())
+    }
+
+    fn int(v: i64) -> Expr {
+        Expr::Int(v)
+    }
+
+    fn binary(op: BinOp, a: Expr, b: Expr) -> Expr {
+        Expr::Binary {
+            op,
+            lhs: Box::new(a),
+            rhs: Box::new(b),
+        }
+    }
+
+    fn cube(org: Org, shape: Shape, data: ArrayData) -> Var {
+        Var::Array(Array::new(org, shape, data).expect("the data fills the shape"))
+    }
+
+    /// The buffer of an integer cube of `org` and `shape` whose element at `(x, y, z)` is
+    /// `value(x, y, z)`.
+    fn buffer_of(org: Org, shape: Shape, value: impl Fn(usize, usize, usize) -> i32) -> ArrayData {
+        let count = shape.element_count().expect("a small shape");
+        let mut data = vec![0; count];
+        for z in 0..shape.bands() {
+            for y in 0..shape.lines() {
+                for x in 0..shape.samples() {
+                    let at = element_index(org, shape, x, y, z).expect("inside the shape");
+                    data[at] = value(x, y, z);
+                }
+            }
+        }
+        ArrayData::Int(data)
+    }
+
+    /// The position of `(x, y, z)` in the logical order `x`, then `y`, then `z`.
+    fn logical(shape: Shape, x: usize, y: usize, z: usize) -> i32 {
+        (x + shape.samples() * (y + shape.lines() * z)) as i32
+    }
+
+    /// The organization, shape and buffer of an array result.
+    fn parts(value: Value) -> (Org, Shape, ArrayData) {
+        match value {
+            Value::Set(Var::Array(array)) => (array.org(), array.shape(), array.data().clone()),
+            other => panic!("not an array: {other:?}"),
+        }
+    }
+
+    /// Evaluates one expression statement of the script language.
+    fn run(i: &mut Interp, source: &str) -> Value {
+        let toks = lex(format!("{source};").as_bytes());
+        let stmt = Parser::new(&toks).statement().expect("parses");
+        let crate::ast::Stmt::Expr(expr) = stmt else {
+            panic!("an expression statement");
+        };
+        i.eval(&expr).expect("no exit")
+    }
+
+    #[test]
+    fn a_scalar_broadcasts_and_byte_meets_int_as_int() {
+        // C: byte x with int 10, 2, 251 gives int results (probed).
+        let mut i = Interp::new();
+        i.scope.put(
+            "x",
+            cube(
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Byte(vec![250, 253, 255]),
+            ),
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Add, name("x"), int(10))).unwrap()),
+            (
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Int(vec![260, 263, 265])
+            )
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Mul, name("x"), int(2))).unwrap()),
+            (
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Int(vec![500, 506, 510])
+            )
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Sub, name("x"), int(251))).unwrap()),
+            (
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Int(vec![-1, 2, 4])
+            )
+        );
+        assert!(i.messages.is_empty());
+    }
+
+    #[test]
+    fn zero_divisors_are_counted_per_element_and_reported_once() {
+        // C: `x/0` prints `Division by zero, 3 times` and gives 0 3 times; `x%0` gives INT_MIN (no
+        // message); `x/(x-250)` has one zero element and prints `Division by zero, 1 times`.
+        let mut i = Interp::new();
+        i.scope.put(
+            "x",
+            cube(
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Byte(vec![250, 253, 255]),
+            ),
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Div, name("x"), int(0))).unwrap()),
+            (Org::Bsq, Shape::new(3, 1, 1), ArrayData::Int(vec![0, 0, 0]))
+        );
+        assert_eq!(i.messages, ["Division by zero, 3 times"]);
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Mod, name("x"), int(0))).unwrap()),
+            (
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Int(vec![i32::MIN; 3])
+            )
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Pow, name("x"), int(2))).unwrap()),
+            (
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Int(vec![62500, 64009, 65025])
+            )
+        );
+        let minus = binary(BinOp::Sub, name("x"), int(250));
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Div, name("x"), minus)).unwrap()),
+            (
+                Org::Bsq,
+                Shape::new(3, 1, 1),
+                ArrayData::Int(vec![0, 84, 51])
+            )
+        );
+        assert_eq!(
+            i.messages,
+            ["Division by zero, 3 times", "Division by zero, 1 times"]
+        );
+    }
+
+    #[test]
+    fn int_results_wrap_and_minimum_over_minus_one_wraps() {
+        // C: `z-2`, `z/-1` and `z%7` on [-2147483647, -2147483648] (probed).
+        let mut i = Interp::new();
+        i.scope.put(
+            "z",
+            cube(
+                Org::Bsq,
+                Shape::new(2, 1, 1),
+                ArrayData::Int(vec![-2_147_483_647, -2_147_483_648]),
+            ),
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Sub, name("z"), int(2))).unwrap()).2,
+            ArrayData::Int(vec![2_147_483_647, 2_147_483_646])
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Div, name("z"), int(-1))).unwrap()).2,
+            ArrayData::Int(vec![2_147_483_647, -2_147_483_648])
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Mod, name("z"), int(7))).unwrap()).2,
+            ArrayData::Int(vec![-1, -2])
+        );
+        assert!(i.messages.is_empty());
+    }
+
+    #[test]
+    fn short_results_saturate_and_long_products_wrap() {
+        // C: short [-32000, -32768] minus 1000 is int; short divided by -1 is int; long squared wraps;
+        // long divided by a zero array counts both elements.
+        let mut i = Interp::new();
+        i.scope.put(
+            "y",
+            cube(
+                Org::Bsq,
+                Shape::new(2, 1, 1),
+                ArrayData::Short(vec![-32000, -32768]),
+            ),
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Sub, name("y"), int(1000))).unwrap()).2,
+            ArrayData::Int(vec![-33000, -33768])
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Div, name("y"), int(-1))).unwrap()).2,
+            ArrayData::Int(vec![32000, 32768])
+        );
+        i.scope.put(
+            "q",
+            cube(
+                Org::Bsq,
+                Shape::new(2, 1, 1),
+                ArrayData::Long(vec![4_294_967_296, 4_294_967_296]),
+            ),
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Mul, name("q"), name("q"))).unwrap()).2,
+            ArrayData::Long(vec![0, 0])
+        );
+        let q_minus_q = binary(BinOp::Sub, name("q"), name("q"));
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Div, name("q"), q_minus_q)).unwrap()).2,
+            ArrayData::Long(vec![0, 0])
+        );
+        assert_eq!(i.messages, ["Division by zero, 2 times"]);
+    }
+
+    #[test]
+    fn a_bil_and_a_bsq_operand_meet_by_their_coordinates() {
+        // C: the element at (x, y, z) of `a+b` is a(x,y,z) + b(x,y,z), probed with a[i,j,k]. `a+b` is
+        // bsq (b breaks the tie on the size) and `b+a` is bil.
+        let mut i = Interp::new();
+        let shape = Shape::new(3, 2, 2);
+        i.scope.put(
+            "a",
+            cube(
+                Org::Bil,
+                shape,
+                buffer_of(Org::Bil, shape, |x, y, z| 1 + logical(shape, x, y, z)),
+            ),
+        );
+        i.scope.put(
+            "b",
+            cube(
+                Org::Bsq,
+                shape,
+                buffer_of(Org::Bsq, shape, |x, y, z| {
+                    100 + 10 * logical(shape, x, y, z)
+                }),
+            ),
+        );
+        let sum = |x, y, z| 101 + 11 * logical(shape, x, y, z);
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Add, name("a"), name("b"))).unwrap()),
+            (Org::Bsq, shape, buffer_of(Org::Bsq, shape, sum))
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Add, name("b"), name("a"))).unwrap()),
+            (Org::Bil, shape, buffer_of(Org::Bil, shape, sum))
+        );
+    }
+
+    #[test]
+    fn a_bip_vector_broadcasts_along_the_samples() {
+        // C: `a*c` and `c-a` with a bil 3x2x2 and c bip 3x1x1 = [1000, 1100, 1200] give bil results.
+        let mut i = Interp::new();
+        let shape = Shape::new(3, 2, 2);
+        i.scope.put(
+            "a",
+            cube(
+                Org::Bil,
+                shape,
+                buffer_of(Org::Bil, shape, |x, y, z| 1 + logical(shape, x, y, z)),
+            ),
+        );
+        i.scope.put(
+            "c",
+            cube(
+                Org::Bip,
+                Shape::new(3, 1, 1),
+                ArrayData::Int(vec![1000, 1100, 1200]),
+            ),
+        );
+        let column = |x: usize| 1000 + 100 * x as i32;
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Mul, name("a"), name("c"))).unwrap()),
+            (
+                Org::Bil,
+                shape,
+                buffer_of(Org::Bil, shape, |x, y, z| {
+                    (1 + logical(shape, x, y, z)) * column(x)
+                })
+            )
+        );
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Sub, name("c"), name("a"))).unwrap()),
+            (
+                Org::Bil,
+                shape,
+                buffer_of(Org::Bil, shape, |x, y, z| {
+                    column(x) - (1 + logical(shape, x, y, z))
+                })
+            )
+        );
+    }
+
+    #[test]
+    fn arrays_of_unmatched_sizes_are_refused_with_the_c_message() {
+        // C: 2x3 against 3x2, 3x1 against 1x2, and 2x1 against 3x1 all print the message and give
+        // NULL (probed).
+        let mut i = Interp::new();
+        i.scope.put(
+            "p",
+            cube(Org::Bsq, Shape::new(2, 3, 1), ArrayData::Int(vec![1; 6])),
+        );
+        i.scope.put(
+            "r",
+            cube(Org::Bsq, Shape::new(3, 2, 1), ArrayData::Int(vec![1; 6])),
+        );
+        i.scope.put(
+            "s",
+            cube(Org::Bsq, Shape::new(3, 1, 1), ArrayData::Int(vec![1; 3])),
+        );
+        i.scope.put(
+            "t",
+            cube(Org::Bsq, Shape::new(1, 2, 1), ArrayData::Int(vec![1; 2])),
+        );
+        i.scope.put(
+            "u",
+            cube(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![1; 2])),
+        );
+        for (a, b) in [("p", "r"), ("s", "t"), ("u", "s")] {
+            assert_eq!(run(&mut i, &format!("{a}+{b}")), Value::Failed);
+        }
+        let message = "math operation illegal, sizes differ on more than 1 axis or an axis is zero";
+        assert_eq!(i.messages, [message, message, message]);
+        assert!(!i.refused);
+    }
+
+    #[test]
+    fn float_results_are_floats_and_zero_divisors_are_counted() {
+        // C: `a+1.5` on [1, 2] is float [2.5, 3.5] (probed); a zero array divisor counts two.
+        let mut i = Interp::new();
+        i.scope.put(
+            "a",
+            cube(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![1, 2])),
+        );
+        assert_eq!(
+            parts(run(&mut i, "a+1.5")),
+            (
+                Org::Bsq,
+                Shape::new(2, 1, 1),
+                ArrayData::Float(vec![2.5, 3.5])
+            )
+        );
+        let zero = binary(BinOp::Sub, name("a"), name("a"));
+        let scaled = binary(BinOp::Mul, name("a"), Expr::Real("1.5".into()));
+        assert_eq!(
+            parts(i.eval(&binary(BinOp::Div, scaled, zero)).unwrap()).2,
+            ArrayData::Float(vec![0.0, 0.0])
+        );
+        assert_eq!(i.messages, ["Division by zero, 2 times"]);
+    }
+
+    #[test]
+    fn relations_on_arrays_are_not_ported() {
+        let mut i = Interp::new();
+        i.scope.put(
+            "a",
+            cube(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![1, 2])),
+        );
+        assert_eq!(run(&mut i, "a<2"), Value::Failed);
+        assert!(i.refused);
+        assert_eq!(i.messages, ["not ported: relations on arrays"]);
+    }
+}
+
 /// Kani proofs of the operator code. Run with `cargo kani -p davinci-lang`.
 #[cfg(kani)]
 mod kani_proofs {
@@ -557,7 +1068,7 @@ mod kani_proofs {
     #[kani::proof]
     fn arithmetic_clamps_byte_results() {
         let v: i64 = kani::any();
-        assert!(scalar(&arithmetic(Format::Byte, v)) == (Format::Byte, v.clamp(0, 255)));
+        assert!(arithmetic(Format::Byte, v) == v.clamp(0, 255));
     }
 
     /// Short results clamp to the short range, as C's `saturate_short` does.
@@ -565,21 +1076,21 @@ mod kani_proofs {
     fn arithmetic_clamps_short_results() {
         let v: i64 = kani::any();
         let (lo, hi) = range(Format::Short);
-        assert!(scalar(&arithmetic(Format::Short, v)) == (Format::Short, v.clamp(lo, hi)));
+        assert!(arithmetic(Format::Short, v) == v.clamp(lo, hi));
     }
 
     /// Int results wrap to 32 bits: the store truncates, as C's does.
     #[kani::proof]
     fn arithmetic_wraps_int_results() {
         let v: i64 = kani::any();
-        assert!(scalar(&arithmetic(Format::Int, v)) == (Format::Int, i64::from(v as i32)));
+        assert!(arithmetic(Format::Int, v) == i64::from(v as i32));
     }
 
     /// Long results are stored as they are.
     #[kani::proof]
     fn arithmetic_keeps_long_results() {
         let v: i64 = kani::any();
-        assert!(scalar(&arithmetic(Format::Long, v)) == (Format::Long, v));
+        assert!(arithmetic(Format::Long, v) == v);
     }
 
     /// Relational and logical operators on two integers: the result is a byte, 0 or 1, that
@@ -628,7 +1139,7 @@ mod kani_proofs {
             panic!("an addition yields a value");
         };
         let format = result_format(fa, fb);
-        assert!(scalar(&var) == scalar(&arithmetic(format, x.wrapping_add(y))));
+        assert!(scalar(&var) == (format, arithmetic(format, x.wrapping_add(y))));
         assert!(scalar(&var).0 == format);
     }
 
@@ -640,7 +1151,7 @@ mod kani_proofs {
             panic!("a subtraction yields a value");
         };
         let format = result_format(fa, fb);
-        assert!(scalar(&var) == scalar(&arithmetic(format, x.wrapping_sub(y))));
+        assert!(scalar(&var) == (format, arithmetic(format, x.wrapping_sub(y))));
         assert!(scalar(&var).0 == format);
     }
 

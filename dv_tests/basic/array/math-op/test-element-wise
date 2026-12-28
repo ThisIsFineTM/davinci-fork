@@ -1,0 +1,17 @@
+# Element-wise arithmetic on 2x1x1 int arrays (made with `//`), with a scalar, with a float array and
+# with a second array. Each statement runs in a one-pass `for`, so its value is not echoed: an array
+# has no printed form yet. The results show in the messages: a zero divisor reports how many elements
+# divided by zero, and `//` refuses two arrays of different formats. Exits 0 when all of it runs.
+for (k=0;k<1;k++) a=1//2
+for (k=0;k<1;k++) b=a-a
+for (k=0;k<1;k++) c=10/b
+for (k=0;k<1;k++) d=a/(a-1)
+for (k=0;k<1;k++) e=a/0
+for (k=0;k<1;k++) f=a%0
+for (k=0;k<1;k++) g=a^2
+for (k=0;k<1;k++) h=(a*1.5)/b
+for (k=0;k<1;k++) i=(a*1.5)//a
+for (k=0;k<1;k++) j=(a*1e39)//(a*1.5)
+for (k=0;k<1;k++) l=(a*1.5)/0
+for (k=0;k<1;k++) m=(a-1)/(a-1)
+exit(0);
