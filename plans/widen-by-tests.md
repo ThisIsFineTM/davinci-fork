@@ -401,12 +401,17 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W8 — concatenation `//` (probe first)
 
-- [ ] Depends: W7, B6 for the scripts that use it. Files: `parser/expr.rs`, `eval/ops.rs`.
-- [ ] Probe: run `//` on strings and numbers on the oracle, record the outputs, pin them in a script.
-- [ ] Change: C's string concatenation.
+- [x] Depends: W7, B6 for the scripts that use it. Files: `ast.rs`, `parser/expr.rs`, `eval/mod.rs`, `eval/concat.rs`.
+- [x] Probe: `//` on strings, numbers, reals, unset names, NULL operands and precedence, on the oracle. Pinned in
+  `basic/string-op/test-concat` (RED commit 4d88834, Rust refused with "not ported: operator //").
+- [x] Change: string `//` string joins; number with string and unset name give C's messages; a NULL operand gives the
+  other one. Two numbers make a 2x1x1 array in C, so they stay "not ported: concatenating numbers". Text stays
+  "not ported: concatenating text". Left over: number `//` number (array result) waits for arrays.
 - [ ] Acceptance (after B6): `basic/array/test-dim`, `basic/array/text/test-subsetting`, `basic/misc-func/test-length`,
   `sort/test-sort-asc`, `sort/test-sort-by-asc`, `sort/test-sort-by-dsc`, `sort/test-sort-dsc`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Unit / Live / Perf: the common boxes. Live: `test-concat` no differences (davinci-diff). Perf: not measured
+  (a parser and eval branch; no hot path).
+- PR: branch `port-w8-concat` (opening, see the PR).
 
 #### W9 — compound assignment `+= -= *= /= ++ --`
 
