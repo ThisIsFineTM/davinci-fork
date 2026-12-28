@@ -1183,7 +1183,7 @@ mod kani_proofs {
     /// One proof per operand-format pair keeps each search small. Same-format pairs cover every
     /// format; mixed pairs cover the promotion rule.
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn add_byte_byte() {
         add_case(
             Format::Byte,
@@ -1194,7 +1194,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn add_short_short() {
         add_case(
             Format::Short,
@@ -1205,7 +1205,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn add_int_int() {
         add_case(
             Format::Int,
@@ -1216,7 +1216,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn add_long_long() {
         add_case(
             Format::Long,
@@ -1227,7 +1227,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn add_byte_int_takes_int() {
         add_case(
             Format::Byte,
@@ -1238,7 +1238,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn add_short_long_takes_long() {
         add_case(
             Format::Short,
@@ -1249,7 +1249,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn sub_byte_byte() {
         sub_case(
             Format::Byte,
@@ -1260,7 +1260,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn sub_short_short() {
         sub_case(
             Format::Short,
@@ -1271,7 +1271,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn sub_int_int() {
         sub_case(
             Format::Int,
@@ -1282,7 +1282,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn sub_long_long() {
         sub_case(
             Format::Long,
@@ -1293,7 +1293,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn sub_byte_int_takes_int() {
         sub_case(
             Format::Byte,
@@ -1304,7 +1304,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(6)]
     fn sub_short_long_takes_long() {
         sub_case(
             Format::Short,
