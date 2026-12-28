@@ -1,0 +1,51 @@
+# A compound statement { ... } is one statement (c/parser.y). It runs its statements in
+# order, nests, and is the body of an if or an else over several lines. Its value is the
+# value of its last statement.
+n=0;
+{
+	n=n+1
+	{
+		n=n+2
+	}
+}
+{ ; n=n+4; }
+if (n==7) {
+	n=n+8
+} else {
+	n=0
+}
+if (n==15) {
+	n=n+16
+} else if (n==0) {
+	n=1
+} else {
+	n=2
+}
+if (0) {
+	n=0
+} else if (n==31) {
+	n=32
+}
+if (n==32) {
+	;
+} else {
+	n=99
+}
+{;}
+{
+}
+{ 40; 41; }
+
+# A syntax error inside a block discards the whole block: the block's x=1 never runs, and
+# the lines after the error are read as statements of their own. z=1 runs; the closing }
+# is an error of its own.
+x=0;
+y=0;
+z=0;
+{
+	x=1
+	y=
+	z=1
+}
+if (n==32 && x==0 && y==0 && z==1) exit(0);
+exit(1);
