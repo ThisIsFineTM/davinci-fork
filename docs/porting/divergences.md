@@ -8,6 +8,7 @@ C bugs found during the port, and deliberate differences from C behavior.
 |-----|-----|
 | `iom_NBYTESI` sized float as 5 bytes: ISIS float suffix planes read back wrong, and raw, ISIS, VICAR and ENVI writers wrote 5 bytes per float. Old files: see below. | [#2](https://github.com/ThisIsFineTM/davinci-fork/pull/2) |
 | `pp_math`, `pp_compare` and `compare_vars` took the larger format, so float with long computed in long: `float(1.7)+long(2)` gave 3, and `float(2.7)==long(2)` gave 1. Now float with long, in either order, computes in double. Other promotions are unchanged. | [#8](https://github.com/ThisIsFineTM/davinci-fork/pull/8) |
+| Integer `/` of the most negative `int` or `long` by `-1` trapped (SIGFPE, core dump). Now the quotient wraps, as `*` and `-` do. Test `basic/math-op/test-div-overflow`. | [#39](https://github.com/ThisIsFineTM/davinci-fork/pull/39) (`main`), and `c/pp_math.c` in [#40](https://github.com/ThisIsFineTM/davinci-fork/pull/40) (`davinci-rs`). |
 | `-f` parse errors gave a line one less than the physical line (`a=1` / `b=2` / `)` gave line 2), and a line after `source()` gave the wrong line. `process_streams` counted each line after parsing it. Now counted before, as the prompt loop does. | [#18](https://github.com/ThisIsFineTM/davinci-fork/pull/18) (`main`), [#19](https://github.com/ThisIsFineTM/davinci-fork/pull/19) (`davinci-rs`). Entry 2 below. |
 
 ## Float files written before the fix
@@ -285,6 +286,19 @@ takes the last one).
 Pinned in `rust/crates/davinci/tests/cli.rs`: row 1 of A (`a_block_on_one_line_at_top_level_is_a_parse_error`) and C
 (`a_missing_script_file_is_reported_and_exits_zero`). Rows A 2 to 7 and all of B are not pinned: Rust does not match C
 there.
+
+### D. `-`, `*` and `/` on strings
+
+| Script | C (observed) | Rust (observed) |
+|--------|--------------|-----------------|
+| `a = "ab"*"cd"` / `a` | `0`, type `int`. No message. | Same. |
+| `a = "ab"-"cd"`, `a = "ab"/"cd"` | `0`, type `int`. No message. | Same. Before W4, Rust refused `-` and `*` on two strings. |
+| `a = "ab"*3`, `a = 3*"ab"`, `a = "ab"/3`, `a = 3/"ab"`, `a = "ab"/0` | Prints `unable to compare strings and non-strings`. The statement is dropped. | Same. |
+
+Why it is ambiguous: C's `pp_math_strings` sends two strings to `compare_strings`, which returns 0 for any operator
+that is not a comparison. A string with a non-string falls through to the "unable to compare" message, whatever the
+operator. Ruled: match C. The `0` for `"ab"*"cd"` looks like a bug, but it is not a crash or a lost value, so it is
+kept. Pinned in `rust/crates/davinci-lang/src/eval/ops.rs` (`strings_under_other_operators_give_zero_or_refuse_mixed_operands`).
 
 ## C parser questions (not decided)
 

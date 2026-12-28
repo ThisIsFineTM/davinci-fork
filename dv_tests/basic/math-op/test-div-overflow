@@ -1,0 +1,8 @@
+# Integer division of the most negative value by -1. The quotient overflows. C divides with the hardware
+# instruction, which traps (SIGFPE) on that, so the process dies. The result wraps to the most negative value,
+# as `*` and `-` wrap.
+x = -2147483647-1;
+if (x/-1 != -2147483647-1) exit(1);
+y = -9223372036854775807-1;
+if (y/-1 != -9223372036854775807-1) exit(2);
+exit(0);

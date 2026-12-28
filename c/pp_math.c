@@ -27,7 +27,10 @@ extern Var * concatenate_struct(Var *a, Var *b);
 			case ID_SUB:    idata[i] = _S_(v1-v2); break;\
 			case ID_MULT:   idata[i] = _S_(v1*v2); break;\
 			case ID_DIV: {\
-				if (v2 != 0) {\
+				if (v2 == -1 && (T1)0.5 == 0) {\
+					/* integer MIN / -1 traps (SIGFPE); wrap as * and - do. (T1)0.5 is 0 only for integer T1 */\
+					idata[i] = _S_((T1)(0u - (unsigned long)v1));\
+				} else if (v2 != 0) {\
 					idata[i] = _S_(v1/v2);\
 				} else {\
 					idata[i] = _S_(0);\
