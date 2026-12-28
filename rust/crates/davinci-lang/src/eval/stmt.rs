@@ -1,11 +1,13 @@
-//! Statements: an expression statement, `if`, and the compound statement `{ ... }`.
+//! Statements: an expression statement, `if`, `while`, `break`, `continue`, and the compound
+//! statement `{ ... }`.
 //!
-//! To port from: `c/p.c` (`ID_LINE`, `ID_LIST`, `ID_IF`, `ID_ELSE`).
+//! To port from: `c/p.c` (`ID_LINE`, `ID_LIST`, `ID_IF`, `ID_ELSE`, `ID_WHILE`, `ID_BREAK`,
+//! `ID_CONT`, `is_zero`).
 
 use davinci_core::Var;
 
-use super::{Interp, Quit, Value, int_scalar};
-use crate::ast::Stmt;
+use super::{Interp, Quit, Value, int_scalar, real};
+use crate::ast::{Expr, Stmt};
 
 impl Interp {
     /// Runs one statement and returns the value C prints for it, if any (`pp_print`).
@@ -31,9 +33,30 @@ impl Interp {
             Stmt::Block(stmts) => {
                 let mut value = None;
                 for stmt in stmts {
+                    // C's statement list stops at a pending `break` or `continue`. The statements after
+                    // it do not run, and the block has no value, since the last statement did not run.
+                    if self.broken != 0 {
+                        return Ok(None);
+                    }
                     value = self.stmt_value(stmt)?;
                 }
                 Ok(value)
+            }
+            Stmt::While { cond, body } => {
+                self.run_while(cond, body)?;
+                Ok(None)
+            }
+            // C sets `broken` to the loop depth: the innermost loop (depth equal to it) exits. At top
+            // level the depth is zero, so `break` does nothing there.
+            Stmt::Break => {
+                self.broken = self.loop_depth;
+                Ok(None)
+            }
+            // C sets `broken` one past the depth: the loop goes on with its condition. At top level
+            // it stays set, and the next block is skipped.
+            Stmt::Continue => {
+                self.broken = self.loop_depth + 1;
+                Ok(None)
             }
             Stmt::If {
                 cond,
@@ -61,6 +84,63 @@ impl Interp {
                 }
             }
         }
+    }
+}
+
+impl Interp {
+    /// `while (cond) body` (C `ID_WHILE`). Each pass tests the condition, clears `broken`, runs the
+    /// body and drops its value. The loop exits when the condition is false or a `break` reaches it.
+    /// A `continue` just goes on. The loop leaves `broken` at zero.
+    fn run_while(&mut self, cond: &Expr, body: &Stmt) -> Result<(), Quit> {
+        self.loop_depth += 1;
+        let result = self.while_passes(cond, body);
+        self.loop_depth -= 1;
+        self.broken = 0;
+        result
+    }
+
+    fn while_passes(&mut self, cond: &Expr, body: &Stmt) -> Result<(), Quit> {
+        loop {
+            let truth = match self.eval_now(cond)? {
+                Value::Set(var) => match truth(&var) {
+                    Some(truth) => truth,
+                    None => {
+                        self.not_ported("while on a non-scalar value");
+                        return Ok(());
+                    }
+                },
+                // C's `is_zero` on an unset name is false, so the body runs. No message is printed.
+                Value::Name(_) => true,
+                // C's `is_zero(NULL)` is true: a failed condition ends the loop.
+                Value::Failed => false,
+            };
+            if !truth {
+                return Ok(());
+            }
+            // C runs a NULL body by dereferencing it, and the process dies with SIGSEGV. The run
+            // refuses the statement instead.
+            if matches!(body, Stmt::Empty) {
+                self.not_ported("while with an empty body");
+                return Ok(());
+            }
+            self.broken = 0;
+            self.stmt_value(body)?;
+            if self.broken != 0 && self.broken <= self.loop_depth {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// C `is_zero` for a condition, negated: whether the loop body runs. `None` for a value C tests
+/// element by element (arrays), which is not ported. A string is never zero.
+fn truth(var: &Var) -> Option<bool> {
+    if matches!(var, Var::Str(_)) {
+        return Some(true);
+    }
+    match int_scalar(var) {
+        Some((_, value)) => Some(value != 0),
+        None => real::real_scalar(var).map(|(_, value)| value != 0.0),
     }
 }
 
@@ -94,6 +174,75 @@ mod tests {
         assert!(i.messages.is_empty());
         assert_eq!(run(&mut i, "{ 4; y; }\n"), None);
         assert_eq!(i.messages, ["Unable to find variable: y"]);
+    }
+
+    /// Runs every statement of `src` in order, as `lib::run` does, and returns the last value printed.
+    fn run_program(interp: &mut Interp, src: &str) -> Option<Var> {
+        let toks = lex(src.as_bytes());
+        let mut parser = Parser::new(&toks);
+        let mut last = None;
+        loop {
+            match parser.statement() {
+                Ok(stmt) => last = interp.stmt(&stmt).ok().flatten(),
+                Err(crate::parser::ParseError::End) => return last,
+                Err(err) => panic!("does not parse: {err:?}"),
+            }
+        }
+    }
+
+    fn value_of(interp: &Interp, name: &str) -> Option<Var> {
+        interp.scope.get(name).cloned()
+    }
+
+    #[test]
+    fn a_while_runs_while_its_condition_holds() {
+        let mut i = Interp::new();
+        run_program(&mut i, "i=0\nwhile(i<3) i++\n");
+        assert_eq!(value_of(&i, "i"), Some(int_var(Format::Int, 3)));
+        assert_eq!(i.loop_depth, 0);
+        assert_eq!(i.broken, 0);
+    }
+
+    #[test]
+    fn break_leaves_only_the_innermost_loop_and_continue_tests_again() {
+        let mut i = Interp::new();
+        run_program(
+            &mut i,
+            "n=0\ni=0\nwhile(i<3){\n i++\n j=0\n while(j<5){\n  j++\n  if (j==2) break\n  n=n+1\n }\n}\n",
+        );
+        assert_eq!(value_of(&i, "n"), Some(int_var(Format::Int, 3)));
+        assert_eq!(value_of(&i, "j"), Some(int_var(Format::Int, 2)));
+
+        let mut i = Interp::new();
+        run_program(
+            &mut i,
+            "c=0\ni=0\nwhile(i<5){\n i++\n continue\n c=c+1\n}\n",
+        );
+        assert_eq!(value_of(&i, "c"), Some(int_var(Format::Int, 0)));
+        assert_eq!(value_of(&i, "i"), Some(int_var(Format::Int, 5)));
+    }
+
+    #[test]
+    fn a_block_stopped_by_break_or_continue_has_no_value() {
+        let mut i = Interp::new();
+        assert_eq!(run(&mut i, "{\n 3\n continue\n 5\n}\n"), None);
+        assert_eq!(i.broken, 1, "a top-level continue stays pending");
+        // The pending continue skips the next block too, as C does.
+        assert_eq!(run(&mut i, "{\n 6\n}\n"), None);
+        i.broken = 0;
+        assert_eq!(run(&mut i, "{\n 7\n}\n"), Some(int_var(Format::Int, 7)));
+    }
+
+    #[test]
+    fn a_while_condition_that_fails_or_is_a_string_or_unset() {
+        let mut i = Interp::new();
+        run_program(&mut i, "c=0\nwhile(zz<3){\n c=c+1\n}\n");
+        assert_eq!(value_of(&i, "c"), Some(int_var(Format::Int, 0)));
+        assert_eq!(i.messages, ["error: Variable not found: zz"]);
+
+        let mut i = Interp::new();
+        run_program(&mut i, "c=0\nwhile(\"text\"){\n c=c+1\n break\n}\n");
+        assert_eq!(value_of(&i, "c"), Some(int_var(Format::Int, 1)));
     }
 
     #[test]

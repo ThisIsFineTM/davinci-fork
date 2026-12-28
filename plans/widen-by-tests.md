@@ -457,10 +457,14 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W12 — `while`
 
-- [ ] Depends: W11, W9. Files: `parser/stmt.rs`, `eval/stmt.rs`. Blocked for `while (1)` by R8 (Q3).
-- [ ] Change: `while (cond) stmt`, `cond` evaluated each pass.
-- [ ] Acceptance: `basic/control-flow/test-while-loop`.
-- [ ] Unit / Live / Perf: the common boxes. The `while (1)` case stays out until R8 is answered.
+- [x] Depends: W11, W9. Files: `parser/stmt.rs`, `eval/stmt.rs`, and `ast.rs` (`Stmt::While`, `Stmt::Break`, `Stmt::Continue`) and `eval/mod.rs` (`Interp::loop_depth`, `Interp::broken`) for the loop state. Blocked for `while (1)` by R8 (Q3).
+- [x] Change: `while (cond) stmt`, `cond` tested before each pass (C `ID_WHILE`). `break` and `continue` (C `ID_BREAK`, `ID_CONT`) are in this PR, since a loop body needs them. A block stops at a pending `break` or `continue`, and then has no value. Conditions: an integer or real scalar by value, a string is true, an unset name is true (no message), a failed condition ends the loop. `break` at top level does nothing; a top-level `continue` stays pending and skips the next block (C quirk, kept). Refused: an array condition (`not ported: while on a non-scalar value`) and an empty body whose condition is true (C segfaults, see below).
+- [x] Pin: `basic/control-flow/test-while-details` (new; RED 7b61d05: C rc 0, Rust rc 125 `not ported: while statement`).
+- [x] Acceptance: `basic/control-flow/test-while-loop` reports `no differences`, rc 0 (was rc 125). W14's acceptance `basic/control-flow/test-break` still needs `for` (W13).
+- [x] R8: `while (1)` is not pinned. The loop runs a constant condition as C does, so `while (1) 1` hangs as in C. Owner ruling needed on Q3 (keep the hang); the Rust loop has no special case.
+- [x] C bug (report, not fixed here): an empty body with a true condition segfaults. Reproducer: `i=0` / `while(i<3);` (or `while(i<3)` then a newline, or `while(i<3)` alone on a line), rc 139, no output. Rust refuses with `not ported: while with an empty body`. The fix goes to `main` as its own PR.
+- [x] Unit / Live / Perf: the common boxes. Unit: `davinci-lang` 61 passed (3 new in `parser/stmt.rs`, 4 new in `eval/stmt.rs`). Live: `davinci-diff` `no differences` on `test-while-loop` and the pin. Pin output: C and Rust bytes identical. Probes: about 85 C scripts covering the list above. Sweep on head: 51 of 178 `test-*` scripts match C, 127 differ (refusals of other units). The base sweep was not run. No script without a `while`, `break` or `continue` token can change, and those with the tokens were refused on base too (`test-break`, `test-for-loop`, three `break`-in-`for` scripts). Perf: C 4 ms, base 0 ms, head 0 ms (5 runs each, `test-while-loop` and the pin).
+- PR: pending.
 
 #### W13 — `for`
 
