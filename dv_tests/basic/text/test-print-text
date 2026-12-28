@@ -1,0 +1,14 @@
+# Printing a text value (C `pp_print_var` and `dump_var` for ID_TEXT, `c/pp.c`): a "Text Buffer with N
+# lines of text" line, then the first 10 rows, each indented 4 spaces, its number, ": " and the row. Only
+# what B3 builds is printed here (`cat`, `read_lines`, `delim` is left out), so the pin runs where text
+# indexing is not ported. A statement prints once; an assignment prints its value, then the name prints
+# again. A row may be empty, and a text with no rows prints its header alone.
+cat("abc","def",Y)
+x=cat("abc","def",Y)
+x
+cat("a","",Y)
+cat("abc","def",axis="y")
+read_lines("empty.txt")
+read_lines("lines.txt")
+cat("a","b","c","d","e","f","g","h","i","j","k","l",Y)
+exit(0);

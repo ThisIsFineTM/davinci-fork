@@ -550,6 +550,7 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [ ] Acceptance: `basic/array/test64-access` (after W18 and B7). Not reached.
 - [x] Unit / Live / Perf: the common boxes. Unit: `davinci-lang` 91 passed (new: summary and values, byte/short/long, every organization, zero-size shapes, 100-element limit, comma grouping, inf, single element); `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (workspace) clean. Live: `basic/` `test-*` sweep (129 scripts), base `origin/davinci-rs` against head: the only change is `test-print-arrays` (`differs` to `no differences`); no script regressed. Perf: not measured (printing runs once per statement; no hot path).
 - Proofs queued (not written here): `format_value`, `format_array`, `dump_values`, `grouped` in `print.rs`. The Kani harness `multi_element_arrays_are_not_printed` was removed, since its premise (multi-element arrays are refused) no longer holds.
+- [x] W21b, text values (branch `port-w21b`, from `origin/davinci-rs` c1c9069): C `pp_print_var` and `dump_var` for `ID_TEXT` (`c/pp.c`). A `Text Buffer with N lines of text` line (N counts every row), then the first 10 rows, each as 4 spaces, its number, `: ` and the row. `print_text` in `c/pp.c` has no caller and is not ported. Files: `print.rs` (`format_text`), and `lib.rs` (a struct refusal now says `not ported: printing structs`). Pin: `basic/text/test-print-text` (RED: C rc 0, Rust rc 125 `not ported: printing arrays`; GREEN: `davinci-diff` `no differences`, rc 0). Unit: `davinci-lang` 4 new tests. Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (workspace) clean. Sweep of `basic/` and `sort/` `test-*` (154 scripts), base c1c9069 against head: 37 scripts that refused with `printing arrays` no longer do; `basic/array/text/test-length` and `basic/text/test-print-text` newly pass; no regressions. Still refused, now at other blockers: `basic/array/text/test-cat` and `sort/test-sort-txt-asc|dsc` (text indexing, W18), `test-delim` (text indexing, `sprintf` B8), `test-atof` (atof of a 52-line text, B5), `basic/misc-func/test-length` (struct constructor), `basic/string-op/test-add` (string and number concatenation). Perf: 50 runs of the pin, C 0.42 s, Rust 0.02 s. Proofs queued (not written here): `format_text` in `print.rs`.
 
 #### W22 — parse-error text and caret
 
@@ -591,7 +592,7 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
   (`sprintf` B8, text indexing, text printing); `io/test-read-lines` (IO0 write, text printing); `test-atof` (atof of a
   52-line text). Regression: 201 `test-*` scripts, 105 no differences before and after. C bug: `delim("a,b",count=1)`
   segfaults, reproducer in divergences.md.
-- [ ] Acceptance: not met. See the status line above; the next blockers are text printing and text indexing.
+- [ ] Acceptance: not met. See the status line above. Text printing is ported (W21b, `basic/text/test-print-text`), so the next blocker is text indexing (W18).
 
 #### B4 — `equals`
 
