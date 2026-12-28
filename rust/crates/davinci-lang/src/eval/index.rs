@@ -7,7 +7,7 @@
 //! fails (a bound of the wrong format) reports its message and gives NULL; a failed range makes the
 //! whole index NULL without another message, as C does.
 
-use davinci_core::{Array, AxisRange, Format, Replace, Shape, Var, extract, subset_positions};
+use davinci_core::{Array, AxisRange, Format, Replace, Shape, Var, extract};
 
 use super::{Eval, Interp, Quit, Value};
 use crate::ast::{Expr, Subscript};
@@ -173,51 +173,91 @@ impl Interp<'_> {
                 self.not_ported("assignment to an index with a range C reads as the whole name")
             );
         };
-        let array = match self.resolve(Value::Name(name.to_string())) {
-            Value::Set(Var::Array(array)) => array,
-            Value::Set(_) => {
-                return Ok(
-                    self.not_ported("assignment to an index of text, strings and structures")
-                );
-            }
-            // An unset name has no size, so the range check fails on it.
-            Value::Name(_) | Value::Failed => return Ok(self.fail("Illegal range value.")),
+        // A name bound to an array is written in place, so the array is not copied. A name bound to
+        // another name is written through a copy, which is stored back on success.
+        let copied = match self.scope.get(name) {
+            Some(Value::Set(Var::Array(_))) => None,
+            _ => match self.resolve(Value::Name(name.to_string())) {
+                Value::Set(Var::Array(array)) => Some(array),
+                Value::Set(_) => {
+                    return Ok(
+                        self.not_ported("assignment to an index of text, strings and structures")
+                    );
+                }
+                // An unset name has no size, so the range check fails on it.
+                Value::Name(_) | Value::Failed => return Ok(self.fail("Illegal range value.")),
+            },
         };
-        if subset_positions(&array, &spans).is_none() {
+        let Some(shape) = self
+            .target(name, &copied)
+            .and_then(|array| davinci_core::array::subset_shape(array, &spans))
+        else {
             return Ok(self.fail("Illegal range value."));
-        }
+        };
         let src = match self.resolve(value) {
             Value::Set(Var::Array(src)) => src,
             // An unset value has no size, so C's size check fails on it. Nothing is written, and the
             // subset is still given.
             Value::Name(_) => {
+                let subset = self.target_subset(name, &copied, &spans);
                 self.message("Array sizes don't match");
-                return Ok(subset_value(&array, &spans));
+                return Ok(subset);
             }
             Value::Set(_) | Value::Failed => {
                 return Ok(self.not_ported("assignment of text or a string into an index"));
             }
         };
-        let mut updated = array;
-        match updated.replace_subset(&spans, &src) {
-            Some(Replace::Written) => {}
-            Some(Replace::SizeMismatch) => {
-                self.message("Array sizes don't match");
-                return Ok(subset_value(&updated, &spans));
-            }
-            Some(Replace::Illegal) => return Ok(self.fail("Illegal range value.")),
-            None => {
-                return Ok(
-                    self.not_ported("assignment to an index: no element index can be formed")
-                );
-            }
+        // C's size check: nothing is written when it fails, so it is made before the write.
+        let count = [shape.samples(), shape.lines(), shape.bands()];
+        let src_shape = src.shape();
+        let src_size = [src_shape.samples(), src_shape.lines(), src_shape.bands()];
+        if (0..3).any(|axis| src_size[axis] != 1 && count[axis] != src_size[axis]) {
+            let subset = self.target_subset(name, &copied, &spans);
+            self.message("Array sizes don't match");
+            return Ok(subset);
         }
         if RESERVED.contains(&name) {
             return Ok(self.not_ported(&format!("assigning {name}")));
         }
-        let subset = subset_value(&updated, &spans);
-        self.scope.put(name, Value::Set(Var::Array(updated)));
-        Ok(subset)
+        let outcome = match copied {
+            Some(mut array) => {
+                let outcome = array.replace_subset(&spans, &src);
+                if outcome == Some(Replace::Written) {
+                    let subset = subset_value(&array, &spans);
+                    self.scope.put(name, Value::Set(Var::Array(array)));
+                    return Ok(subset);
+                }
+                outcome
+            }
+            None => match self.scope.get_mut(name) {
+                Some(Value::Set(Var::Array(array))) => array.replace_subset(&spans, &src),
+                _ => None,
+            },
+        };
+        match outcome {
+            Some(Replace::Written) => Ok(self.target_subset(name, &None, &spans)),
+            // The checks above cover every other outcome of the write, so these are not reached.
+            Some(Replace::Illegal | Replace::SizeMismatch) | None => {
+                Ok(self.not_ported("assignment to an index: no element index can be formed"))
+            }
+        }
+    }
+
+    /// The array `name` writes to: the copy it was read as, or the array bound to it.
+    fn target<'a>(&'a self, name: &str, copied: &'a Option<Array>) -> Option<&'a Array> {
+        match copied {
+            Some(array) => Some(array),
+            None => match self.scope.get(name) {
+                Some(Value::Set(Var::Array(array))) => Some(array),
+                _ => None,
+            },
+        }
+    }
+
+    /// The subset `spans` of the target of an assignment, as it is now.
+    fn target_subset(&self, name: &str, copied: &Option<Array>, spans: &[AxisRange]) -> Value {
+        self.target(name, copied)
+            .map_or(Value::Failed, |array| subset_value(array, spans))
     }
 
     /// `name[where(cond)] = value` (C `ID_SET` of `ID_WHERE`, `pp_set_where`, `c/pp.c`). The condition
