@@ -22,6 +22,15 @@ pub enum Stmt {
     Block(Vec<Stmt>),
     /// `while (cond) body` (C `ID_WHILE`). The condition runs before each pass. The loop has no value.
     While { cond: Expr, body: Box<Stmt> },
+    /// `for (init; cond; step) body` (C `ID_LIST` of `init` and `ID_WHILE(cond, ID_FOR(body, step))`).
+    /// `init` runs once and its value is dropped. A missing `cond` loops until a `break`. The `step`
+    /// runs after the body, also after a `continue`, and not after a `break`. The loop has no value.
+    For {
+        init: Option<Expr>,
+        cond: Option<Expr>,
+        step: Option<Expr>,
+        body: Box<Stmt>,
+    },
     /// `break` (C `ID_BREAK`): leaves the innermost loop.
     Break,
     /// `continue` (C `ID_CONT`): goes on with the innermost loop's condition.
