@@ -75,7 +75,10 @@ fn dv_getline(
     if !fgets(reader, &mut state.bytes, 0, state.len) {
         return Line::End;
     }
-    while !c_str(&state.bytes).iter().any(|&b| b == b'\n' || b == b'\r') {
+    while !c_str(&state.bytes)
+        .iter()
+        .any(|&b| b == b'\n' || b == b'\r')
+    {
         let old = state.len;
         state.bytes.resize(old * 2 + 1, 0);
         if !fgets(reader, &mut state.bytes, old - 1, old) {
@@ -209,7 +212,15 @@ mod tests {
     #[test]
     fn crlf_and_missing_final_newline() {
         let (rows, messages) = lines(b"line one\nline two\r\n\nlast", 1_000_000);
-        assert_eq!(rows, vec![b"line one".to_vec(), b"line two".to_vec(), b"".to_vec(), b"last".to_vec()]);
+        assert_eq!(
+            rows,
+            vec![
+                b"line one".to_vec(),
+                b"line two".to_vec(),
+                b"".to_vec(),
+                b"last".to_vec()
+            ]
+        );
         assert!(messages.is_empty());
     }
 
@@ -261,13 +272,24 @@ mod tests {
             b"HOME" => Some(b"/home/u".to_vec()),
             _ => None,
         };
-        assert_eq!(expand_filename(b"$DIR/x.txt", env), Ok(b"/data/x.txt".to_vec()));
-        assert_eq!(expand_filename(b"~/x.txt", env), Ok(b"/home/u/x.txt".to_vec()));
+        assert_eq!(
+            expand_filename(b"$DIR/x.txt", env),
+            Ok(b"/data/x.txt".to_vec())
+        );
+        assert_eq!(
+            expand_filename(b"~/x.txt", env),
+            Ok(b"/home/u/x.txt".to_vec())
+        );
         assert_eq!(
             expand_filename(b"$NOPE/x", env),
-            Err(ExpandError::Message("error: unknown environment variable: NOPE".to_owned()))
+            Err(ExpandError::Message(
+                "error: unknown environment variable: NOPE".to_owned()
+            ))
         );
         assert_eq!(expand_filename(b"a~b", env), Ok(b"a~b".to_vec()));
-        assert!(matches!(expand_filename(b"~root/x", env), Err(ExpandError::NotPorted(_))));
+        assert!(matches!(
+            expand_filename(b"~root/x", env),
+            Err(ExpandError::NotPorted(_))
+        ));
     }
 }

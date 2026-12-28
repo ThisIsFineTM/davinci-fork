@@ -335,3 +335,9 @@ These may be intended. Each is listed for the owner to rule on; none is a bug en
    - The single-name form, `x=a=a=...=1` with 300 `a=`: C reports a parse error with a long caret. Rust
      computes `1`.
    - Cause not traced.
+
+## B3 (port-b3): C bug found, not fixed here
+
+- `delim("a,b",count=1)` (no `delim=`) segfaults in C (`c/ff_text.c` `ff_delim`: `strtok` on a NULL delimiter, rc 139).
+  Rust refuses it (`not ported: delim without a delimiter (C crashes)`). The fix goes to `main` as its own PR.
+  Reproducer: `A=delim("a,b",count=1);` run with `davinci -q -f FILE`.

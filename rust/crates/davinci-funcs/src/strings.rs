@@ -6,6 +6,14 @@
 //! joins and the fields of strings and texts.
 
 use davinci_core::{Array, ArrayData, TextArray, Var};
+use davinci_io::ascii;
+pub use davinci_io::ascii::ExpandError;
+
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+use crate::system::Environment;
 
 /// C `strtod(s, NULL)`: the value of the longest prefix of `s` that is a number, after leading white
 /// space, and 0 when there is none. The text is read up to its first NUL byte, as a C string is.
@@ -255,7 +263,9 @@ pub fn cat_pair(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, CatError> {
     }
     let numeric = |v: &Var| matches!(v, Var::Array(_));
     if numeric(ob1) != numeric(ob2) {
-        return Err(CatError::Message("cat(), Can't mix numbers with non-numbers!"));
+        return Err(CatError::Message(
+            "cat(), Can't mix numbers with non-numbers!",
+        ));
     }
     if numeric(ob1) {
         return Err(CatError::NotPorted);
@@ -403,6 +413,40 @@ pub fn raw_bytes(array: &Array) -> Vec<u8> {
     }
 }
 
+/// Why `read_lines` gave no text. `Expand` is the name that did not locate (C prints its message
+/// and then "Cannot find file"). `Open` is the located name that did not open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadLinesError {
+    Expand(ExpandError),
+    Open(Vec<u8>),
+}
+
+/// C `ff_read_lines` after its arguments: `filename` is located as `dv_locate_file` does (`$NAME`
+/// and `~`), then read a line at a time with `max_line` (C's `maxlinecount`, 0 for the default).
+/// Names with a URL scheme download in C, and are not ported. Messages go to `messages`, in order.
+pub fn read_lines(
+    filename: &[u8],
+    max_line: i64,
+    env: &Environment,
+    messages: &mut Vec<String>,
+) -> Result<TextArray, ReadLinesError> {
+    let filename = c_str(filename);
+    let lower = filename.to_ascii_lowercase();
+    if [&b"file:"[..], b"http:", b"https:", b"ftp:", b"sftp:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+    {
+        return Err(ReadLinesError::Expand(ExpandError::NotPorted(
+            "a remote file name",
+        )));
+    }
+    let path =
+        ascii::expand_filename(filename, |name| env.get(name)).map_err(ReadLinesError::Expand)?;
+    let max_line = if max_line == 0 { 1_000_000 } else { max_line };
+    ascii::read_lines(Path::new(OsStr::from_bytes(&path)), max_line, messages)
+        .map_err(|_| ReadLinesError::Open(path))
+}
+
 #[cfg(test)]
 mod join_and_split_tests {
     use super::*;
@@ -415,7 +459,10 @@ mod join_and_split_tests {
     fn strings_join_along_x_and_split_into_a_text_along_y() {
         let s = |t: &str| Var::Str(t.as_bytes().to_vec());
         assert_eq!(cat_pair(&s("abc"), &s("def"), 0), Ok(s("abcdef")));
-        assert_eq!(cat_pair(&s("abc"), &s("def"), 1), Ok(Var::Text(text(&["abc", "def"]))));
+        assert_eq!(
+            cat_pair(&s("abc"), &s("def"), 1),
+            Ok(Var::Text(text(&["abc", "def"])))
+        );
     }
 
     #[test]
@@ -437,7 +484,10 @@ mod join_and_split_tests {
             Err(CatError::Message("Objects must have equal number of rows"))
         );
         assert_eq!(cat_pair(&a, &b, 1), Ok(Var::Text(text(&["a", "b", "c"]))));
-        assert_eq!(cat_pair(&a, &b, 2), Err(CatError::Message("Invalid axis specified")));
+        assert_eq!(
+            cat_pair(&a, &b, 2),
+            Err(CatError::Message("Invalid axis specified"))
+        );
     }
 
     #[test]
@@ -453,7 +503,9 @@ mod join_and_split_tests {
         );
         assert_eq!(
             cat_pair(&s, &n, 0),
-            Err(CatError::Message("cat(), Can't mix numbers with non-numbers!"))
+            Err(CatError::Message(
+                "cat(), Can't mix numbers with non-numbers!"
+            ))
         );
         assert_eq!(cat_pair(&n, &n, 0), Err(CatError::NotPorted));
     }
@@ -474,7 +526,10 @@ mod join_and_split_tests {
         assert_eq!(f(2), text(&["b", "a", ""]));
         assert_eq!(f(1), text(&["a", "", "a"]));
         assert_eq!(f(3), text(&["c", "", ""]));
-        assert_eq!(delim_text(&t, b"ab", 1), Err("Single character delimiters only"));
+        assert_eq!(
+            delim_text(&t, b"ab", 1),
+            Err("Single character delimiters only")
+        );
         assert_eq!(delim_text(&t, b"", 1).unwrap(), t);
     }
 

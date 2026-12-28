@@ -582,6 +582,16 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
 - [ ] Acceptance: `basic/array/text/test-cat`, `basic/array/text/test-delim` (after W18); `io/test-read-lines` (after IO0).
 - [ ] Unit / Live / Perf: the common boxes.
 
+- Status (port-b3, lane B3): ported `cat` of strings and texts (numeric cubes refused), `delim` (text, string, and
+  numeric bytes; a missing `delim` refused, C segfaults), `read_lines` (`dv_getline` buffer and length, `maxlinecount`
+  messages, `$NAME` and `~` in names; URL names refused). `read` not ported (C `read` is `ff_load`, IO0). Pin:
+  `basic/text/test-text-builtins`: RED on 197017e (`not ported: function cat`), GREEN on C and Rust, `davinci-diff`
+  no differences. Named: `basic/array/text/test-cat` still refuses (text indexing; text printing); `test-delim`
+  (`sprintf` B8, text indexing, text printing); `io/test-read-lines` (IO0 write, text printing); `test-atof` (atof of a
+  52-line text). Regression: 201 `test-*` scripts, 105 no differences before and after. C bug: `delim("a,b",count=1)`
+  segfaults, reproducer in divergences.md.
+- [ ] Acceptance: not met. See the status line above; the next blockers are text printing and text indexing.
+
 #### B4 — `equals`
 
 - [ ] Depends: W20. Files: `davinci-funcs/src/stats.rs` (or a new `compare.rs`).
