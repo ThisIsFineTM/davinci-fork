@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use super::real;
 use super::{Eval, Interp, Quit, Value, int_scalar, int_var};
-use crate::ast::CallArg;
+use crate::ast::{CallArg, Expr};
 use crate::scope::Scope;
 use crate::ufunc::{Define, is_builtin};
 
@@ -237,11 +237,199 @@ impl Interp<'_> {
             "sum" => self.reduce_call(name, Reduction::Sum, args),
             "avg" => self.reduce_call(name, Reduction::Avg, args),
             "sort" => self.sort_call(args),
+            "cat" => self.cat_call(args),
+            "delim" => self.delim_call(args),
+            "read_lines" => self.read_lines_call(args),
             _ => match (math::unary(name), math::predicate(name)) {
                 (Some(f), _) => self.dfunc_call(name, f, args),
                 (None, Some(p)) => self.predicate_call(name, p, args),
                 (None, None) => Ok(self.not_ported(&format!("function {name}"))),
             },
+        }
+    }
+
+    /// C `ff_cat` (`c/ff.c`): the objects joined along an axis, which is the last argument or the
+    /// `axis=` keyword. C reads the axis before the objects. Strings and texts join; numeric cubes
+    /// are not ported.
+    fn cat_call(&mut self, args: &[CallArg]) -> Eval {
+        // C's `make_args` counts the function name too, so fewer than three arguments are too few.
+        if args.len() < 3 {
+            return Ok(self.fail("Not enough arguments to cat()"));
+        }
+        let axis_keyword = args.iter().position(|arg| {
+            arg.name
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case("axis"))
+        });
+        let keywords = args.iter().filter(|arg| arg.name.is_some()).count();
+        if keywords > usize::from(axis_keyword.is_some()) {
+            return Ok(self.not_ported("cat with a keyword other than axis"));
+        }
+        let (axis_expr, objects): (&Expr, Vec<&Expr>) = match axis_keyword {
+            Some(k) => (
+                &args[k].value,
+                args.iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != k)
+                    .map(|(_, arg)| &arg.value)
+                    .collect(),
+            ),
+            None => {
+                let Some((last, rest)) = args.split_last() else {
+                    return Ok(Value::Failed);
+                };
+                (&last.value, rest.iter().map(|arg| &arg.value).collect())
+            }
+        };
+        // C: a string gives the axis; otherwise a bare name gives its own text; anything else is
+        // no axis.
+        let axis_name = match self.eval_now(axis_expr)? {
+            Value::Set(Var::Str(bytes)) => bytes,
+            _ => match axis_expr {
+                Expr::Name(name) => name.as_bytes().to_vec(),
+                _ => return Ok(self.fail("cat(): No axis specified")),
+            },
+        };
+        let Some(axis) = strings::cat_axis(&axis_name) else {
+            return Ok(self.fail("cat(): Invalid axis specified"));
+        };
+        let mut objects = objects.into_iter();
+        let (Some(first), Some(second)) = (objects.next(), objects.next()) else {
+            return Ok(Value::Failed);
+        };
+        let a = self.object_value(first)?;
+        let b = self.object_value(second)?;
+        let mut result = self.cat_step(a, b, axis)?;
+        for expr in objects {
+            // C returns NULL as soon as one join fails.
+            let Value::Set(so_far) = result else {
+                return Ok(Value::Failed);
+            };
+            let next = self.object_value(expr)?;
+            result = self.cat_step(Some(so_far), next, axis)?;
+        }
+        Ok(result)
+    }
+
+    /// One object of a builtin, as C's `eval` gives it. A name that is unset or a call that fails is
+    /// `None`, which C treats as an object of the wrong type.
+    fn object_value(&mut self, expr: &Expr) -> Result<Option<Var>, Quit> {
+        Ok(match self.eval_now(expr)? {
+            Value::Set(var) => Some(var),
+            _ => None,
+        })
+    }
+
+    /// C `do_cat` for one pair, with its messages.
+    fn cat_step(&mut self, a: Option<Var>, b: Option<Var>, axis: usize) -> Eval {
+        let (Some(a), Some(b)) = (a, b) else {
+            return Ok(self.fail("cat(), improper object specified"));
+        };
+        match strings::cat_pair(&a, &b, axis) {
+            Ok(var) => Ok(Value::Set(var)),
+            Err(strings::CatError::Message(message)) => Ok(self.fail(message)),
+            Err(strings::CatError::NotPorted) => Ok(self.not_ported("cat of numeric cubes")),
+        }
+    }
+
+    /// C `ff_delim` (`c/ff_text.c`): field `count` of a text, of a string, or of the bytes of a
+    /// numeric cube, split on `delim`.
+    fn delim_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(
+            "delim",
+            args,
+            &[
+                Param::Any("object"),
+                Param::Str("delim"),
+                Param::Int("count"),
+            ],
+        )?
+        else {
+            return Ok(Value::Failed);
+        };
+        let Ok([object, delim, count]) = <[Arg; 3]>::try_from(parsed) else {
+            return Ok(Value::Failed);
+        };
+        let Arg::Var(object) = object else {
+            return Ok(self.fail("No object specified: delim()\n"));
+        };
+        let item = match count {
+            Arg::Int(value) => value,
+            _ => 0,
+        };
+        if item <= 0 {
+            return Ok(self.fail("delim(), count must be greater than 0"));
+        }
+        if !matches!(object, Var::Text(_) | Var::Str(_) | Var::Array(_)) {
+            return Ok(self.fail("delim(), only handles STRING, TEXT and VAL"));
+        }
+        let delim = match delim {
+            Arg::Str(bytes) => bytes,
+            // C passes a NULL delimiter to strlen or strtok, and crashes. Not ported.
+            _ => return Ok(self.not_ported("delim without a delimiter (C crashes)")),
+        };
+        let token = match object {
+            Var::Text(text) => {
+                return Ok(match strings::delim_text(&text, &delim, item) {
+                    Ok(out) => Value::Set(Var::Text(out)),
+                    Err(message) => self.fail(message),
+                });
+            }
+            Var::Str(bytes) => strings::nth_token(&bytes, &delim, item),
+            Var::Array(array) => strings::nth_token(&strings::raw_bytes(&array), &delim, item),
+            // Checked above.
+            Var::Struct(_) => None,
+        };
+        Ok(match token {
+            Some(bytes) => Value::Set(Var::Str(bytes)),
+            // C prints this when VERBOSE is set, and VERBOSE is 2 unless a -v option changes it.
+            None => self.fail(format!("delim(), Unable to find delimiter {item}")),
+        })
+    }
+
+    /// C `ff_read_lines` (`c/ff_text.c`): the lines of a file as a text. Prints the "Read TEXT file"
+    /// line that C prints at its default verbosity.
+    fn read_lines_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(
+            "read_lines",
+            args,
+            &[Param::Str("filename"), Param::Int("maxlinecount")],
+        )?
+        else {
+            return Ok(Value::Failed);
+        };
+        let Ok([filename, max]) = <[Arg; 2]>::try_from(parsed) else {
+            return Ok(Value::Failed);
+        };
+        let Arg::Str(filename) = filename else {
+            return Ok(self.fail("Expected filename"));
+        };
+        let max_line = match max {
+            Arg::Int(value) => value,
+            _ => 0,
+        };
+        let mut messages = Vec::new();
+        let result = strings::read_lines(&filename, max_line, &self.env, &mut messages);
+        for message in messages {
+            self.message(message);
+        }
+        match result {
+            Ok(text) => {
+                self.message(format!("Read TEXT file: {} lines", text.len()));
+                Ok(Value::Set(Var::Text(text)))
+            }
+            Err(strings::ReadLinesError::Expand(strings::ExpandError::Message(message))) => {
+                self.message(message);
+                let name = String::from_utf8_lossy(&filename).into_owned();
+                Ok(self.fail(format!("error: Cannot find file: {name}\n")))
+            }
+            Err(strings::ReadLinesError::Expand(strings::ExpandError::NotPorted(what))) => {
+                Ok(self.not_ported(what))
+            }
+            Err(strings::ReadLinesError::Open(path)) => {
+                let name = String::from_utf8_lossy(&path).into_owned();
+                Ok(self.fail(format!("error: Cannot open file: {name}\n")))
+            }
         }
     }
 
