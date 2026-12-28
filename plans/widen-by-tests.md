@@ -530,7 +530,10 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 - [ ] Depends: W3 to W6, W7. Files: `eval/ops.rs`, `davinci-core/src/array.rs` (orchestrator reviews).
 - [ ] Change: element-wise `+ - * / % ^` for arrays, with C's type promotion (including the float-with-long rule of #8).
-- [ ] Acceptance: `basic/array/math-op/test-add`, `test-sub`, `test-mul`, `test-div`, `test-mod`, `test-pow` (after W10 and B7).
+- [x] Pin: `basic/array/math-op/test-element-wise` (new). C: rc 0, 8 messages. Rust before the port: rc 125, `not ported: concatenating numbers`. Rust after: rc 0, the same 8 messages (`davinci-diff`: no differences).
+- [x] Change: `ops.rs` `array_math` (C `pp_math`, `DO_MATH_LOOP`): broadcast by `broadcast_shape` (C `math_operable`), element-wise `+ - * / % ^` in the promoted format, result org from the larger operand (tie: `b`), zero divisors counted and reported once. `array.rs`: `broadcast_shape`, `element_coordinates`, `ArrayData::{int_at, value_at}`. Relations on arrays stay refused (`not ported: relations on arrays`).
+- [x] Also (W8 leftover, `eval/concat.rs`): two one-element numbers of one format join to a 2x1x1 array, as C `do_cat` does. Needed to make arrays in a script at all; larger operands stay refused. This touches a file outside the W20 list: owner to confirm.
+- [ ] Acceptance: `basic/array/math-op/test-add`, `test-sub`, `test-mul`, `test-div`, `test-mod`, `test-pow` (after W10 and B7). Still refused at `function create` (B7); `test-sum` uses B6. Printing arrays (W21) is still refused, so the pin uses `for (k=0;k<1;k++)` to keep statement values from echoing.
 - [ ] Unit / Live / Perf: the common boxes. Perf: the 64-bit `test64-*` scripts are in R10's gate; time them separately.
 
 #### W21 — printing arrays

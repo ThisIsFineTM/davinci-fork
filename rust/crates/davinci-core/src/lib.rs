@@ -8,7 +8,9 @@ pub mod structure;
 pub mod text;
 pub mod var;
 
-pub use array::{Array, ArrayData, Format, Org, Shape};
+pub use array::{
+    Array, ArrayData, Format, Org, Shape, broadcast_shape, element_coordinates, element_index,
+};
 pub use error::CoreError;
 pub use structure::Structure;
 pub use text::TextArray;
