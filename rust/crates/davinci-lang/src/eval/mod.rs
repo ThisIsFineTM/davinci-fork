@@ -23,6 +23,7 @@ use davinci_funcs::system::Environment;
 
 use crate::ast::{BinOp, Expr};
 use crate::scope::{RESERVED, Scope};
+use crate::ufunc::Ufuncs;
 
 /// What an expression produced.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +65,11 @@ pub struct Interp<'w> {
     /// statement list (C `scope->broken`). Zero when nothing is pending. It is not reset between
     /// top-level statements, so a `continue` at top level skips the next block (as C does).
     pub broken: usize,
+    /// The user functions defined so far (C `ufunc_list`).
+    pub ufuncs: Ufuncs,
+    /// Messages C prints to stdout: the parse errors in a function body, printed when it is stored.
+    /// The driver writes them out after each statement.
+    pub stdout: Vec<String>,
 }
 
 impl<'w> Interp<'w> {

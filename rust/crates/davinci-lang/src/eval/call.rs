@@ -11,9 +11,12 @@ use davinci_core::{Format, Var};
 use davinci_funcs::math::{self, Cast, Number};
 use davinci_funcs::{strings, system};
 
+use std::rc::Rc;
+
 use super::real;
 use super::{Eval, Interp, Quit, Value, int_scalar, int_var};
 use crate::ast::CallArg;
+use crate::ufunc::Define;
 
 /// A parameter of a builtin, as C's alist names it. The name is what a keyword matches and what
 /// an error message prints.
@@ -47,6 +50,36 @@ enum Arg {
 }
 
 impl Interp<'_> {
+    /// Stores a define, as C's `save_ufunc` does after `load_function` reads it. The checks and the
+    /// messages come in C's order: a bad name is printed and nothing else happens; a define with the
+    /// same text as the one stored is a silent no-op; otherwise the header and body messages are
+    /// printed, the old define is replaced, and "Loaded" or "Replacing" is printed.
+    pub(super) fn define(&mut self, define: &Define) {
+        if let Some(reason) = &define.refused {
+            self.not_ported(reason);
+            return;
+        }
+        if let Some(error) = &define.name_error {
+            self.message(error.clone());
+            return;
+        }
+        if self
+            .ufuncs
+            .locate(&define.name)
+            .is_some_and(|old| old.text == define.text)
+        {
+            return;
+        }
+        for message in &define.header_messages {
+            self.message(message.clone());
+        }
+        self.stdout.extend(define.body_messages.iter().cloned());
+        let replaced = self.ufuncs.destroy(&define.name);
+        let verb = if replaced { "Replacing" } else { "Loaded" };
+        self.message(format!("{verb} function {}", define.name));
+        self.ufuncs.store(Rc::new(define.clone()));
+    }
+
     pub(super) fn call(&mut self, name: &str, args: &[CallArg]) -> Eval {
         match name {
             "exit" => self.exit_call(args),

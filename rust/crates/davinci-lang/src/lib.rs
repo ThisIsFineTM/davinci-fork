@@ -52,6 +52,9 @@ pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Resul
         match parser.statement() {
             Ok(stmt) => {
                 let result = interp.stmt(&stmt);
+                for line in std::mem::take(&mut interp.stdout) {
+                    writeln!(out, "{line}")?;
+                }
                 interp.check_io()?;
                 match result {
                     Ok(Some(value)) => match print::format_value(&value) {

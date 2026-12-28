@@ -396,8 +396,8 @@ pub fn parse_header(toks: &[Token]) -> Header {
         }
     }
     if h.max_args != -1 && h.min_args > h.max_args {
-        // C prints this one without the "error:" prefix.
-        h.messages.push("min_args > max_args.".to_string());
+        // C prints this one without the "error:" prefix, and its text ends in a newline of its own.
+        h.messages.push("min_args > max_args.\n".to_string());
         h.params = words;
         return h;
     }

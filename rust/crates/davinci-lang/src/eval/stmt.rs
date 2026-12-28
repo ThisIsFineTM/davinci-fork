@@ -66,8 +66,12 @@ impl Interp<'_> {
                 self.broken = self.loop_depth;
                 Ok(None)
             }
-            Stmt::Return(_) | Stmt::Define(_) => {
-                self.not_ported("return and define");
+            Stmt::Define(define) => {
+                self.define(define);
+                Ok(None)
+            }
+            Stmt::Return(_) => {
+                self.not_ported("return");
                 Ok(None)
             }
             // C sets `broken` one past the depth: the loop goes on with its condition. At top level
