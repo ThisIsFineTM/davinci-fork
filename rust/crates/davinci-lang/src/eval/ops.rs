@@ -69,6 +69,7 @@ impl Interp {
             BinOp::Add => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_add(y))),
             BinOp::Sub => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_sub(y))),
             BinOp::Mul => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_mul(y))),
+            BinOp::Div => self.divide(Format::promote(fa, fb), x, y),
             BinOp::Or => boolean(x != 0 || y != 0),
             BinOp::And => boolean(x != 0 && y != 0),
             BinOp::Eq => boolean(x == y),
@@ -80,7 +81,21 @@ impl Interp {
         }
     }
 
-    /// `pp_math_strings`: concatenation and comparison of two strings.
+    /// C `ID_DIV` on scalars: the quotient truncates toward zero, in the promoted format. A zero
+    /// divisor stores 0 and prints `Division by zero, 1 times` (`pp_math`, `dzero`); the operation
+    /// carries on. `wrapping_div` keeps the one overflow, `MIN / -1`, from trapping. The int case
+    /// wraps through `int_var`, and long wraps here.
+    fn divide(&mut self, format: Format, x: i64, y: i64) -> Value {
+        if y == 0 {
+            self.messages.push("Division by zero, 1 times".to_string());
+            return Value::Set(int_var(format, 0));
+        }
+        Value::Set(arithmetic(format, x.wrapping_div(y)))
+    }
+
+    /// `pp_math_strings`: concatenation and comparison of two strings. Any other operator on two
+    /// strings gives the int 0, as C's `compare_strings` does. Mixed string and non-string operands
+    /// print `unable to compare strings and non-strings` for every operator but `+`.
     fn apply_strings(&mut self, op: BinOp, a: &Var, b: &Var) -> Value {
         if matches!(op, BinOp::And | BinOp::Or) {
             return self.fail("Cannot perform boolean logic on type STRING or TEXT");
@@ -97,13 +112,15 @@ impl Interp {
                     BinOp::Gt => compare(order.is_gt()),
                     BinOp::Le => compare(order.is_le()),
                     BinOp::Ge => compare(order.is_ge()),
-                    BinOp::Sub | BinOp::And | BinOp::Or => self.not_ported("string subtraction"),
-                    BinOp::Mul => self.not_ported("string multiplication"),
+                    // C `compare_strings` returns 0 for any other operator. The boolean operators
+                    // were refused above.
+                    BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::And | BinOp::Or => {
+                        Value::Set(int_var(Format::Int, 0))
+                    }
                 }
             }
             _ if op == BinOp::Add => self.not_ported("concatenating a string and a number"),
-            _ if op.is_relop() => self.fail("unable to compare strings and non-strings"),
-            _ => self.not_ported("string arithmetic"),
+            _ => self.fail("unable to compare strings and non-strings"),
         }
     }
 }
@@ -198,6 +215,88 @@ mod tests {
         let value = i.eval(&Expr::Neg(Box::new(Expr::Name("y".into()))));
         assert_eq!(value, Ok(Value::Failed));
         assert_eq!(i.messages, ["error: Variable not found: y"]);
+    }
+
+    fn binary(op: BinOp, a: Expr, b: Expr) -> Expr {
+        Expr::Binary {
+            op,
+            lhs: Box::new(a),
+            rhs: Box::new(b),
+        }
+    }
+
+    #[test]
+    fn quotient_truncates_toward_zero_in_the_promoted_format() {
+        // C `ID_DIV`: `v1/v2` in the promoted format. The values were observed on the C oracle.
+        let mut i = Interp::new();
+        let quotient = |a: i64, b: i64| binary(BinOp::Div, Expr::Int(a), Expr::Int(b));
+        assert_eq!(
+            i.eval(&quotient(-7, 2)),
+            Ok(Value::Set(int_var(Format::Int, -3)))
+        );
+        assert_eq!(
+            i.eval(&quotient(7, -2)),
+            Ok(Value::Set(int_var(Format::Int, -3)))
+        );
+        assert_eq!(
+            i.eval(&quotient(4_294_967_296, 2)),
+            Ok(Value::Set(int_var(Format::Long, 2_147_483_648)))
+        );
+    }
+
+    #[test]
+    fn division_by_zero_stores_zero_and_reports_it() {
+        // C prints `Division by zero, 1 times` and the operation returns 0 in the promoted format.
+        let mut i = Interp::new();
+        let quotient = |a: i64, b: i64| binary(BinOp::Div, Expr::Int(a), Expr::Int(b));
+        assert_eq!(
+            i.eval(&quotient(7, 0)),
+            Ok(Value::Set(int_var(Format::Int, 0)))
+        );
+        assert_eq!(
+            i.eval(&quotient(4_294_967_296, 0)),
+            Ok(Value::Set(int_var(Format::Long, 0)))
+        );
+        assert_eq!(
+            i.messages,
+            ["Division by zero, 1 times", "Division by zero, 1 times"]
+        );
+    }
+
+    #[test]
+    fn min_over_minus_one_wraps_instead_of_trapping() {
+        // C traps (SIGFPE) on INT_MIN / -1. The port wraps, as `*` and `-` do.
+        let mut i = Interp::new();
+        let quotient = |a: i64, b: i64| binary(BinOp::Div, Expr::Int(a), Expr::Int(b));
+        assert_eq!(
+            i.eval(&quotient(-2_147_483_648, -1)),
+            Ok(Value::Set(int_var(Format::Int, -2_147_483_648)))
+        );
+        assert_eq!(
+            i.eval(&quotient(i64::MIN, -1)),
+            Ok(Value::Set(int_var(Format::Long, i64::MIN)))
+        );
+    }
+
+    #[test]
+    fn strings_under_other_operators_give_zero_or_refuse_mixed_operands() {
+        // C `compare_strings` gives 0 for `-`, `*` and `/` of two strings. A string with a number
+        // prints `unable to compare strings and non-strings`.
+        let mut i = Interp::new();
+        let string = |t: &str| Expr::Str(t.as_bytes().to_vec());
+        for op in [BinOp::Sub, BinOp::Mul, BinOp::Div] {
+            assert_eq!(
+                i.eval(&binary(op, string("ab"), string("cd"))),
+                Ok(Value::Set(int_var(Format::Int, 0)))
+            );
+        }
+        assert!(i.messages.is_empty());
+        assert_eq!(
+            i.eval(&binary(BinOp::Mul, string("ab"), Expr::Int(3))),
+            Ok(Value::Failed)
+        );
+        assert_eq!(i.messages, ["unable to compare strings and non-strings"]);
+        assert!(!i.refused);
     }
 }
 

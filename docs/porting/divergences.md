@@ -286,6 +286,19 @@ Pinned in `rust/crates/davinci/tests/cli.rs`: row 1 of A (`a_block_on_one_line_a
 (`a_missing_script_file_is_reported_and_exits_zero`). Rows A 2 to 7 and all of B are not pinned: Rust does not match C
 there.
 
+### D. `-`, `*` and `/` on strings
+
+| Script | C (observed) | Rust (observed) |
+|--------|--------------|-----------------|
+| `a = "ab"*"cd"` / `a` | `0`, type `int`. No message. | Same. |
+| `a = "ab"-"cd"`, `a = "ab"/"cd"` | `0`, type `int`. No message. | Same. Before W4, Rust refused `-` and `*` on two strings. |
+| `a = "ab"*3`, `a = 3*"ab"`, `a = "ab"/3`, `a = 3/"ab"`, `a = "ab"/0` | Prints `unable to compare strings and non-strings`. The statement is dropped. | Same. |
+
+Why it is ambiguous: C's `pp_math_strings` sends two strings to `compare_strings`, which returns 0 for any operator
+that is not a comparison. A string with a non-string falls through to the "unable to compare" message, whatever the
+operator. Ruled: match C. The `0` for `"ab"*"cd"` looks like a bug, but it is not a crash or a lost value, so it is
+kept. Pinned in `rust/crates/davinci-lang/src/eval/ops.rs` (`strings_under_other_operators_give_zero_or_refuse_mixed_operands`).
+
 ## C parser questions (not decided)
 
 These may be intended. Each is listed for the owner to rule on; none is a bug entry above.
