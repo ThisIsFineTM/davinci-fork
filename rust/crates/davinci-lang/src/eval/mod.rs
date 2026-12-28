@@ -4,8 +4,8 @@
 //! (`pp_math`, `pp_math_strings`).
 //!
 //! C reports an error by printing it and returning NULL, and the statement carries on. This module
-//! does the same: `Interp::messages` collects the text for stderr, and [`Value::Failed`] stands for
-//! the NULL. The printed text is C's, so it can be compared with the oracle.
+//! does the same: `Interp::message` writes the text to stderr as it occurs, and [`Value::Failed`]
+//! stands for the NULL. The printed text is C's, so it can be compared with the oracle.
 //!
 //! The evaluator is split by family: `ops` (binary operators), `real` (float and double scalars),
 //! `call` (functions) and `stmt` (statements).
@@ -15,6 +15,8 @@ mod concat;
 mod ops;
 mod real;
 mod stmt;
+
+use std::io::{self, Write};
 
 use davinci_core::{Array, ArrayData, Format, Org, Shape, Var};
 use davinci_funcs::system::Environment;
@@ -42,10 +44,15 @@ pub struct Quit(pub i32);
 type Eval = Result<Value, Quit>;
 
 /// Interpreter state for one run: the symbols, and the messages C prints to stderr.
-#[derive(Debug, Default)]
-pub struct Interp {
+#[derive(Default)]
+pub struct Interp<'w> {
     pub scope: Scope,
-    /// Messages for stderr, in order, without newlines.
+    /// Where messages go as they occur, as C prints them. `None` keeps them in `messages` instead.
+    stderr: Option<&'w mut dyn Write>,
+    /// The first write to `stderr` that failed. Once set, nothing more is written and the loops
+    /// stop; the run returns this error ([`Interp::check_io`]).
+    io_error: Option<io::Error>,
+    /// Messages kept when there is no `stderr`, in order, without newlines.
     pub messages: Vec<String>,
     /// Set once anything is refused as not ported. The run then ends with `NOT_PORTED_STATUS`.
     pub refused: bool,
@@ -59,14 +66,45 @@ pub struct Interp {
     pub broken: usize,
 }
 
-impl Interp {
+impl<'w> Interp<'w> {
+    /// An interpreter that keeps its messages in `messages`.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// An interpreter that writes each message to `stderr` as it occurs.
+    pub fn streaming(stderr: &'w mut dyn Write) -> Self {
+        Self {
+            stderr: Some(stderr),
+            ..Self::default()
+        }
+    }
+
+    /// Reports a message. It is written now when there is a `stderr`, as C prints it, so a loop
+    /// that fails on every pass does not hold its messages. A failed write is kept for
+    /// [`Interp::check_io`], and later messages are dropped.
+    pub fn message(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        match &mut self.stderr {
+            Some(stderr) => {
+                if self.io_error.is_none()
+                    && let Err(error) = stderr.write_all(format!("{text}\n").as_bytes())
+                {
+                    self.io_error = Some(error);
+                }
+            }
+            None => self.messages.push(text),
+        }
+    }
+
+    /// Returns the write error that stopped the run, if one happened.
+    pub fn check_io(&mut self) -> io::Result<()> {
+        self.io_error.take().map_or(Ok(()), Err)
+    }
+
     /// Records a message and returns the failed value.
     fn fail(&mut self, message: impl Into<String>) -> Value {
-        self.messages.push(message.into());
+        self.message(message);
         Value::Failed
     }
 

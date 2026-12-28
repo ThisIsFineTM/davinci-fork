@@ -9,14 +9,13 @@ use davinci_core::Var;
 use super::{Interp, Quit, Value, int_scalar, real};
 use crate::ast::{Expr, Stmt};
 
-impl Interp {
+impl Interp<'_> {
     /// Runs one statement and returns the value C prints for it, if any (`pp_print`).
     pub fn stmt(&mut self, stmt: &Stmt) -> Result<Option<Var>, Quit> {
         Ok(match self.stmt_value(stmt)? {
             Some(Value::Set(var)) => Some(var),
             Some(Value::Name(name)) => {
-                self.messages
-                    .push(format!("Unable to find variable: {name}"));
+                self.message(format!("Unable to find variable: {name}"));
                 None
             }
             Some(Value::Failed) | None => None,
@@ -35,7 +34,8 @@ impl Interp {
                 for stmt in stmts {
                     // C's statement list stops at a pending `break` or `continue`. The statements after
                     // it do not run, and the block has no value, since the last statement did not run.
-                    if self.broken != 0 {
+                    // A failed write to stderr also stops it: the run is over (see `Interp::check_io`).
+                    if self.broken != 0 || self.io_error.is_some() {
                         return Ok(None);
                     }
                     value = self.stmt_value(stmt)?;
@@ -101,7 +101,7 @@ impl Interp {
     }
 }
 
-impl Interp {
+impl Interp<'_> {
     /// `while (cond) body` (C `ID_WHILE`). Each pass tests the condition, clears `broken`, runs the
     /// body and drops its value. The loop exits when the condition is false or a `break` reaches it.
     /// A `continue` just goes on. The loop leaves `broken` at zero.
@@ -120,7 +120,7 @@ impl Interp {
             }
             self.broken = 0;
             self.stmt_value(body)?;
-            if self.broken != 0 && self.broken <= self.loop_depth {
+            if self.io_error.is_some() || (self.broken != 0 && self.broken <= self.loop_depth) {
                 return Ok(());
             }
         }
@@ -160,7 +160,7 @@ impl Interp {
             }
             self.broken = 0;
             self.stmt_value(body)?;
-            if self.broken != 0 && self.broken <= self.loop_depth {
+            if self.io_error.is_some() || (self.broken != 0 && self.broken <= self.loop_depth) {
                 return Ok(());
             }
             // The step also runs after a `continue`, which leaves `broken` one past the depth.

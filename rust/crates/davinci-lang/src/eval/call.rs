@@ -46,7 +46,7 @@ enum Arg {
     Var(Var),
 }
 
-impl Interp {
+impl Interp<'_> {
     pub(super) fn call(&mut self, name: &str, args: &[CallArg]) -> Eval {
         match name {
             "exit" => self.exit_call(args),
@@ -237,7 +237,9 @@ impl Interp {
         };
         let mut messages = Vec::new();
         let lines = system::syscall(command, max_line, &self.env, &mut messages);
-        self.messages.append(&mut messages);
+        for message in messages {
+            self.message(message);
+        }
         Ok(match lines {
             Some(text) => Value::Set(Var::Text(text)),
             None => Value::Failed,

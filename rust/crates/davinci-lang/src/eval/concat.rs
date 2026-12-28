@@ -9,7 +9,7 @@ use davinci_core::Var;
 use super::{Eval, Interp, Value};
 use crate::ast::Expr;
 
-impl Interp {
+impl Interp<'_> {
     /// `ID_CAT`: both operands run, then `do_cat`. C tests for NULL first, so a NULL operand gives
     /// the other one unchecked. An unset name on that side comes back as a name.
     pub(super) fn concat(&mut self, lhs: &Expr, rhs: &Expr) -> Eval {

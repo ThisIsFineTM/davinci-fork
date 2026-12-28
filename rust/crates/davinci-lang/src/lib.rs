@@ -39,24 +39,26 @@ fn with_final_newline(source: &[u8]) -> Cow<'_, [u8]> {
     }
 }
 
-/// Runs a script. Values and parse errors go to `out`; error messages go to `err`.
-/// Returns the exit status: 0, or the argument of the first `exit(n)` that runs.
+/// Runs a script. Values and parse errors go to `out`; error messages go to `err`, each as it
+/// occurs. Returns the exit status: 0, or the argument of the first `exit(n)` that runs. A failed
+/// write to either stream ends the run with that error.
 pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Result<i32> {
     let source = with_final_newline(source);
     let toks = lex(&source);
     let mut parser = Parser::new(&toks);
-    let mut interp = Interp::new();
+    let mut interp = Interp::streaming(err);
     loop {
         match parser.statement() {
             Ok(stmt) => {
                 let result = interp.stmt(&stmt);
-                write_messages(&mut interp, err)?;
+                interp.check_io()?;
                 match result {
                     Ok(Some(value)) => match print::format_value(&value) {
                         Some(bytes) => out.write_all(&bytes)?,
                         None => {
                             interp.refused = true;
-                            writeln!(err, "not ported: printing arrays")?;
+                            interp.message("not ported: printing arrays");
+                            interp.check_io()?;
                         }
                     },
                     Ok(None) => {}
@@ -80,7 +82,8 @@ pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Resul
             }
             Err(ParseError::NotPorted(what)) => {
                 interp.refused = true;
-                writeln!(err, "not ported: {what}")?;
+                interp.message(format!("not ported: {what}"));
+                interp.check_io()?;
                 parser.recover(true);
             }
         }
@@ -94,13 +97,6 @@ fn finish(interp: &Interp, status: i32) -> i32 {
     } else {
         status
     }
-}
-
-fn write_messages(interp: &mut Interp, err: &mut dyn Write) -> io::Result<()> {
-    for message in interp.messages.drain(..) {
-        writeln!(err, "{message}")?;
-    }
-    Ok(())
 }
 
 /// Kani proofs of the shipped code. Run with `cargo kani -p davinci-lang`.
