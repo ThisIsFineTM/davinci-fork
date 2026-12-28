@@ -1066,10 +1066,6 @@ mod kani_proofs {
         v
     }
 
-    fn any_format() -> Format {
-        FORMATS[usize::from(kani::any::<u8>() % 4)]
-    }
-
     /// `(format, value)` of an integer scalar.
     fn scalar(var: &Var) -> (Format, i64) {
         match int_scalar(var) {
@@ -1361,8 +1357,157 @@ mod kani_proofs {
         assert!(interp.messages.len() == 1);
     }
 
-    /// Any binary operator, for the operator-generic harnesses.
-    fn any_op() -> BinOp {
+    /// The value `v` as C's store in `format` gives it for the small operands used here: byte and
+    /// short saturate, int and long hold the value.
+    fn stored_in(format: Format, v: i64) -> i64 {
+        match format {
+            Format::Byte => v.clamp(0, 255),
+            Format::Short => v.clamp(i16::MIN.into(), i16::MAX.into()),
+            _ => v,
+        }
+    }
+
+    /// `remainder` by a nonzero divisor is C's `fmod`, stored in the format. For operands below
+    /// 2^31 in magnitude the remainder is exact, so it is Rust's integer remainder, stored.
+    /// Checked on fixed operands in every format: a symbolic `fmod` is too large for Kani.
+    #[kani::proof]
+    fn remainder_is_the_exact_remainder() {
+        const OPERANDS: [i64; 7] = [-2_147_483_647, -17, -1, 3, 9, 1_000_000, 2_147_483_647];
+        for format in FORMATS {
+            for x in OPERANDS {
+                for y in OPERANDS {
+                    assert!(scalar(&remainder(format, x, y)) == (format, stored_in(format, x % y)));
+                }
+            }
+        }
+    }
+
+    /// `remainder` by zero is NaN, and a NaN stores the lower bound of byte and short and the
+    /// minimum of int and long (C `cvttsd2si`). Checked on fixed dividends in every format.
+    #[kani::proof]
+    fn remainder_by_zero_stores_the_format_minimum() {
+        for format in FORMATS {
+            let expected = match format {
+                Format::Byte => 0,
+                Format::Short => i64::from(i16::MIN),
+                Format::Int => i64::from(i32::MIN),
+                _ => i64::MIN,
+            };
+            for x in [-3, 0, 5, i64::MIN, i64::MAX] {
+                assert!(scalar(&remainder(format, x, 0)) == (format, expected));
+            }
+        }
+    }
+
+    /// `power` with a small base and exponent is exact, so it is Rust's integer power, stored.
+    /// Checked on every base 0..=10 and exponent 0..=3 in every format: a symbolic `powf` is too
+    /// large for Kani.
+    #[kani::proof]
+    fn power_is_the_exact_power_for_small_operands() {
+        for format in FORMATS {
+            for x in 0..=10i64 {
+                for y in 0..=3i64 {
+                    assert!(scalar(&power(format, x, y)) == (format, stored_in(format, x.pow(y as u32))));
+                }
+            }
+        }
+    }
+
+    /// `power` past the int range gives the int minimum, and past the long range the long minimum.
+    #[kani::proof]
+    fn power_past_the_range_gives_the_minimum() {
+        assert!(scalar(&power(Format::Int, 2, 40)) == (Format::Int, i64::from(i32::MIN)));
+        assert!(scalar(&power(Format::Long, 2, 70)) == (Format::Long, i64::MIN));
+    }
+
+    /// `stored_double` truncates toward zero. Byte and short saturate, and a NaN stores their
+    /// lower bound. Int and long give their minimum when the value is out of range or NaN.
+    /// Checked on fixed values covering NaN, the infinities, the range edges and the fractions
+    /// near them, in every format.
+    #[kani::proof]
+    fn stored_double_follows_the_c_store() {
+        const VALUES: [f64; 14] = [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -0.5,
+            0.0,
+            0.9,
+            254.9,
+            255.0,
+            256.5,
+            -1.7,
+            32767.5,
+            2_147_483_647.5,
+            9.3e18,
+            -9.3e18,
+        ];
+        for format in FORMATS {
+            for r in VALUES {
+                let t = r.trunc();
+                let expected: i64 = match format {
+                    Format::Byte => {
+                        if r.is_nan() {
+                            0
+                        } else {
+                            t.clamp(0.0, 255.0) as i64
+                        }
+                    }
+                    Format::Short => {
+                        if r.is_nan() {
+                            i64::from(i16::MIN)
+                        } else {
+                            t.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i64
+                        }
+                    }
+                    Format::Int => {
+                        if r.is_nan() || !(-2_147_483_648.0..=2_147_483_647.0).contains(&t) {
+                            i64::from(i32::MIN)
+                        } else {
+                            t as i64
+                        }
+                    }
+                    _ => {
+                        if r.is_nan()
+                            || !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&t)
+                        {
+                            i64::MIN
+                        } else {
+                            t as i64
+                        }
+                    }
+                };
+                assert!(scalar(&stored_double(format, r)) == (format, expected));
+            }
+        }
+    }
+
+    /// `^` on integer scalars is `power` in the promoted format, through `apply`. Checked on fixed
+    /// small operands in every pair of formats.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn pow_arm_uses_the_promoted_format() {
+        for fa in FORMATS {
+            for fb in FORMATS {
+                for x in [0i64, 1, 2, 10] {
+                    for y in [0i64, 1, 3] {
+                        let mut interp = Interp::new();
+                        let got = interp.apply(BinOp::Pow, &int_var(fa, x), &int_var(fb, y));
+                        let format = result_format(fa, fb);
+                        assert!(got == Value::Set(int_var(format, stored_in(format, x.pow(y as u32)))));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Any operator on two strings of up to 2 bytes: `+` concatenates, the six comparisons follow
+    /// byte order, `&` and `|` are refused with C's message, and every other operator gives int 0.
+    /// Checked on every operator and on the strings "", "a", "ab", "b" and "ba", since a symbolic
+    /// operator and symbolic bytes are too large for Kani.
+    #[kani::proof]
+    #[kani::unwind(60)]
+    fn string_operators_follow_c_for_every_operator() {
         const OPS: [BinOp; 14] = [
             BinOp::Or,
             BinOp::And,
@@ -1379,188 +1524,52 @@ mod kani_proofs {
             BinOp::Mod,
             BinOp::Pow,
         ];
-        OPS[usize::from(kani::any::<u8>()) % OPS.len()]
-    }
-
-    /// The relational operators, the only ones that yield a truth value on reals.
-    fn any_relation() -> BinOp {
-        const RELATIONS: [BinOp; 6] = [
-            BinOp::Eq,
-            BinOp::Ne,
-            BinOp::Lt,
-            BinOp::Gt,
-            BinOp::Le,
-            BinOp::Ge,
-        ];
-        RELATIONS[usize::from(kani::any::<u8>()) % RELATIONS.len()]
-    }
-
-    /// The value `v` as C's store in `format` gives it for the small operands used here: byte and
-    /// short saturate, int and long hold the value.
-    fn stored_in(format: Format, v: i64) -> i64 {
-        match format {
-            Format::Byte => v.clamp(0, 255),
-            Format::Short => v.clamp(i16::MIN.into(), i16::MAX.into()),
-            _ => v,
-        }
-    }
-
-    /// `remainder` by a nonzero divisor is C's `fmod`, stored in the format. For operands below
-    /// 2^31 in magnitude the remainder is exact, so it is Rust's integer remainder, stored.
-    #[kani::proof]
-    fn remainder_is_the_exact_remainder() {
-        let format = any_format();
-        let x: i64 = kani::any();
-        let y: i64 = kani::any();
-        kani::assume(x > -(1 << 31) && x < (1 << 31));
-        kani::assume(y > -(1 << 31) && y < (1 << 31) && y != 0);
-        assert!(scalar(&remainder(format, x, y)) == (format, stored_in(format, x % y)));
-    }
-
-    /// `remainder` by zero is NaN, and a NaN stores the lower bound of byte and short and the
-    /// minimum of int and long (C `cvttsd2si`).
-    #[kani::proof]
-    fn remainder_by_zero_stores_the_format_minimum() {
-        let format = any_format();
-        let x: i64 = kani::any();
-        let expected = match format {
-            Format::Byte => 0,
-            Format::Short => i64::from(i16::MIN),
-            Format::Int => i64::from(i32::MIN),
-            _ => i64::MIN,
-        };
-        assert!(scalar(&remainder(format, x, 0)) == (format, expected));
-    }
-
-    /// `power` with a small base and exponent is exact, so it is Rust's integer power, stored.
-    #[kani::proof]
-    fn power_is_the_exact_power_for_small_operands() {
-        let format = any_format();
-        let x: i64 = kani::any();
-        let y: i64 = kani::any();
-        kani::assume(x >= 0 && x <= 10 && y >= 0 && y <= 3);
-        assert!(scalar(&power(format, x, y)) == (format, stored_in(format, x.pow(y as u32))));
-    }
-
-    /// `power` past the int range gives the int minimum, and past the long range the long minimum.
-    #[kani::proof]
-    fn power_past_the_range_gives_the_minimum() {
-        assert!(scalar(&power(Format::Int, 2, 40)) == (Format::Int, i64::from(i32::MIN)));
-        assert!(scalar(&power(Format::Long, 2, 70)) == (Format::Long, i64::MIN));
-    }
-
-    /// `stored_double` truncates toward zero. Byte and short saturate, and a NaN stores their
-    /// lower bound. Int and long give their minimum when the value is out of range or NaN.
-    #[kani::proof]
-    fn stored_double_follows_the_c_store() {
-        let format = any_format();
-        let r: f64 = kani::any();
-        let t = r.trunc();
-        let expected: i64 = match format {
-            Format::Byte => {
-                if r.is_nan() {
-                    0
-                } else {
-                    t.clamp(0.0, 255.0) as i64
+        const STRINGS: [&[u8]; 5] = [b"", b"a", b"ab", b"b", b"ba"];
+        for op in OPS {
+            for x in STRINGS {
+                for y in STRINGS {
+                    let mut interp = Interp::new();
+                    let got = interp.apply(op, &Var::Str(x.to_vec()), &Var::Str(y.to_vec()));
+                    match op {
+                        BinOp::Add => {
+                            let Value::Set(Var::Str(cat)) = got else {
+                                panic!("concatenation yields a string");
+                            };
+                            assert!(cat == [x, y].concat());
+                        }
+                        BinOp::And | BinOp::Or => {
+                            assert!(got == Value::Failed);
+                            assert!(
+                                interp.messages
+                                    == vec!["Cannot perform boolean logic on type STRING or TEXT".to_string()]
+                            );
+                        }
+                        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
+                            let order = x.cmp(y);
+                            let t = match op {
+                                BinOp::Eq => order.is_eq(),
+                                BinOp::Ne => order.is_ne(),
+                                BinOp::Lt => order.is_lt(),
+                                BinOp::Gt => order.is_gt(),
+                                BinOp::Le => order.is_le(),
+                                _ => order.is_ge(),
+                            };
+                            assert!(got == Value::Set(int_var(Format::Int, i64::from(t))));
+                            assert!(interp.messages.is_empty());
+                        }
+                        _ => {
+                            assert!(got == Value::Set(int_var(Format::Int, 0)));
+                            assert!(interp.messages.is_empty());
+                        }
+                    }
                 }
-            }
-            Format::Short => {
-                if r.is_nan() {
-                    i64::from(i16::MIN)
-                } else {
-                    t.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i64
-                }
-            }
-            Format::Int => {
-                if r.is_nan() || !(-2_147_483_648.0..=2_147_483_647.0).contains(&t) {
-                    i64::from(i32::MIN)
-                } else {
-                    t as i64
-                }
-            }
-            _ => {
-                if r.is_nan()
-                    || !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&t)
-                {
-                    i64::MIN
-                } else {
-                    t as i64
-                }
-            }
-        };
-        assert!(scalar(&stored_double(format, r)) == (format, expected));
-    }
-
-    /// `^` on integer scalars is `power` in the promoted format, through `apply`.
-    #[kani::proof]
-    fn pow_arm_uses_the_promoted_format() {
-        let fa = any_format();
-        let fb = any_format();
-        let x: i64 = kani::any();
-        let y: i64 = kani::any();
-        kani::assume(x >= 0 && x <= 10 && y >= 0 && y <= 3);
-        let (fa, xa) = scalar(&int_var(fa, x));
-        let (fb, yb) = scalar(&int_var(fb, y));
-        let mut interp = Interp::new();
-        let got = interp.apply(BinOp::Pow, &int_var(fa, xa), &int_var(fb, yb));
-        let format = result_format(fa, fb);
-        assert!(got == Value::Set(int_var(format, stored_in(format, xa.pow(yb as u32)))));
-    }
-
-    /// Any operator on two strings of up to 2 bytes: `+` concatenates, the six comparisons follow
-    /// byte order, `&` and `|` are refused with C's message, and every other operator gives int 0.
-    #[kani::proof]
-    #[kani::unwind(8)]
-    fn string_operators_follow_c_for_every_operator() {
-        let la: usize = kani::any();
-        let lb: usize = kani::any();
-        kani::assume(la <= 2 && lb <= 2);
-        let a: [u8; 2] = kani::any();
-        let b: [u8; 2] = kani::any();
-        let op = any_op();
-        let x = &a[..la];
-        let y = &b[..lb];
-        let mut interp = Interp::new();
-        let got = interp.apply(op, &Var::Str(x.to_vec()), &Var::Str(y.to_vec()));
-        match op {
-            BinOp::Add => {
-                let Value::Set(Var::Str(cat)) = got else {
-                    panic!("concatenation yields a string");
-                };
-                assert!(cat == [x, y].concat());
-            }
-            BinOp::And | BinOp::Or => {
-                assert!(got == Value::Failed);
-                assert!(
-                    interp.messages
-                        == vec!["Cannot perform boolean logic on type STRING or TEXT".to_string()]
-                );
-            }
-            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
-                let order = x.cmp(y);
-                let t = match op {
-                    BinOp::Eq => order.is_eq(),
-                    BinOp::Ne => order.is_ne(),
-                    BinOp::Lt => order.is_lt(),
-                    BinOp::Gt => order.is_gt(),
-                    BinOp::Le => order.is_le(),
-                    _ => order.is_ge(),
-                };
-                assert!(got == Value::Set(int_var(Format::Int, i64::from(t))));
-                assert!(interp.messages.is_empty());
-            }
-            _ => {
-                assert!(got == Value::Set(int_var(Format::Int, 0)));
-                assert!(interp.messages.is_empty());
             }
         }
     }
 
-    /// A string with a number under a comparison or `*` fails with C's message, and under `&` or
-    /// `|` it is refused with the boolean message. Neither sets the not-ported flag.
-    #[kani::proof]
-    fn mixed_string_and_number_fail_with_c_message() {
-        let op = if kani::any() { BinOp::Lt } else { BinOp::Mul };
+    /// A string with a number under a comparison or `*` fails with C's message. The operator is
+    /// concrete in each harness, so Kani does not explore every arm of `apply_strings`.
+    fn mixed_string_and_number_fails(op: BinOp) {
         let mut interp = Interp::new();
         let got = interp.apply(op, &Var::Str(vec![b'a']), &int_var(Format::Int, 3));
         assert!(got == Value::Failed);
@@ -1568,13 +1577,23 @@ mod kani_proofs {
         assert!(interp.messages == vec!["unable to compare strings and non-strings".to_string()]);
     }
 
-    /// Each relational operator on two doubles gives C's truth value. NaN compares unequal and
-    /// unordered, as IEEE comparison does.
     #[kani::proof]
-    fn real_relations_follow_ieee_comparison() {
+    #[kani::unwind(60)]
+    fn mixed_string_and_number_compare_fails_with_c_message() {
+        mixed_string_and_number_fails(BinOp::Lt);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(60)]
+    fn mixed_string_and_number_mul_fails_with_c_message() {
+        mixed_string_and_number_fails(BinOp::Mul);
+    }
+
+    /// Each relational operator on two doubles gives C's truth value. NaN compares unequal and
+    /// unordered, as IEEE comparison does. One harness per operator keeps the operator concrete.
+    fn real_relation_follows_ieee(op: BinOp) {
         let a: f64 = kani::any();
         let b: f64 = kani::any();
-        let op = any_relation();
         let mut interp = Interp::new();
         let got = interp.apply(
             op,
@@ -1592,8 +1611,39 @@ mod kani_proofs {
         assert!(got == Value::Set(int_var(Format::Byte, i64::from(t))));
     }
 
+    #[kani::proof]
+    fn real_relation_eq_follows_ieee() {
+        real_relation_follows_ieee(BinOp::Eq);
+    }
+
+    #[kani::proof]
+    fn real_relation_ne_follows_ieee() {
+        real_relation_follows_ieee(BinOp::Ne);
+    }
+
+    #[kani::proof]
+    fn real_relation_lt_follows_ieee() {
+        real_relation_follows_ieee(BinOp::Lt);
+    }
+
+    #[kani::proof]
+    fn real_relation_gt_follows_ieee() {
+        real_relation_follows_ieee(BinOp::Gt);
+    }
+
+    #[kani::proof]
+    fn real_relation_le_follows_ieee() {
+        real_relation_follows_ieee(BinOp::Le);
+    }
+
+    #[kani::proof]
+    fn real_relation_ge_follows_ieee() {
+        real_relation_follows_ieee(BinOp::Ge);
+    }
+
     /// A double divided by zero stores 0 and counts one division by zero, for any dividend.
     #[kani::proof]
+    #[kani::unwind(40)]
     fn real_division_by_zero_stores_zero_and_counts_one() {
         let a: f64 = kani::any();
         let mut interp = Interp::new();
@@ -1633,6 +1683,7 @@ mod kani_proofs {
         );
         assert!(got == Value::Set(real_var(Format::Float, 16_777_216.0)));
     }
+
 }
 
 #[cfg(test)]

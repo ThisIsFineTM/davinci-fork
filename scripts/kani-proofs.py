@@ -71,15 +71,34 @@ def list_harnesses():
     return [(crate.replace("_", "-"), harness) for crate, harness in rows if crate != "Crate"]
 
 
+SCOPE_FAILED = re.compile(r"Failed to connect to user scope bus|Failed to start transient scope|Failed to create bus connection")
+
+
+def scoped(*cmd):
+    """Run a command in a user scope with the memory cap. A scope that cannot start is an error, not a proof result."""
+    return subprocess.run(
+        ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+         "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill", "--", *cmd],
+        cwd=WORKSPACE, capture_output=True, text=True,
+    )
+
+
+def check_scope():
+    """Stop before any proof runs when systemd-run cannot start a user scope."""
+    run = scoped("true")
+    log = run.stdout + run.stderr
+    if run.returncode != 0 or SCOPE_FAILED.search(log):
+        sys.exit(f"error: systemd-run could not start a user scope; no proof was run.\n{log.strip()}")
+
+
 def verify(crate, harness):
-    cmd = [
-        "systemd-run", "--user", "--scope", "--quiet", "--collect",
-        "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill", "--",
+    run = scoped(
         "cargo", "kani", "-p", crate, "--exact", "--harness", harness,
         "-Z", "unstable-options", "--harness-timeout", TIMEOUT,
-    ]
-    run = subprocess.run(cmd, cwd=WORKSPACE, capture_output=True, text=True)
+    )
     log = run.stdout + run.stderr
+    if SCOPE_FAILED.search(log):
+        sys.exit(f"error: systemd-run could not start a user scope for {crate} {harness}; stopping.\n{log.strip()}")
     if run.returncode == 0 and "1 successfully verified harnesses, 0 failures" in log:
         return "PASS", log
     if run.returncode in (137, -9):
@@ -96,6 +115,7 @@ def main():
     args.add_argument("--no-cache", action="store_true", help="run every proof again")
     opts = args.parse_args()
 
+    check_scope()
     common = output("git", "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=ROOT).strip()
     cache = pathlib.Path(os.environ.get("KANI_CACHE_DIR", pathlib.Path(common) / "kani-cache"))
     os.environ.setdefault("CARGO_TARGET_DIR", str(SCRATCH / "target"))
@@ -128,6 +148,7 @@ def main():
         if result != "PASS":
             failed += 1
             print(f"        log: {logs / f'{name}.log'}")
+            print("\n".join(f"        | {line}" for line in log.splitlines()[-40:]))
         elif cache_key(dirs[crate], version) == key:  # the sources did not move while Kani ran
             temporary = passed.with_suffix(f".{os.getpid()}.tmp")
             temporary.write_text("PASS\n")

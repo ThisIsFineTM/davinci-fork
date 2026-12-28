@@ -112,18 +112,27 @@ mod kani_proofs {
     }
 
     /// A value made by `real_var` reads back with its format and its value, for a float and a
-    /// double. The value is rounded to its format first, as the callers do.
+    /// double. The value is rounded to its format first, as the callers do. Checked on fixed
+    /// values, since a symbolic float conversion is too large for Kani.
     #[kani::proof]
+    #[kani::unwind(8)]
     fn real_var_reads_back_its_format_and_value() {
-        let v: f64 = kani::any();
-        kani::assume(!v.is_nan());
-        let is_float: bool = kani::any();
-        let (format, value) = if is_float {
-            (Format::Float, round_to(Format::Float, v))
-        } else {
-            (Format::Double, v)
-        };
-        assert!(real_scalar(&real_var(format, value)) == Some((format, value)));
+        for v in [
+            0.0,
+            -0.0,
+            1.5,
+            -2.25,
+            16_777_217.0,
+            3.4e38,
+            1e-45,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            for format in [Format::Float, Format::Double] {
+                let value = round_to(format, v);
+                assert!(real_scalar(&real_var(format, value)) == Some((format, value)));
+            }
+        }
     }
 
     /// A string is not a real scalar.
