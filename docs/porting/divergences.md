@@ -274,16 +274,16 @@ returns an array. Where that array comes from is not traced. Ruled: C's result s
 
 | Script | C (observed) | Rust (observed) |
 |--------|--------------|-----------------|
-| `davinci -q -f missing.dv` | stdout empty. stderr `error: Could not source file: missing.dv`. Exit 0. | stdout empty. stderr `davinci: cannot read missing.dv: No such file or directory (os error 2)`. Exit 1. **Differs** in status and message. |
-| `davinci -f missing.dv` (no `-q`) | Same as above. | Same as above. **Differs.** |
+| `davinci -q -f missing.dv` | stdout empty. stderr `error: Could not source file: missing.dv`. Exit 0. Standard input is not read. | Same. |
+| `davinci -f missing.dv` (no `-q`) | Same as above. | Same as above. |
 
 Why it is ambiguous: C reports the error on stderr but exits 0, so a caller that checks the status cannot see the
-failure. Ruled: match C, so the target is exit 0 and C's message. Rust is not changed here, because
-`rust/crates/davinci/src/main.rs` belongs to another lane. Open for that lane: the exit status (1 to 0) and the
-message text.
+failure. Ruled: match C. Not ported: C's `DV_SCRIPT_FILES` search for the name, and running several `-f` files (Rust
+takes the last one).
 
-Pinned in `rust/crates/davinci/tests/cli.rs`: row 1 of A (`a_block_on_one_line_at_top_level_is_a_parse_error`). Rows
-A 2 to 7, all of B, and C are not pinned: Rust does not match C there.
+Pinned in `rust/crates/davinci/tests/cli.rs`: row 1 of A (`a_block_on_one_line_at_top_level_is_a_parse_error`) and C
+(`a_missing_script_file_is_reported_and_exits_zero`). Rows A 2 to 7 and all of B are not pinned: Rust does not match C
+there.
 
 ## C parser questions (not decided)
 
