@@ -1,7 +1,9 @@
 //! Function calls (`ID_FUNCT`). Ported: `exit`, the process functions `system`, `syscall` (also
 //! `shell`) and `putenv` from `c/ff.c`, the casts `int`, `long`, `float`, `double`, `byte`, `short`
 //! (with `char`) from `c/ff.c` (`ff_conv`), and `atoi`, `atol`, `atof`, `atod` from `c/string.c`.
-//! Every other function is refused.
+//! The math functions on one scalar: the `ff_dfunc` rows of `c/ff.h` (`exp`, `log`, `sqrt`, the
+//! trig functions and their degree forms, `ceil`, `round`), `isnan` and `isinf` (`ff_dfunci`),
+//! `atan2` (`ff_bop`) and `pow` (`ff_pow`). Every other function is refused.
 
 use davinci_core::{Format, Var};
 use davinci_funcs::math::{self, Cast, Number};
@@ -18,8 +20,9 @@ enum Param {
     Str,
     /// `INT`. Only `syscall`'s `maxlinecount` takes one.
     Int,
-    /// `ID_VAL`: a numeric value. A string or a text is refused with "expected VAL".
-    Val,
+    /// `ID_VAL`: a numeric value, named as C's alist names it for the error text. A string or a text
+    /// is refused with "expected VAL".
+    Val(&'static str),
     /// `ID_UNK`: any value. The function checks its type.
     Any,
 }
@@ -47,7 +50,13 @@ impl Interp {
             "byte" | "char" => self.conversion_call(name, Cast::Byte, args),
             "short" => self.conversion_call(name, Cast::Short, args),
             "atoi" | "atol" | "atof" | "atod" => self.ascii_call(name, args),
-            _ => Ok(self.not_ported(&format!("function {name}"))),
+            "atan2" => self.atan2_call(name, args),
+            "pow" => self.pow_call(name, args),
+            _ => match (math::unary(name), math::predicate(name)) {
+                (Some(f), _) => self.dfunc_call(name, f, args),
+                (None, Some(p)) => self.predicate_call(name, p, args),
+                (None, None) => Ok(self.not_ported(&format!("function {name}"))),
+            },
         }
     }
 
@@ -68,36 +77,35 @@ impl Interp {
         }
     }
 
-    /// C `parse_args`: evaluates the arguments, then fills the parameters in order. The first
-    /// problem is printed and the call stops, so `None` means the function returns NULL.
+    /// C `parse_args` (`c/newfunc.c`): evaluates the arguments in order and fills the parameters in
+    /// order. A NULL argument, one that gave no value, takes no parameter, so the next argument fills
+    /// its place. The first problem is printed and the call stops, so `None` means the function
+    /// returns NULL.
     fn parse_args(
         &mut self,
         name: &str,
         args: &[Expr],
         params: &[Param],
     ) -> Result<Option<Vec<Arg>>, Quit> {
-        let mut values = Vec::with_capacity(args.len());
+        let mut out: Vec<Arg> = Vec::with_capacity(params.len());
         for arg in args {
-            values.push(self.eval_now(arg)?);
-        }
-        if values.len() > params.len() {
-            self.fail(format!("Too many arguments to function: {name}()"));
-            return Ok(None);
-        }
-        let mut out = Vec::with_capacity(params.len());
-        for (i, param) in params.iter().enumerate() {
-            let Some(value) = values.get(i) else {
-                out.push(Arg::Missing);
-                continue;
+            let value = match self.eval_now(arg)? {
+                Value::Failed => continue,
+                value => value,
             };
-            let arg = match (value, param) {
+            let Some(param) = params.get(out.len()).copied() else {
+                self.fail(format!("Too many arguments to function: {name}()"));
+                return Ok(None);
+            };
+            let parsed = match (value, param) {
+                // Skipped above: a NULL argument takes no parameter.
                 (Value::Failed, _) => Arg::Missing,
                 (Value::Name(var), _) => {
                     self.fail(format!("{name}: Variable not found: {var}"));
                     return Ok(None);
                 }
-                (Value::Set(Var::Str(bytes)), Param::Str) => Arg::Str(bytes.clone()),
-                (Value::Set(var), Param::Int) => match int_scalar(var) {
+                (Value::Set(Var::Str(bytes)), Param::Str) => Arg::Str(bytes),
+                (Value::Set(var), Param::Int) => match int_scalar(&var) {
                     Some((_, value)) => Arg::Int(value),
                     None => {
                         self.fail(format!(
@@ -112,18 +120,21 @@ impl Interp {
                     ));
                     return Ok(None);
                 }
-                (Value::Set(var), Param::Val) => match var {
+                (Value::Set(var), Param::Val(key)) => match var {
                     Var::Str(_) | Var::Text(_) | Var::Struct(_) => {
                         self.fail(format!(
-                            "Illegal argument {name}(...object=...), expected VAL"
+                            "Illegal argument {name}(...{key}=...), expected VAL"
                         ));
                         return Ok(None);
                     }
-                    _ => Arg::Var(var.clone()),
+                    _ => Arg::Var(var),
                 },
-                (Value::Set(var), Param::Any) => Arg::Var(var.clone()),
+                (Value::Set(var), Param::Any) => Arg::Var(var),
             };
-            out.push(arg);
+            out.push(parsed);
+        }
+        while out.len() < params.len() {
+            out.push(Arg::Missing);
         }
         Ok(Some(out))
     }
@@ -185,7 +196,7 @@ impl Interp {
     /// C `ff_conv`: one numeric element converted to `to`. An array of more elements is an array in
     /// C, and it is refused here.
     fn conversion_call(&mut self, name: &str, to: Cast, args: &[Expr]) -> Eval {
-        let Some(parsed) = self.parse_args(name, args, &[Param::Val])? else {
+        let Some(parsed) = self.parse_args(name, args, &[Param::Val("object")])? else {
             return Ok(Value::Failed);
         };
         let var = match parsed.as_slice() {
@@ -196,6 +207,80 @@ impl Interp {
         match number(var) {
             Some(number) => Ok(Value::Set(math::convert(to, number))),
             None => Ok(self.not_ported(&format!("{name} of more than one element"))),
+        }
+    }
+
+    /// C `ff_dfunc`: one function of one number, computed in double. The result is a float for an
+    /// int, float or byte input and a double for a long or a double. An array of more than one
+    /// element is an array in C; it is refused here.
+    fn dfunc_call(&mut self, name: &str, f: fn(f64) -> f64, args: &[Expr]) -> Eval {
+        let Some(parsed) = self.parse_args(name, args, &[Param::Val("object")])? else {
+            return Ok(Value::Failed);
+        };
+        let var = match parsed.as_slice() {
+            [Arg::Var(var)] => var,
+            // C: `v == NULL`, for a missing argument or one that failed to evaluate.
+            _ => return Ok(self.fail(format!("Not enough arguments to function: {name}()"))),
+        };
+        match scalar(var) {
+            Some((format, value)) => Ok(Value::Set(math::real(
+                math::dfunc_format(format),
+                f(value.to_f64()),
+            ))),
+            None => Ok(self.not_ported(&format!("{name} of more than one element"))),
+        }
+    }
+
+    /// C `ff_dfunci`: `isnan` or `isinf` of one number, an int.
+    fn predicate_call(&mut self, name: &str, f: fn(f64) -> i32, args: &[Expr]) -> Eval {
+        let Some(parsed) = self.parse_args(name, args, &[Param::Val("object")])? else {
+            return Ok(Value::Failed);
+        };
+        let var = match parsed.as_slice() {
+            [Arg::Var(var)] => var,
+            _ => return Ok(self.fail(format!("Not enough arguments to function: {name}()"))),
+        };
+        match scalar(var) {
+            Some((_, value)) => Ok(Value::Set(int_var(
+                Format::Int,
+                i64::from(f(value.to_f64())),
+            ))),
+            None => Ok(self.not_ported(&format!("{name} of more than one element"))),
+        }
+    }
+
+    /// C `ff_bop` with `atan2`: `atan2(y, x)` of two numbers, as a double.
+    fn atan2_call(&mut self, name: &str, args: &[Expr]) -> Eval {
+        let Some(parsed) =
+            self.parse_args(name, args, &[Param::Val("object"), Param::Val("object")])?
+        else {
+            return Ok(Value::Failed);
+        };
+        match parsed.as_slice() {
+            [Arg::Var(y), Arg::Var(x)] => match (scalar(y), scalar(x)) {
+                (Some((_, y)), Some((_, x))) => Ok(Value::Set(math::real(
+                    Format::Double,
+                    y.to_f64().atan2(x.to_f64()),
+                ))),
+                _ => Ok(self.not_ported(&format!("{name} of more than one element"))),
+            },
+            _ => Ok(self.fail(format!("Not enough arguments to function: {name}()"))),
+        }
+    }
+
+    /// C `ff_pow`: `pp_math(ob1, ID_POW, ob2)`, which is `^`.
+    fn pow_call(&mut self, name: &str, args: &[Expr]) -> Eval {
+        let Some(parsed) = self.parse_args(name, args, &[Param::Val("ob1"), Param::Val("ob2")])?
+        else {
+            return Ok(Value::Failed);
+        };
+        match parsed.as_slice() {
+            [Arg::Var(a), Arg::Var(b)] => match (scalar(a), scalar(b)) {
+                (Some(a), Some(b)) => Ok(Value::Set(math::power(a, b))),
+                _ => Ok(self.not_ported(&format!("{name} of more than one element"))),
+            },
+            [Arg::Missing, _] => Ok(self.fail(format!("{name}(), two objects required."))),
+            _ => Ok(self.fail(format!("{name}(), second object not specified"))),
         }
     }
 
@@ -242,8 +327,13 @@ impl Interp {
 
 /// A 1x1x1 numeric array as a cast reads it. `None` for any other shape.
 fn number(var: &Var) -> Option<Number> {
+    scalar(var).map(|(_, value)| value)
+}
+
+/// A 1x1x1 numeric array: its format and value. `None` for any other shape.
+fn scalar(var: &Var) -> Option<(Format, Number)> {
     match int_scalar(var) {
-        Some((_, value)) => Some(Number::Integer(value)),
-        None => real::real_scalar(var).map(|(_, value)| Number::Real(value)),
+        Some((format, value)) => Some((format, Number::Integer(value))),
+        None => real::real_scalar(var).map(|(format, value)| (format, Number::Real(value))),
     }
 }

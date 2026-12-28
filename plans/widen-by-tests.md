@@ -620,9 +620,11 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
 
 #### B12 — math functions (no test covers them today)
 
-- [ ] Depends: W20. Files: `davinci-funcs/src/math.rs`. Pin first: T1 pins `exp log log10 ln pow ceil round atan2 isnan isinf`.
-- [ ] Acceptance: the T1 pins.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W7 (done); one element only, arrays of more than one element are refused until W20. Files: `davinci-funcs/src/math.rs`, `davinci-lang/src/eval/call.rs`. Pin first: `basic/math-func/test-math-builtins` (new; covers `exp log log10 ln pow ceil round atan2 isnan isinf` and the `ff_dfunc` trig list; passes on C, refused on Rust before the port). Ported: `sqrt sin cos tan atan asin acos sind cosd tand asind acosd atand exp log ln log10 ceil round atan2 isnan isinf pow`. PR: [#51](https://github.com/ThisIsFineTM/davinci-fork/pull/51).
+- [x] Acceptance: `basic/math-func/test-math-builtins` and `basic/math-func/test-trig` report `no differences` (davinci-diff, this head).
+- [x] Unit / Live / Perf: the common boxes. Live: `davinci-diff` over all 126 `basic/` test scripts, base vs this head: no script regressed; `test-trig` fixed. Perf: not measured.
+- [ ] Not ported, named: `floor`, `abs`, `my_round` (`c/ff.h` rows, same shape, left out of the brief's list). `pow` copies the `^` arithmetic from `davinci-lang/src/eval/ops.rs` (private there; W9 owns that file): unify once `apply` is `pub(super)`.
+- [x] Shared change: `parse_args` (`call.rs`) follows `c/newfunc.c`: a NULL-valued argument takes no parameter slot. Changes `putenv(syscall("true"),"x")` to C's `No value specified.`.
 
 #### B13 — strings and files (no test covers them today)
 

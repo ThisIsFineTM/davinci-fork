@@ -1,0 +1,140 @@
+# math builtins on one scalar (B12): exp log log10 ln sqrt ceil round, the trig functions and their
+# degree forms, atan2, pow, isnan and isinf. Each is C's table entry in c/ff.h. ff_dfunc (c/ff.c)
+# stores a float result for an int, float or byte input and a double for a long or a double input.
+# atan2 is a double. pow is C's `^` (pp_math). isnan and isinf give an int; isinf gives -1 for -inf.
+# Values are compared to a tolerance, and NaN is tested with isnan, so the output is not compared.
+# Error text is C's and goes to stderr; C prints it and the call gives NULL, and the script carries on.
+ok = 1;
+pi = acos(double(-1))
+
+# result types: float for int, float and byte; double for long and double
+if (sqrt(2) != 1.4142135) ok = 0;
+if (sqrt(2.0) != 1.4142135) ok = 0;
+if (sqrt(byte(2)) != 1.4142135) ok = 0;
+if (sqrt(double(2)) == 1.4142135) ok = 0;
+if (sqrt(long(2)) == 1.4142135) ok = 0;
+if (exp(1) != 2.7182817) ok = 0;
+if (ceil(1) != 1) ok = 0;
+if (round(double(2.5)) != 3) ok = 0;
+if (sind(double(30)) - 0.5 > 1e-9) ok = 0;
+if (sind(double(30)) - 0.5 < -1e-9) ok = 0;
+if (sind(30) != 0.5) ok = 0;
+if (atan2(1, 1) * 4 - pi > 1e-9) ok = 0;
+if (isnan(1.5) != 0) ok = 0;
+if (isinf(byte(2)) != 0) ok = 0;
+
+# exp, log, log10, ln, sqrt
+if (exp(0) != 1) ok = 0;
+if (log(exp(double(1))) - 1 > 1e-12) ok = 0;
+if (log(exp(double(1))) - 1 < -1e-12) ok = 0;
+if (log(double(1)) != 0) ok = 0;
+if (ln(double(1)) != 0) ok = 0;
+if (log10(1000) != 3) ok = 0;
+if (log10(1000.0) != 3) ok = 0;
+if (sqrt(4) != 2) ok = 0;
+if (sqrt(byte(4)) != 2) ok = 0;
+if (sqrt(short(16)) != 4) ok = 0;
+if (sqrt(2.0) * sqrt(2.0) - 2 > 1e-5) ok = 0;
+if (sqrt(2.0) * sqrt(2.0) - 2 < -1e-5) ok = 0;
+
+# infinity and NaN: log(0) is -inf, exp(1000) is +inf, sqrt(-1) and log(-1) are NaN
+if (isinf(log(0)) != -1) ok = 0;
+if (isinf(exp(1000)) != 1) ok = 0;
+if (isinf(-exp(1000)) != -1) ok = 0;
+if (isinf(1) != 0) ok = 0;
+if (isinf(1.5) != 0) ok = 0;
+if (isinf(float(1e39)) != 1) ok = 0;
+if (isnan(sqrt(-1)) != 1) ok = 0;
+if (isnan(log(-1)) != 1) ok = 0;
+if (isnan(1) != 0) ok = 0;
+if (isnan(double(2)) != 0) ok = 0;
+if (exp(float(1000)) != exp(1000)) ok = 0;
+
+# ceil and round: round is half away from zero, as C round()
+if (ceil(1.2) != 2) ok = 0;
+if (ceil(-0.2) != 0) ok = 0;
+if (round(2.5) != 3) ok = 0;
+if (round(-2.5) != -3) ok = 0;
+if (round(0.5) != 1) ok = 0;
+if (round(-0.5) != -1) ok = 0;
+if (round(1.4999) != 1) ok = 0;
+if (round(double(2.5)) != 3) ok = 0;
+
+# trig in radians
+if (sin(0) != 0) ok = 0;
+if (cos(0) != 1) ok = 0;
+if (tan(0) != 0) ok = 0;
+if (atan(1) * 4 - pi > 1e-5) ok = 0;
+if (atan(1) * 4 - pi < -1e-5) ok = 0;
+if (asin(1) * 2 - pi > 1e-5) ok = 0;
+if (asin(1) * 2 - pi < -1e-5) ok = 0;
+if (acos(-1) - pi > 1e-5) ok = 0;
+if (acos(-1) - pi < -1e-5) ok = 0;
+if (cos(pi / 4) - sqrt(2) / 2 > 1e-5) ok = 0;
+if (cos(pi / 4) - sqrt(2) / 2 < -1e-5) ok = 0;
+
+# trig in degrees: sind, cosd, tand, asind, acosd, atand
+if (sind(30) - 0.5 > 1e-5) ok = 0;
+if (sind(30) - 0.5 < -1e-5) ok = 0;
+if (cosd(60) - 0.5 > 1e-5) ok = 0;
+if (cosd(60) - 0.5 < -1e-5) ok = 0;
+if (tand(45) - 1 > 1e-5) ok = 0;
+if (tand(45) - 1 < -1e-5) ok = 0;
+if (asind(0.5) - 30 > 1e-4) ok = 0;
+if (asind(0.5) - 30 < -1e-4) ok = 0;
+if (acosd(0.5) - 60 > 1e-4) ok = 0;
+if (acosd(0.5) - 60 < -1e-4) ok = 0;
+if (atand(1) - 45 > 1e-4) ok = 0;
+if (atand(1) - 45 < -1e-4) ok = 0;
+if (acosd(-1) - 180 > 1e-4) ok = 0;
+if (acosd(-1) - 180 < -1e-4) ok = 0;
+
+# atan2 is double, and takes (y, x)
+if (atan2(1, 1) * 4 - pi > 1e-9) ok = 0;
+if (atan2(1, 1) * 4 - pi < -1e-9) ok = 0;
+if (atan2(0, -1) - pi > 1e-5) ok = 0;
+if (atan2(0, -1) - pi < -1e-5) ok = 0;
+if (atan2(double(1), double(0)) * 2 - pi > 1e-9) ok = 0;
+if (atan2(double(1), double(0)) * 2 - pi < -1e-9) ok = 0;
+
+# pow is C's ^: an int result for int operands, a float or double with a real operand
+if (pow(2, 10) != 1024) ok = 0;
+if (pow(2, 62) != -2147483647 - 1) ok = 0;
+if (pow(2, -1) != 0) ok = 0;
+if (pow(0, 0) != 1) ok = 0;
+if (pow(-2, 3) != -8) ok = 0;
+if (pow(byte(2), 8) != 256) ok = 0;
+if (pow(byte(2), 2) != 4) ok = 0;
+if (pow(long(2), 62) != 4611686018427387904) ok = 0;
+if (pow(2.0, 0.5) != 1.4142135) ok = 0;
+if (pow(double(2), 0.5) == 1.4142135) ok = 0;
+if (pow(2.0, 3) != 8) ok = 0;
+if (pow(2, 0.5) - sqrt(2) > 1e-5) ok = 0;
+if (pow(2, 0.5) - sqrt(2) < -1e-5) ok = 0;
+if (pow(2.0, 0.5) * pow(2.0, 0.5) - 2 > 1e-5) ok = 0;
+if (pow(2.0, 0.5) * pow(2.0, 0.5) - 2 < -1e-5) ok = 0;
+if (isnan(pow(-2, 0.5)) != 1) ok = 0;
+
+# NULL arguments take no parameter (c/newfunc.c parse_args): the next argument fills the slot
+if (sqrt(syscall("true"), 4) != 2) ok = 0;
+if (pow(2, syscall("true"), 3) != 8) ok = 0;
+
+# error paths: C prints the message and the call gives NULL; the script carries on
+sqrt();
+sqrt(1, 2);
+sqrt("abc");
+sqrt(unset_name_b12);
+isnan("abc");
+isinf();
+atan2(1);
+atan2(1, "a");
+atan2(1, 2, 3);
+pow(2);
+pow();
+pow(2, "a");
+pow(2, 3, 4);
+pow(syscall("true"), 2);
+pow(unset_name_b12, 2);
+
+if (ok) exit(0);
+exit(1);
