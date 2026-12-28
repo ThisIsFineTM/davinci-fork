@@ -17,6 +17,9 @@ pub enum Stmt {
         then: Box<Stmt>,
         otherwise: Option<Box<Stmt>>,
     },
+    /// `{ statements }` (C `compound_statement`). Empty statements are left out. The block's value is
+    /// the value of its last statement (C keeps only the last value of a statement list).
+    Block(Vec<Stmt>),
 }
 
 /// An expression.
