@@ -439,7 +439,7 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W10 — keyword arguments in calls
 
-- [x] Depends: W9. Files: `ast.rs` (`CallArg`, `Expr::Call` takes `Vec<CallArg>`), `parser/postfix.rs`, `eval/call.rs`, `davinci-lrpar/src/davinci.y` (one caller line: positional args wrapped as `CallArg`).
+- [x] Depends: W9. Files: `ast.rs` (`CallArg`, `Expr::Call` takes `Vec<CallArg>`), `parser/postfix.rs`, `eval/call.rs`, `davinci-lrpar/src/davinci.y` (one caller line: positional args wrapped as `CallArg`). PR: [#54](https://github.com/ThisIsFineTM/davinci-fork/pull/54).
 - [x] Change: `name=value` in a call. C has no `ID_KWARG`: the grammar is `arg: id '=' expr` (`c/parser.y`) → `ID_ARG` → `pp_keyword_to_arg` (`c/p.c`) → `ID_KEYWORD`, matched in `parse_args` (`c/newfunc.c`). Matching: case-insensitive prefix of the alist name; 0 matches or >1 print an error; a keyword overwrites its parameter; a positional fills the first unset one.
 - [x] Pin: `dv_tests/basic/keyword-arg/test-keyword-args` (bdb49b2). C rc 0; Rust rc 125 before the port, rc 0 after.
 - [ ] Acceptance (after B7 and B2): the keyword scripts stop at the next blocker, not at the keyword. On the port: `basic/array/math-op/test-add`, `-sub`, `-mul`, `-div`, `-mod`, `-pow` → `not ported: function create` (B7). `pca/test-corr`, `pca/test-covar` → `not ported: function source` (B2, before B7).
