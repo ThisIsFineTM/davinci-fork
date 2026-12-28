@@ -1,7 +1,11 @@
 //! String formatting and manipulation.
 //!
 //! To port from: `c/printf.c`, `c/misc.c`, and `c/string.c` (`ff_atoi`, `ff_atof`), which read a
-//! number with `strtod`. [`strtod`] is that library call.
+//! number with `strtod`. [`strtod`] is that library call. Also `c/ff.c` (`ff_cat`, `do_cat`,
+//! `cat_string_text`, `cat_mixed_text`) and `c/ff_text.c` (`ff_delim`, `ff_delim_textarray`) for the
+//! joins and the fields of strings and texts.
+
+use davinci_core::{Array, ArrayData, TextArray, Var};
 
 /// C `strtod(s, NULL)`: the value of the longest prefix of `s` that is a number, after leading white
 /// space, and 0 when there is none. The text is read up to its first NUL byte, as a C string is.
@@ -215,5 +219,273 @@ mod tests {
     #[test]
     fn the_text_ends_at_a_nul_byte() {
         assert_eq!(strtod(b"7\x003"), 7.0);
+    }
+}
+
+/// The bytes of a C string: up to the first NUL.
+fn c_str(bytes: &[u8]) -> &[u8] {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    &bytes[..end]
+}
+
+/// C `ff_cat`'s axis name, compared without case: `x` is 0, `y` is 1, `z` is 2.
+pub fn cat_axis(name: &[u8]) -> Option<usize> {
+    match c_str(name).to_ascii_lowercase().as_slice() {
+        b"x" => Some(0),
+        b"y" => Some(1),
+        b"z" => Some(2),
+        _ => None,
+    }
+}
+
+/// Why `cat` of two objects fails. `Message` is C's `parse_error` text, printed with a newline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatError {
+    Message(&'static str),
+    /// Two numeric cubes (C `do_cat` on `ID_VAL`). Not ported.
+    NotPorted,
+}
+
+/// C `do_cat` for two objects along `axis` (0 x, 1 y, 2 z): the checks C makes, then the join of two
+/// strings or texts. Numeric cubes are not ported.
+pub fn cat_pair(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, CatError> {
+    let improper = |v: &Var| !matches!(v, Var::Array(_) | Var::Str(_) | Var::Text(_));
+    if improper(ob1) || improper(ob2) {
+        return Err(CatError::Message("cat(), improper object specified"));
+    }
+    let numeric = |v: &Var| matches!(v, Var::Array(_));
+    if numeric(ob1) != numeric(ob2) {
+        return Err(CatError::Message("cat(), Can't mix numbers with non-numbers!"));
+    }
+    if numeric(ob1) {
+        return Err(CatError::NotPorted);
+    }
+    cat_string_text(ob1, ob2, axis)
+}
+
+/// C `cat_string_text`: strings and texts joined along `axis`. Rows and strings are C strings.
+fn cat_string_text(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, CatError> {
+    if axis == 2 {
+        return Err(CatError::Message("Invalid axis specified"));
+    }
+    match (ob1, ob2) {
+        (Var::Str(a), Var::Str(b)) if axis == 1 => Ok(Var::Text(TextArray::new(vec![
+            c_str(a).to_vec(),
+            c_str(b).to_vec(),
+        ]))),
+        (Var::Str(a), Var::Str(b)) => Ok(Var::Str(concat(a, b))),
+        (Var::Text(a), Var::Text(b)) if axis == 1 => {
+            let rows = a
+                .rows()
+                .iter()
+                .chain(b.rows())
+                .map(|row| c_str(row).to_vec())
+                .collect();
+            Ok(Var::Text(TextArray::new(rows)))
+        }
+        (Var::Text(a), Var::Text(b)) => {
+            if a.len() != b.len() {
+                return Err(CatError::Message("Objects must have equal number of rows"));
+            }
+            let rows = a
+                .rows()
+                .iter()
+                .zip(b.rows())
+                .map(|(x, y)| concat(x, y))
+                .collect();
+            Ok(Var::Text(TextArray::new(rows)))
+        }
+        (Var::Text(text), Var::Str(string)) => Ok(Var::Text(mixed(text, string, true, axis))),
+        (Var::Str(string), Var::Text(text)) => Ok(Var::Text(mixed(text, string, false, axis))),
+        // `cat_pair` passes only strings and texts here.
+        _ => Err(CatError::Message("cat(), improper object specified")),
+    }
+}
+
+/// C `cat_mixed_text`: a text and a string. Along x the string joins every row, before it when
+/// `text_first` is false. Along y it is an extra row, at the bottom when `text_first` is true.
+fn mixed(text: &TextArray, string: &[u8], text_first: bool, axis: usize) -> TextArray {
+    let string = c_str(string);
+    let rows: Vec<Vec<u8>> = if axis == 0 {
+        text.rows()
+            .iter()
+            .map(|row| {
+                if text_first {
+                    concat(row, string)
+                } else {
+                    concat(string, row)
+                }
+            })
+            .collect()
+    } else {
+        let rows = text.rows().iter().map(|row| c_str(row).to_vec());
+        if text_first {
+            rows.chain([string.to_vec()]).collect()
+        } else {
+            [string.to_vec()].into_iter().chain(rows).collect()
+        }
+    };
+    TextArray::new(rows)
+}
+
+/// `a` then `b`, each up to its NUL (C `strcpy` then `strcat`).
+fn concat(a: &[u8], b: &[u8]) -> Vec<u8> {
+    [c_str(a), c_str(b)].concat()
+}
+
+/// C `strtok(s, delim)`, counted: the `item`-th token of `s` (1-based), where a token is a run of
+/// bytes with none of `delim`'s bytes, and empty runs are skipped. Both are C strings.
+pub fn nth_token(s: &[u8], delim: &[u8], item: i64) -> Option<Vec<u8>> {
+    let delim = c_str(delim);
+    let mut count = 0;
+    for token in c_str(s)
+        .split(|b| delim.contains(b))
+        .filter(|token| !token.is_empty())
+    {
+        count += 1;
+        if count == item {
+            return Some(token.to_vec());
+        }
+    }
+    None
+}
+
+/// C `ff_delim_textarray`: field `item` (1-based) of each row, where a run of the one-byte `delim`
+/// separates fields. A `delim` longer than one byte is refused, as C refuses it.
+pub fn delim_text(text: &TextArray, delim: &[u8], item: i64) -> Result<TextArray, &'static str> {
+    let delim = c_str(delim);
+    if delim.len() > 1 {
+        return Err("Single character delimiters only");
+    }
+    // An empty `delim` is C's NUL byte, which no row holds.
+    let d = delim.first().copied();
+    let rows = text
+        .rows()
+        .iter()
+        .map(|row| field(c_str(row), d, item))
+        .collect();
+    Ok(TextArray::new(rows))
+}
+
+/// One row of `delim_text`: the bytes of field `item`, read as C does.
+fn field(row: &[u8], d: Option<u8>, item: i64) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut hit: i64 = 0;
+    let mut j = 0;
+    let mut end = false;
+    while j < row.len() && !end {
+        if Some(row[j]) == d {
+            while j < row.len() && Some(row[j]) == d {
+                j += 1;
+            }
+            // C backs off one byte before the loop's step; the run has at least one byte.
+            j -= 1;
+            hit += 1;
+        } else if hit + 1 == item {
+            out.push(row[j]);
+        } else if hit == item {
+            end = true;
+        }
+        j += 1;
+    }
+    out
+}
+
+/// The bytes of a numeric cube as C holds them: each element in native byte order, in storage order.
+pub fn raw_bytes(array: &Array) -> Vec<u8> {
+    match array.data() {
+        ArrayData::Byte(v) => v.clone(),
+        ArrayData::Short(v) => v.iter().flat_map(|x| x.to_ne_bytes()).collect(),
+        ArrayData::Int(v) => v.iter().flat_map(|x| x.to_ne_bytes()).collect(),
+        ArrayData::Long(v) => v.iter().flat_map(|x| x.to_ne_bytes()).collect(),
+        ArrayData::Float(v) => v.iter().flat_map(|x| x.to_ne_bytes()).collect(),
+        ArrayData::Double(v) => v.iter().flat_map(|x| x.to_ne_bytes()).collect(),
+    }
+}
+
+#[cfg(test)]
+mod join_and_split_tests {
+    use super::*;
+
+    fn text(rows: &[&str]) -> TextArray {
+        TextArray::new(rows.iter().map(|r| r.as_bytes().to_vec()).collect())
+    }
+
+    #[test]
+    fn strings_join_along_x_and_split_into_a_text_along_y() {
+        let s = |t: &str| Var::Str(t.as_bytes().to_vec());
+        assert_eq!(cat_pair(&s("abc"), &s("def"), 0), Ok(s("abcdef")));
+        assert_eq!(cat_pair(&s("abc"), &s("def"), 1), Ok(Var::Text(text(&["abc", "def"]))));
+    }
+
+    #[test]
+    fn a_string_joins_each_row_or_becomes_a_row() {
+        let t = Var::Text(text(&["a", "b"]));
+        let s = Var::Str(b"x".to_vec());
+        assert_eq!(cat_pair(&t, &s, 0), Ok(Var::Text(text(&["ax", "bx"]))));
+        assert_eq!(cat_pair(&s, &t, 0), Ok(Var::Text(text(&["xa", "xb"]))));
+        assert_eq!(cat_pair(&t, &s, 1), Ok(Var::Text(text(&["a", "b", "x"]))));
+        assert_eq!(cat_pair(&s, &t, 1), Ok(Var::Text(text(&["x", "a", "b"]))));
+    }
+
+    #[test]
+    fn texts_need_equal_rows_along_x() {
+        let a = Var::Text(text(&["a"]));
+        let b = Var::Text(text(&["b", "c"]));
+        assert_eq!(
+            cat_pair(&a, &b, 0),
+            Err(CatError::Message("Objects must have equal number of rows"))
+        );
+        assert_eq!(cat_pair(&a, &b, 1), Ok(Var::Text(text(&["a", "b", "c"]))));
+        assert_eq!(cat_pair(&a, &b, 2), Err(CatError::Message("Invalid axis specified")));
+    }
+
+    #[test]
+    fn a_number_and_a_string_do_not_mix() {
+        let s = Var::Str(b"x".to_vec());
+        let n = Var::Array(
+            davinci_core::Array::zeroed(
+                davinci_core::Org::Bsq,
+                davinci_core::Shape::new(1, 1, 1),
+                davinci_core::Format::Int,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            cat_pair(&s, &n, 0),
+            Err(CatError::Message("cat(), Can't mix numbers with non-numbers!"))
+        );
+        assert_eq!(cat_pair(&n, &n, 0), Err(CatError::NotPorted));
+    }
+
+    #[test]
+    fn strtok_splits_on_any_delimiter_byte_and_skips_empty_fields() {
+        assert_eq!(nth_token(b"a,b,,c", b",", 2), Some(b"b".to_vec()));
+        assert_eq!(nth_token(b"a,b,,c", b",", 3), Some(b"c".to_vec()));
+        assert_eq!(nth_token(b",,,", b",", 1), None);
+        assert_eq!(nth_token(b"abc", b"", 1), Some(b"abc".to_vec()));
+        assert_eq!(nth_token(b"abc", b"", 2), None);
+    }
+
+    #[test]
+    fn a_text_field_follows_c_for_leading_and_trailing_delimiters() {
+        let t = text(&["a\tb\tc", "\ta", "a\t"]);
+        let f = |item| delim_text(&t, b"\t", item).unwrap();
+        assert_eq!(f(2), text(&["b", "a", ""]));
+        assert_eq!(f(1), text(&["a", "", "a"]));
+        assert_eq!(f(3), text(&["c", "", ""]));
+        assert_eq!(delim_text(&t, b"ab", 1), Err("Single character delimiters only"));
+        assert_eq!(delim_text(&t, b"", 1).unwrap(), t);
+    }
+
+    #[test]
+    fn raw_bytes_of_an_int_are_its_native_bytes() {
+        let a = davinci_core::Array::new(
+            davinci_core::Org::Bsq,
+            davinci_core::Shape::new(1, 1, 1),
+            davinci_core::ArrayData::Int(vec![5]),
+        )
+        .unwrap();
+        assert_eq!(raw_bytes(&a), 5i32.to_ne_bytes().to_vec());
     }
 }

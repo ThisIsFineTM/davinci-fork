@@ -26,6 +26,15 @@ pub struct Environment {
 }
 
 impl Environment {
+    /// The value of `name` as C's `getenv` gives it: a `putenv` value, else the process environment.
+    pub fn get(&self, name: &[u8]) -> Option<Vec<u8>> {
+        match self.vars.iter().find(|(key, _)| key.as_slice() == name) {
+            Some((_, value)) => Some(value.clone()),
+            None => std::env::var_os(OsStr::from_bytes(name))
+                .map(|value| value.as_os_str().as_bytes().to_vec()),
+        }
+    }
+
     /// C `ff_putenv`: `sprintf(buf, "%s=%s", name, val)` then `putenv(strdup(buf))`. The name ends
     /// at the first `=`, so `putenv("A=B", "c")` sets `A` to `B=c`. Each part ends at a NUL byte, as
     /// `%s` does.
