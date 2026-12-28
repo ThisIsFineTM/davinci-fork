@@ -273,9 +273,7 @@ pub fn create(spec: CreateSpec) -> Result<Var, Refusal> {
     if init {
         if step == 0.0 {
             // Element 0 holds `start`, and the rest are copies of it.
-            for index in 0..to_usize(dsize)? {
-                set(&mut data, index, start);
-            }
+            fill(&mut data, start);
         } else {
             let mut count: u64 = 0;
             for k in 0..shape.bands() {
@@ -402,13 +400,41 @@ fn long_of(v: f64) -> i64 {
 /// format, rounded for a float, and kept for a double.
 fn set(data: &mut ArrayData, index: usize, v: f64) {
     match data {
-        ArrayData::Byte(d) => d[index] = saturate(v, 0.0, 255.0) as u8,
-        ArrayData::Short(d) => d[index] = saturate(v, -32768.0, 32767.0) as i16,
-        ArrayData::Int(d) => d[index] = saturate(v, -2_147_483_648.0, 2_147_483_647.0) as i32,
-        ArrayData::Long(d) => d[index] = long_of(saturate(v, -LONG_LIMIT, LONG_LIMIT)),
+        ArrayData::Byte(d) => d[index] = byte_of(v),
+        ArrayData::Short(d) => d[index] = short_of(v),
+        ArrayData::Int(d) => d[index] = int_of(v),
+        ArrayData::Long(d) => d[index] = long_value_of(v),
         ArrayData::Float(d) => d[index] = v as f32,
         ArrayData::Double(d) => d[index] = v,
     }
+}
+
+/// [`set`] at every index: the value is converted once, and the buffer is filled.
+fn fill(data: &mut ArrayData, v: f64) {
+    match data {
+        ArrayData::Byte(d) => d.fill(byte_of(v)),
+        ArrayData::Short(d) => d.fill(short_of(v)),
+        ArrayData::Int(d) => d.fill(int_of(v)),
+        ArrayData::Long(d) => d.fill(long_value_of(v)),
+        ArrayData::Float(d) => d.fill(v as f32),
+        ArrayData::Double(d) => d.fill(v),
+    }
+}
+
+fn byte_of(v: f64) -> u8 {
+    saturate(v, 0.0, 255.0) as u8
+}
+
+fn short_of(v: f64) -> i16 {
+    saturate(v, -32768.0, 32767.0) as i16
+}
+
+fn int_of(v: f64) -> i32 {
+    saturate(v, -2_147_483_648.0, 2_147_483_647.0) as i32
+}
+
+fn long_value_of(v: f64) -> i64 {
+    long_of(saturate(v, -LONG_LIMIT, LONG_LIMIT))
 }
 
 /// Bytes per element of `format` (C `NBYTES`). `create` takes only the six formats listed here.

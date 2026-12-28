@@ -102,22 +102,37 @@ pub fn reduce(
     let len = out.element_count()?;
     let mut sums = vec![0.0_f64; len];
     let mut counts = vec![0_usize; len];
-    let data = array.data();
-    for i in 0..data.len() {
-        let x = f64::from(element_as_float(data, i));
-        if ignore == Some(x) {
-            continue;
+    // The elements are visited in storage order, which is the order C adds them in. Walking the
+    // storage axes as nested loops gives each element's output index without dividing: a reduced
+    // axis adds nothing to it, and a kept axis adds its index times the output's stride on that axis.
+    let order = davinci_core::array::storage_order(org, shape);
+    let reduced = order.map(|(k, _)| match k {
+        0 => axes.x,
+        1 => axes.y,
+        _ => axes.z,
+    });
+    let mut out_sizes = [1_usize; 3];
+    for p in 0..3 {
+        if !reduced[p] {
+            out_sizes[p] = order[p].1;
         }
-        let (sx, sy, sz) = element_coordinates(org, shape, i);
-        let j = element_index(
-            org,
-            out,
-            if axes.x { 0 } else { sx },
-            if axes.y { 0 } else { sy },
-            if axes.z { 0 } else { sz },
-        )?;
-        sums[j] += x;
-        counts[j] += 1;
+    }
+    let strides = [1, out_sizes[0], out_sizes[0] * out_sizes[1]];
+    let step = [0, 1, 2].map(|p| if reduced[p] { 0 } else { strides[p] });
+    let sweep = Sweep {
+        n0: order[0].1,
+        n1: order[1].1,
+        n2: order[2].1,
+        step,
+        ignore,
+    };
+    match array.data() {
+        ArrayData::Byte(v) => sweep.run(v, &mut sums, &mut counts, f32::from),
+        ArrayData::Short(v) => sweep.run(v, &mut sums, &mut counts, f32::from),
+        ArrayData::Int(v) => sweep.run(v, &mut sums, &mut counts, |x: i32| x as f32),
+        ArrayData::Long(v) => sweep.run(v, &mut sums, &mut counts, |x: i64| x as f32),
+        ArrayData::Float(v) => sweep.run(v, &mut sums, &mut counts, |x: f32| x),
+        ArrayData::Double(v) => sweep.run(v, &mut sums, &mut counts, |x: f64| x as f32),
     }
     if kind == Reduction::Avg {
         for (sum, count) in sums.iter_mut().zip(&counts) {
@@ -129,6 +144,62 @@ pub fn reduce(
         }
     }
     Array::new(org, out, ArrayData::Double(sums))
+}
+
+/// The walk of a cube's storage for [`reduce`]: `n0`, `n1` and `n2` are the sizes of the storage axes,
+/// fastest first, and `step` is what each storage index adds to the output index.
+struct Sweep {
+    n0: usize,
+    n1: usize,
+    n2: usize,
+    step: [usize; 3],
+    ignore: Option<f64>,
+}
+
+impl Sweep {
+    /// Adds every element of `values` into its output element, in storage order. `to_f32` is C's
+    /// `extract_float` for the element's format; the sum itself is in double.
+    fn run<T: Copy>(
+        &self,
+        values: &[T],
+        sums: &mut [f64],
+        counts: &mut [usize],
+        to_f32: impl Fn(T) -> f32,
+    ) {
+        let [s0, s1, s2] = self.step;
+        for a2 in 0..self.n2 {
+            for a1 in 0..self.n1 {
+                let base = a1 * s1 + a2 * s2;
+                let row = &values[(a1 + self.n1 * a2) * self.n0..][..self.n0];
+                if s0 == 0 {
+                    // Every element of the row goes to one output element. Its running sum is kept in
+                    // a register, which adds in the same order as updating it in place.
+                    let mut acc = sums[base];
+                    let mut kept = counts[base];
+                    for &v in row {
+                        let x = f64::from(to_f32(v));
+                        if self.ignore.is_some_and(|g| g == x) {
+                            continue;
+                        }
+                        acc += x;
+                        kept += 1;
+                    }
+                    sums[base] = acc;
+                    counts[base] = kept;
+                } else {
+                    for (a0, &v) in row.iter().enumerate() {
+                        let x = f64::from(to_f32(v));
+                        if self.ignore.is_some_and(|g| g == x) {
+                            continue;
+                        }
+                        let j = base + a0 * s0;
+                        sums[j] += x;
+                        counts[j] += 1;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Why `sort` gives no result (C's `NULL`), or a case the port does not do yet.
@@ -485,5 +556,56 @@ mod tests {
     fn length_counts_as_c_does() {
         assert_eq!(length(&Var::Str(b"four\0x".to_vec())), 4);
         assert_eq!(length(&text(&["a", "b"])), 2);
+    }
+
+    /// `reduce` sums each set of axes as the elements at each output index, in every organization.
+    #[test]
+    fn reduce_sums_every_axis_set_in_every_org() {
+        let shape = Shape::new(3, 4, 5);
+        for org in [Org::Bsq, Org::Bil, Org::Bip] {
+            let mut data = vec![0i32; shape.element_count().unwrap()];
+            for z in 0..5 {
+                for y in 0..4 {
+                    for x in 0..3 {
+                        data[element_index(org, shape, x, y, z).unwrap()] =
+                            (1 + x + 10 * y + 100 * z) as i32;
+                    }
+                }
+            }
+            let array = Array::new(org, shape, ArrayData::Int(data)).unwrap();
+            for bits in 0..8u8 {
+                let axes = Axes {
+                    x: bits & 1 != 0,
+                    y: bits & 2 != 0,
+                    z: bits & 4 != 0,
+                };
+                let got = reduce(&array, axes, Reduction::Sum, None).unwrap();
+                let out = got.shape();
+                for oz in 0..out.bands() {
+                    for oy in 0..out.lines() {
+                        for ox in 0..out.samples() {
+                            let mut want = 0.0;
+                            for z in 0..5 {
+                                for y in 0..4 {
+                                    for x in 0..3 {
+                                        let keep = (axes.x || x == ox)
+                                            && (axes.y || y == oy)
+                                            && (axes.z || z == oz);
+                                        if keep {
+                                            want += (1 + x + 10 * y + 100 * z) as f64;
+                                        }
+                                    }
+                                }
+                            }
+                            assert_eq!(
+                                got.element(ox, oy, oz).unwrap(),
+                                want,
+                                "{org:?} axes {bits} at {ox},{oy},{oz}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

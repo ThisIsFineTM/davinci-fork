@@ -31,6 +31,11 @@ impl Scope {
         self.vars.get(name)
     }
 
+    /// The value bound to `name`, to change in place. A write through it copies nothing.
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
+        self.vars.get_mut(name)
+    }
+
     /// Binds `name` to `value`, replacing any earlier value.
     pub fn put(&mut self, name: &str, value: Value) {
         self.vars.insert(name.to_owned(), value);
