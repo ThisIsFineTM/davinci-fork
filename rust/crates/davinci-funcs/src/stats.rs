@@ -557,4 +557,55 @@ mod tests {
         assert_eq!(length(&Var::Str(b"four\0x".to_vec())), 4);
         assert_eq!(length(&text(&["a", "b"])), 2);
     }
+
+    /// `reduce` sums each set of axes as the elements at each output index, in every organization.
+    #[test]
+    fn reduce_sums_every_axis_set_in_every_org() {
+        let shape = Shape::new(3, 4, 5);
+        for org in [Org::Bsq, Org::Bil, Org::Bip] {
+            let mut data = vec![0i32; shape.element_count().unwrap()];
+            for z in 0..5 {
+                for y in 0..4 {
+                    for x in 0..3 {
+                        data[element_index(org, shape, x, y, z).unwrap()] =
+                            (1 + x + 10 * y + 100 * z) as i32;
+                    }
+                }
+            }
+            let array = Array::new(org, shape, ArrayData::Int(data)).unwrap();
+            for bits in 0..8u8 {
+                let axes = Axes {
+                    x: bits & 1 != 0,
+                    y: bits & 2 != 0,
+                    z: bits & 4 != 0,
+                };
+                let got = reduce(&array, axes, Reduction::Sum, None).unwrap();
+                let out = got.shape();
+                for oz in 0..out.bands() {
+                    for oy in 0..out.lines() {
+                        for ox in 0..out.samples() {
+                            let mut want = 0.0;
+                            for z in 0..5 {
+                                for y in 0..4 {
+                                    for x in 0..3 {
+                                        let keep = (axes.x || x == ox)
+                                            && (axes.y || y == oy)
+                                            && (axes.z || z == oz);
+                                        if keep {
+                                            want += (1 + x + 10 * y + 100 * z) as f64;
+                                        }
+                                    }
+                                }
+                            }
+                            assert_eq!(
+                                got.element(ox, oy, oz).unwrap(),
+                                want,
+                                "{org:?} axes {bits} at {ox},{oy},{oz}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

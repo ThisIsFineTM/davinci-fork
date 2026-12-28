@@ -388,7 +388,11 @@ pub fn subset_positions(array: &Array, ranges: &[AxisRange]) -> Option<(Shape, V
 /// result's memory layout is C's.
 pub fn extract(array: &Array, ranges: &[AxisRange]) -> Option<Array> {
     let sub = subset_of(array, ranges)?;
-    let data = copy_subset(array.data(), &sub, physical_sizes(array.org(), array.shape()));
+    let data = copy_subset(
+        array.data(),
+        &sub,
+        physical_sizes(array.org(), array.shape()),
+    );
     Array::new(array.org(), sub.shape, data).ok()
 }
 
@@ -1825,6 +1829,94 @@ mod extract_tests {
             }
         }
         Array::new(org, shape, ArrayData::Int(data)).unwrap()
+    }
+
+    /// `extract` and `replace_subset` agree with indexing each element, in every organization, for
+    /// ranges with defaults, steps and single planes. The expected values come from `element`.
+    #[test]
+    fn subset_copy_and_write_match_element_indexing_in_every_org() {
+        let size = [5usize, 4, 3];
+        let cases = [
+            [r(2, 4, 0), r(1, 4, 2), r(3, 3, 0)],
+            [r(0, 0, 2), r(0, 0, 0), r(1, 2, 0)],
+            [AxisRange::default(), r(2, 2, 0), AxisRange::default()],
+        ];
+        for org in [Org::Bsq, Org::Bil, Org::Bip] {
+            let a = cube(org, Shape::new(size[0], size[1], size[2]), |x, y, z| {
+                (1 + x + 10 * y + 100 * z) as i32
+            });
+            for spans in cases {
+                // Per script axis: the first 0-based index, the step and the count, as C defaults them.
+                let axis: Vec<(usize, usize, usize)> = (0..3)
+                    .map(|k| {
+                        let s = spans[k];
+                        let lo = if s.lo == 0 { 1 } else { s.lo as usize };
+                        let hi = if s.hi == 0 { size[k] } else { s.hi as usize };
+                        let step = if s.step == 0 { 1 } else { s.step as usize };
+                        (lo - 1, step, (hi - lo) / step + 1)
+                    })
+                    .collect();
+                let sub = extract(&a, &spans).unwrap();
+                assert_eq!(
+                    dims(&sub),
+                    (axis[0].2, axis[1].2, axis[2].2),
+                    "{org:?} {spans:?}"
+                );
+                for k in 0..axis[2].2 {
+                    for j in 0..axis[1].2 {
+                        for i in 0..axis[0].2 {
+                            let at = (
+                                axis[0].0 + i * axis[0].1,
+                                axis[1].0 + j * axis[1].1,
+                                axis[2].0 + k * axis[2].1,
+                            );
+                            assert_eq!(
+                                sub.element(i, j, k).unwrap(),
+                                a.element(at.0, at.1, at.2).unwrap(),
+                                "{org:?} {spans:?} at {i},{j},{k}"
+                            );
+                        }
+                    }
+                }
+
+                // A subset-shaped source, and a single element that repeats over the subset.
+                let (sx, sy, sz) = dims(&sub);
+                let src = cube(org, Shape::new(sx, sy, sz), |i, j, k| {
+                    500 + (i + 10 * j + 100 * k) as i32
+                });
+                let mut written = a.clone();
+                assert_eq!(written.replace_subset(&spans, &src), Some(Replace::Written));
+                let one = cube(org, Shape::new(1, 1, 1), |_, _, _| 7);
+                let mut scalar = a.clone();
+                assert_eq!(scalar.replace_subset(&spans, &one), Some(Replace::Written));
+                for z in 0..size[2] {
+                    for y in 0..size[1] {
+                        for x in 0..size[0] {
+                            let inside = (0..axis[0].2).find(|&i| axis[0].0 + i * axis[0].1 == x);
+                            let inside = inside.and_then(|i| {
+                                let j = (0..axis[1].2).find(|&j| axis[1].0 + j * axis[1].1 == y)?;
+                                let k = (0..axis[2].2).find(|&k| axis[2].0 + k * axis[2].1 == z)?;
+                                Some((i, j, k))
+                            });
+                            let before = a.element(x, y, z).unwrap();
+                            match inside {
+                                Some((i, j, k)) => {
+                                    assert_eq!(
+                                        written.element(x, y, z).unwrap(),
+                                        src.element(i, j, k).unwrap()
+                                    );
+                                    assert_eq!(scalar.element(x, y, z).unwrap(), 7.0);
+                                }
+                                None => {
+                                    assert_eq!(written.element(x, y, z).unwrap(), before);
+                                    assert_eq!(scalar.element(x, y, z).unwrap(), before);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The elements in script order: samples fastest, then lines, then bands.
