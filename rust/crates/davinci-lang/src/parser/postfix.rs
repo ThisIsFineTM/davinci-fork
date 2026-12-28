@@ -178,34 +178,40 @@ impl<'a> Parser<'a> {
                 self.expect(b')')?;
                 Ok(inner)
             }
-            Tok::Punct(b'{') => Err(self.constructor(&mut false)),
+            Tok::Punct(b'{') => Ok(Expr::Construct(self.constructor(&mut false)?)),
             Tok::Punct(b'$' | b'@') => Err(ParseError::NotPorted(self.peek_text())),
             _ => Err(self.syntax()),
         }
     }
 
-    /// `{ args }`, a constructor (C `ID_CONSTRUCT`). Building the value is not ported, so a complete
-    /// constructor is `NotPorted`. An unclosed one fails at the token that cannot continue it, as C
-    /// reports it. `committed` is set once the reading is settled to be a constructor.
-    pub(super) fn constructor(&mut self, committed: &mut bool) -> ParseError {
+    /// `{ args }`, a constructor (C `ID_CONSTRUCT`), from its `{` through its `}`. Its arguments are
+    /// read as a call's are, except that a name is `name = expr` only. An unclosed one fails at the
+    /// token that cannot continue it, as C reports it. `committed` is set once the reading is settled
+    /// to be a constructor, by a `,` or by `name =`.
+    pub(super) fn constructor(&mut self, committed: &mut bool) -> Result<Vec<CallArg>> {
         self.bump();
+        let mut args = Vec::new();
         if *self.peek() == Tok::Punct(b'}') {
             self.bump();
-            return ParseError::NotPorted("struct constructor".into());
+            return Ok(args);
         }
         loop {
-            let named =
-                matches!(self.peek(), Tok::Ident(_)) && *self.peek_second() == Tok::Punct(b'=');
-            let arg = if named {
+            let keyword = match (self.peek(), self.peek_second()) {
+                (Tok::Ident(name), Tok::Punct(b'=')) => Some(name.clone()),
+                _ => None,
+            };
+            if let Some(name) = keyword {
                 *committed = true;
                 self.bump();
                 self.bump();
-                self.expr().map(|_| ())
+                let value = self.expr()?;
+                args.push(CallArg {
+                    name: Some(name),
+                    value,
+                });
             } else {
-                self.concat().map(|_| ())
-            };
-            if let Err(err) = arg {
-                return err;
+                let value = self.concat()?;
+                args.push(CallArg { name: None, value });
             }
             match self.peek() {
                 Tok::Punct(b',') => {
@@ -214,9 +220,9 @@ impl<'a> Parser<'a> {
                 }
                 Tok::Punct(b'}') => {
                     self.bump();
-                    return ParseError::NotPorted("struct constructor".into());
+                    return Ok(args);
                 }
-                _ => return self.syntax(),
+                _ => return Err(self.syntax()),
             }
         }
     }

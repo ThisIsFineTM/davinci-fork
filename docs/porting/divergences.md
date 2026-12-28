@@ -252,10 +252,10 @@ Each script ends with `y`, which shows whether `y` was set.
 | Script | C (observed) | Rust (observed) |
 |--------|--------------|-----------------|
 | `if (1) { y=3; }` | Parse error, printed twice. `Unable to find variable: y`. Exit 0. | Same. Matches. |
-| `if (1) { y=3 }` (no `;`) | No parse error. Prints `struct, 1 elements` and `y: 3`. `y` stays unset. Exit 0. | Refused: `not ported: struct constructor`. |
-| `if (1) {` / ` y=3; }` (split after `{`) | Runs. Prints `3`. Exit 0. | Refused: `not ported: compound statement`. |
+| `if (1) { y=3 }` (no `;`) | No parse error. Prints `struct, 1 elements` and `y: 3`. `y` stays unset. Exit 0. | Same (W19). |
+| `if (1) {` / ` y=3; }` (split after `{`) | Runs. Prints `3`. Exit 0. | Same (W11). |
 | `if (1) { y=3; } else { y=4; }` | Parse error, printed three times. Exit 0. | Same. Matches. |
-| `for (i=0;i<1;i++) { y=3; }` | Parse error, printed twice. | Refused: `not ported: for statement`. |
+| `for (i=0;i<1;i++) { y=3; }` | Parse error, printed twice. | Same as C for the parse errors (W13). |
 | In a body, one line: `define g(x){ if (x) { y=3; } return(y) }` | Parse errors on the body's line, then the call returns a 4x3x2 float array, not 3. | Refused: `not ported: define statement`. |
 | In a body, split after `{`: `if (x) {` / ` y=3; }` | Runs. Prints `3`. | Refused: `not ported: define statement`. |
 
@@ -268,10 +268,10 @@ Rust matches the two parse-error rows. The other rows are refused, so Rust does 
 
 | Script | C (observed) | Rust (observed) |
 |--------|--------------|-----------------|
-| `{}` / `q=2` / `q` | Prints `struct, 0 elements`, then `2` and `2`. Exit 0. | Refused: `not ported: struct constructor`. The later lines still run. Exit 125. |
-| `x={}` / `x` | Prints `struct, 0 elements` twice. | Refused: `not ported: struct constructor`. |
-| `if (1) {}` | Prints `struct, 0 elements`. | Refused: `not ported: struct constructor`. |
-| `if (1) {` / `}` | Prints nothing: an empty compound statement. | Refused: `not ported: compound statement`. |
+| `{}` / `q=2` / `q` | Prints `struct, 0 elements`, then `2` and `2`. Exit 0. | Same (W19). |
+| `x={}` / `x` | Prints `struct, 0 elements` twice. | Same (W19). |
+| `if (1) {}` | Prints `struct, 0 elements`. | Same (W19). |
+| `if (1) {` / `}` | Prints nothing: an empty compound statement. | Same (W11). |
 | `define e(x){}`, or `define e(x){` / `}`, or `define e(x){ }`, then `a=e(x=1)` / `a` | Loads `e`. Prints two 4x3x2 float arrays (from `a=e(x=1)` and from `a`), not a struct and not 0. Five runs of `define e(x){}` and of the split layout gave the same stdout. | Refused: `not ported: define statement`. |
 
 Why it is ambiguous: `{}` can be an empty struct constructor (C reads `{}` on one line as one, as `x={}` shows) or an

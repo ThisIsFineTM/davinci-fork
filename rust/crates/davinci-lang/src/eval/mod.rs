@@ -19,10 +19,10 @@ mod stmt;
 
 use std::io::{self, Write};
 
-use davinci_core::{Array, ArrayData, Format, Org, Shape, Var};
+use davinci_core::{Array, ArrayData, Format, Org, Shape, Structure, Var};
 use davinci_funcs::system::Environment;
 
-use crate::ast::{BinOp, Expr};
+use crate::ast::{BinOp, CallArg, Expr};
 use crate::scope::{RESERVED, Scope};
 use crate::ufunc::Ufuncs;
 
@@ -152,6 +152,7 @@ impl<'w> Interp<'w> {
             Expr::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs),
             Expr::Concat { lhs, rhs } => return self.concat(lhs, rhs),
             Expr::Call { name, args } => return self.call(name, args),
+            Expr::Construct(args) => return self.construct(args),
             Expr::Index { base, ranges } => return self.index(base, ranges),
             Expr::AssignIndex {
                 name,
@@ -194,6 +195,39 @@ impl<'w> Interp<'w> {
             Value::Name(source) => self.fail(format!("Variable not found: {source}")),
             Value::Failed => Value::Failed,
         })
+    }
+
+    /// `{ args }` (C `ID_CONSTRUCT` and `create_struct`, `c/ff_struct.c`). Every argument is evaluated
+    /// first, in order (C `ID_ARGS`), so an assignment in one is seen by the others. A positional
+    /// argument that failed is left out, as C leaves out a NULL argument. Then the fields are made in
+    /// order: a name that is unset fails the constructor with C's message, and a repeated name
+    /// replaces its value in place. A failed keyword value fails it silently: C crashes there.
+    fn construct(&mut self, args: &[CallArg]) -> Eval {
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            let value = self.eval(&arg.value)?;
+            if arg.name.is_none() && matches!(value, Value::Failed) {
+                continue;
+            }
+            values.push((arg.name.as_deref(), value));
+        }
+        let mut structure = Structure::new();
+        for (name, value) in values {
+            let var = match self.resolve(value) {
+                Value::Set(var) => var,
+                Value::Name(unset) => {
+                    return Ok(self.fail(format!("Unable to find variable: {unset}")));
+                }
+                Value::Failed => return Ok(Value::Failed),
+            };
+            match name {
+                Some(name) => {
+                    structure.set(name.as_bytes(), var);
+                }
+                None => structure.push_unnamed(var),
+            }
+        }
+        Ok(Value::Set(Var::Struct(structure)))
     }
 
     /// Evaluates an expression and reads its name, if it is one, now. For a consumer that reads
@@ -379,6 +413,57 @@ mod tests {
         assert_eq!(run_line(&mut i, "u+=1;"), None);
         assert_eq!(i.messages, ["error: Variable not found: u"]);
         assert_eq!(i.scope.get("u"), None);
+    }
+
+    #[test]
+    fn a_constructor_keeps_its_fields_in_order_and_replaces_a_repeated_name() {
+        let mut i = Interp::new();
+        let Some(Var::Struct(s)) = run_line(&mut i, "x={a=1, b=2, a=3};") else {
+            panic!("a struct");
+        };
+        let names: Vec<_> = s.fields().iter().map(|f| f.name.clone()).collect();
+        assert_eq!(names, [Some(b"a".to_vec()), Some(b"b".to_vec())]);
+        assert_eq!(s.get(b"a"), Some(&int_var(Format::Int, 3)));
+        assert!(i.messages.is_empty());
+    }
+
+    #[test]
+    fn a_constructor_reads_names_after_every_value_is_evaluated() {
+        let mut i = Interp::new();
+        run_line(&mut i, "u=1;");
+        let Some(Var::Struct(s)) = run_line(&mut i, "{a=u, b=(u=7)};") else {
+            panic!("a struct");
+        };
+        assert_eq!(s.get(b"a"), Some(&int_var(Format::Int, 7)));
+        assert_eq!(s.get(b"b"), Some(&int_var(Format::Int, 7)));
+    }
+
+    #[test]
+    fn an_unset_name_fails_the_constructor_and_the_assignment_stores_nothing() {
+        let mut i = Interp::new();
+        run_line(&mut i, "y={a=1};");
+        assert_eq!(run_line(&mut i, "y={a=2, b=missing};"), None);
+        assert_eq!(i.messages, ["Unable to find variable: missing"]);
+        let Some(Var::Struct(s)) = run_line(&mut i, "y;") else {
+            panic!("y keeps its struct");
+        };
+        assert_eq!(s.get(b"a"), Some(&int_var(Format::Int, 1)));
+    }
+
+    #[test]
+    fn a_failed_positional_value_is_left_out_and_a_failed_keyword_fails_the_whole() {
+        let mut i = Interp::new();
+        let Some(Var::Struct(s)) = run_line(&mut i, "{1, u+1, 2};") else {
+            panic!("a struct");
+        };
+        assert_eq!(s.len(), 2);
+        assert_eq!(run_line(&mut i, "{a=u+1};"), None);
+    }
+
+    #[test]
+    fn an_empty_constructor_is_a_struct_with_no_fields() {
+        let mut i = Interp::new();
+        assert_eq!(run_line(&mut i, "{};"), Some(Var::Struct(Structure::new())));
     }
 
     #[test]

@@ -1,0 +1,23 @@
+# A struct constructor { name=value, ... } (c/parser.y ID_CONSTRUCT, c/ff_struct.c create_struct).
+# A value without a name is an unnamed field. A name already in the struct replaces its value in
+# place, so the position stays. Every value is evaluated before any name is read, so an assignment
+# later in the same constructor is seen. An empty { } is a struct with no fields. An unset name
+# fails the whole constructor, which then has no value. The statements print the structs, so the
+# layout is pinned too.
+{ a=5, b=6, 7 }
+if (length({ a=5, b=6, 7 }) != 3) exit(1);
+if (length({ }) != 0) exit(1);
+if (length({ a=1, b=2, a=3 }) != 2) exit(1);
+x = { a=1, b=2, a=3 }
+x
+y = { p={ q=1 }, r="text", s=1.5, t=create(2,1,1), u={ } }
+y
+v = 1
+z = { m=v, n=(v=9), o=v }
+z
+if (length(z) != 3) exit(1);
+w = { a=1, b=missing }
+w
+n = { a={ b={ c=1 } } }
+n
+exit(0);
