@@ -52,7 +52,15 @@ pub enum Expr {
     /// a NULL operand gives the other one.
     Concat { lhs: Box<Expr>, rhs: Box<Expr> },
     /// `name(args)` (C `ID_FUNCT`). Only builtins that are ported can run.
-    Call { name: String, args: Vec<Expr> },
+    Call { name: String, args: Vec<CallArg> },
+}
+
+/// One argument of a call: positional, or `name=value` (C `ID_ARG`, with or without `id '='`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallArg {
+    /// The keyword, as written. `None` for a positional argument.
+    pub name: Option<String>,
+    pub value: Expr,
 }
 
 /// The binary operators this slice runs. The grammar's others are refused by the parser.
