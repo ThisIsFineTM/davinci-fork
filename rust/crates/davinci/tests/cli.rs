@@ -367,3 +367,23 @@ fn a_block_on_one_line_at_top_level_is_a_parse_error() {
     assert_eq!(out.stderr, b"Unable to find variable: y\n".as_slice());
     assert_eq!(out.status.code(), Some(0));
 }
+
+#[test]
+fn a_missing_script_file_is_reported_and_exits_zero() {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-such-script");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_davinci"))
+        .args(["-q", "-f"])
+        .arg(&path)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run davinci");
+    // C does not read standard input when -f names a file it cannot open.
+    std::io::Write::write_all(&mut child.stdin.take().expect("stdin"), b"z=7\nz\n").ok();
+    let out = child.wait_with_output().expect("davinci output");
+    let expected = format!("error: Could not source file: {}\n", path.display());
+    assert_eq!(String::from_utf8_lossy(&out.stderr), expected);
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    assert_eq!(out.status.code(), Some(0));
+}
