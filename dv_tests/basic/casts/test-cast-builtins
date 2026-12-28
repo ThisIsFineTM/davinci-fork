@@ -1,0 +1,91 @@
+# cast builtins: int long float double byte short (and char, atol, atod: the same C functions).
+# Each takes one element: C ff_conv (c/ff.h table, c/ff.c, c/pp_math.c extract_*), and
+# atoi/atof read a string or a one-line text with strtod (c/string.c). Out-of-range values wrap or
+# saturate as C does: a float or double goes through (int) first (INT_MIN when it does not fit), then
+# saturates to the target. Error text is C's and goes to stderr.
+ok = 1;
+
+# int: a float that does not fit gives INT_MIN; a long wraps to 32 bits.
+if (int(5) != 5) ok = 0;
+if (int(5.7) != 5) ok = 0;
+if (int(-5.7) != -5) ok = 0;
+if (int(3e9) != -2147483647 - 1) ok = 0;
+if (int(-2147483648.0) != -2147483647 - 1) ok = 0;
+if (int(2147483647.0) != -2147483647 - 1) ok = 0;
+if (int(3000000000) != -1294967296) ok = 0;
+if (int(4294967301) != 5) ok = 0;
+
+# long
+if (long(5.7) != 5) ok = 0;
+if (long(-5.7) != -5) ok = 0;
+if (long(3e9) != 3000000000) ok = 0;
+if (long(9223372036854775807) != 9223372036854775807) ok = 0;
+if (long(1e19) != -9223372036854775807 - 1) ok = 0;
+
+# byte: saturates to 0..255
+if (byte(300) != 255) ok = 0;
+if (byte(-5) != 0) ok = 0;
+if (byte(255) != 255) ok = 0;
+if (byte(256.9) != 255) ok = 0;
+if (byte(-0.5) != 0) ok = 0;
+if (byte(2.5e9) != 0) ok = 0;
+if (byte(-1e300) != 0) ok = 0;
+if (byte(4294967301) != 5) ok = 0;
+
+# short: saturates to -32768..32767
+if (short(40000) != 32767) ok = 0;
+if (short(-40000) != -32768) ok = 0;
+if (short(32767) != 32767) ok = 0;
+if (short(-32768) != -32768) ok = 0;
+if (short(3e9) != -32768) ok = 0;
+if (short(1e300) != -32768) ok = 0;
+if (short(4294967301) != 5) ok = 0;
+
+# float: rounds to nearest; overflow gives infinity
+if (float(16777217) != 16777216) ok = 0;
+if (float(1e39) <= 3e38) ok = 0;
+if (float(1e-50) != 0) ok = 0;
+
+# double
+if (double(3) != 3) ok = 0;
+if (double(4294967301) != 4294967301) ok = 0;
+
+# atoi and atol: strtod, then (int) or (long); a string that does not fit gives INT_MIN
+if (atoi("12") != 12) ok = 0;
+if (atoi("  -3.9xyz") != -3) ok = 0;
+if (atoi("1e3") != 1000) ok = 0;
+if (atoi("3e9") != -2147483647 - 1) ok = 0;
+if (atoi("nan") != -2147483647 - 1) ok = 0;
+if (atoi("abc") != 0) ok = 0;
+if (atoi("") != 0) ok = 0;
+if (atoi("0x1A") != 26) ok = 0;
+if (atoi(" \t 42") != 42) ok = 0;
+if (atol("3e9") != 3000000000) ok = 0;
+
+# atof and atod: strtod, then float or double
+if (atof("2.5") != 2.5) ok = 0;
+if (atof("1e39") <= 3e38) ok = 0;
+if (atof("1e-50") != 0) ok = 0;
+if (atof("0x1p3") != 8) ok = 0;
+if (atof("abc") != 0) ok = 0;
+if (atod("0.5") != 0.5) ok = 0;
+
+# a one-line text is one element
+if (atoi(syscall("echo 5")) != 5) ok = 0;
+if (atof(syscall("echo 2.5")) != 2.5) ok = 0;
+
+# error paths: C prints the message and the call gives NULL; the script carries on
+int();
+float(1, 2);
+int(unset_name_b5);
+int("abc");
+int(syscall("echo 5"));
+atoi(5);
+atof(5);
+atol(5);
+atoi();
+atoi(syscall("true"));
+float(syscall("true"));
+
+if (ok) exit(0);
+exit(1);
