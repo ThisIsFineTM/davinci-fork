@@ -1461,7 +1461,7 @@ ff_string(vfuncptr func, Var * arg)
     return(NULL);
   }
   if (V_FORMAT(v) != BYTE) {
-    parse_error("%s(), argument must be BYTE format");
+    parse_error("%s(), argument must be BYTE format", func->name);
     return(NULL);
   }
 
