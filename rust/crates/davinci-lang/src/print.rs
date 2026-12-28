@@ -4,7 +4,9 @@
 //! unsigned), longs as `%ld`, floats and doubles as `%#.7g` (the `SCALE` default), each then a tab;
 //! a line ends in a newline. An array of more than one element first prints a summary line, and its
 //! values follow only when it holds at most 100 elements. Strings print in double quotes and a
-//! newline. A text prints a Text Buffer line, then its first 10 rows. Structs are not ported.
+//! newline. A text prints a Text Buffer line, then its first 10 rows. A struct prints its count, then
+//! its fields, each on a line indented four more than its struct, to a depth of two; a struct nested
+//! deeper prints its count with `...`. A field of a struct prints as a summary, not its values.
 
 use davinci_core::{Array, ArrayData, TextArray, Var, element_index};
 
@@ -44,43 +46,83 @@ const PRINT_LIMIT: usize = 100;
 /// The most rows of a text whose rows print. C: `dump_var(v, indent+4, 10)` in `pp_print_var`.
 const TEXT_ROW_LIMIT: usize = 10;
 
-/// The bytes C prints for `value`, or `None` when the form is not ported yet (structs).
+/// The most depth a struct prints. C: `DEPTH`, 2 by default (`c/globals.c`). `DEPTH` is a reserved
+/// name here, so it cannot be set.
+const STRUCT_DEPTH: usize = 2;
+
+/// The bytes C prints for a statement's value: `pp_print_var` at the top level, with no name and no
+/// indent. `None` when the form is not ported yet.
 pub fn format_value(value: &Var) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    print_var(&mut out, value, None, 0, STRUCT_DEPTH)?;
+    Some(out)
+}
+
+/// C's `pp_print_var`. A value that is named, or below the top level, starts with its indent, its
+/// name (empty when it has none) and `: `. Then it prints its form. A struct prints its count and,
+/// while `depth` is above zero, its fields one level down: each at `indent + 4`, with `depth - 1`.
+fn print_var(
+    out: &mut Vec<u8>,
+    value: &Var,
+    name: Option<&[u8]>,
+    indent: usize,
+    depth: usize,
+) -> Option<()> {
+    if indent > 0 || name.is_some() {
+        out.resize(out.len() + indent, b' ');
+        out.extend_from_slice(name.unwrap_or_default());
+        out.extend_from_slice(b": ");
+    }
     match value {
         Var::Str(bytes) => {
-            let mut out = Vec::with_capacity(bytes.len() + 3);
             out.push(b'"');
             out.extend_from_slice(bytes);
             out.extend_from_slice(b"\"\n");
-            Some(out)
         }
-        Var::Array(array) => format_array(array),
-        Var::Text(text) => Some(format_text(text)),
-        Var::Struct(_) => None,
+        Var::Array(array) => format_array(out, array, indent == 0)?,
+        Var::Text(text) => format_text(out, text, indent),
+        Var::Struct(structure) => {
+            let count = structure.len();
+            if depth > 0 {
+                out.extend_from_slice(format!("struct, {count} elements\n").as_bytes());
+                for field in structure.fields() {
+                    print_var(
+                        out,
+                        &field.value,
+                        field.name.as_deref(),
+                        indent + 4,
+                        depth - 1,
+                    )?;
+                }
+            } else {
+                out.extend_from_slice(format!("struct, {count} elements...\n").as_bytes());
+            }
+        }
     }
+    Some(())
 }
 
 /// C's `pp_print_var` for a text: `Text Buffer with N lines of text`, with N the whole row count.
-/// Then `dump_var` prints the first `TEXT_ROW_LIMIT` rows, each as four spaces, its number from 1,
-/// `: ` and the row, and a newline. Rows are bytes and print as they are, so an empty row leaves
-/// the `: ` at the end of its line.
-fn format_text(text: &TextArray) -> Vec<u8> {
-    let mut out = format!("Text Buffer with {} lines of text\n", text.len()).into_bytes();
+/// Then `dump_var` prints the first `TEXT_ROW_LIMIT` rows, each indented `indent + 4`, its number
+/// from 1, `: ` and the row, and a newline. Rows are bytes and print as they are, so an empty row
+/// leaves the `: ` at the end of its line.
+fn format_text(out: &mut Vec<u8>, text: &TextArray, indent: usize) {
+    out.extend_from_slice(format!("Text Buffer with {} lines of text\n", text.len()).as_bytes());
     for (i, row) in text.rows().iter().take(TEXT_ROW_LIMIT).enumerate() {
-        out.extend_from_slice(format!("    {}: ", i + 1).as_bytes());
+        out.resize(out.len() + indent + 4, b' ');
+        out.extend_from_slice(format!("{}: ", i + 1).as_bytes());
         out.extend_from_slice(row);
         out.push(b'\n');
     }
-    out
 }
 
-/// C's `pp_print_var` for an array at the top level. One element prints its value alone. More
-/// elements print the summary line, then the values when there are at most `PRINT_LIMIT` of them.
-/// The byte count is grouped with commas, as `commaize` does.
-fn format_array(array: &Array) -> Option<Vec<u8>> {
+/// C's `pp_print_var` for an array. One element prints its value alone. More elements print the
+/// summary line, and at the top level (`top`) their values too, when there are at most `PRINT_LIMIT`
+/// of them. A field of a struct prints the summary only. The byte count is grouped with commas, as
+/// `commaize` does.
+fn format_array(out: &mut Vec<u8>, array: &Array, top: bool) -> Option<()> {
     let shape = array.shape();
     let count = shape.element_count().ok()?;
-    let mut out = Vec::new();
     if count != 1 {
         let bytes = count.checked_mul(array.format().storage_bytes())?;
         // C keeps each size in an `int` (`V_SIZE`), so a size from `create(-1,...)` prints as -1.
@@ -97,10 +139,10 @@ fn format_array(array: &Array) -> Option<Vec<u8>> {
             .as_bytes(),
         );
     }
-    if count <= PRINT_LIMIT {
-        dump_values(array, &mut out)?;
+    if count == 1 || (top && count <= PRINT_LIMIT) {
+        dump_values(array, out)?;
     }
-    Some(out)
+    Some(())
 }
 
 /// C's `dump_var` for an array: band by band, line by line, sample by sample. Each value is followed
@@ -484,5 +526,79 @@ mod kani_proofs {
             value = -value;
         }
         assert!(value == i64::from(v));
+    }
+}
+
+#[cfg(test)]
+mod struct_tests {
+    use super::*;
+    use davinci_core::{Org, Shape, Structure, TextArray};
+
+    fn int(value: i32) -> Var {
+        Var::Array(
+            Array::new(Org::Bsq, Shape::new(1, 1, 1), ArrayData::Int(vec![value])).expect("one"),
+        )
+    }
+
+    fn with(fields: &[(&str, Var)]) -> Var {
+        let mut s = Structure::new();
+        for (name, value) in fields {
+            s.set(name.as_bytes(), value.clone());
+        }
+        Var::Struct(s)
+    }
+
+    fn print(value: &Var) -> String {
+        String::from_utf8(format_value(value).expect("prints")).expect("ascii")
+    }
+
+    /// Expected text is what the C binary prints (`c/pp.c`, `pp_print_struct`), observed with
+    /// `{a=1,b=2}`, `{1, a=2}` and the nested forms of `basic/struct/test-struct-constructor`.
+    #[test]
+    fn named_and_unnamed_fields_print_one_level_down() {
+        assert_eq!(
+            print(&with(&[("a", int(1)), ("b", int(2))])),
+            "struct, 2 elements\n    a: 1\t\n    b: 2\t\n"
+        );
+        let mut s = Structure::new();
+        s.push_unnamed(int(1));
+        s.set(b"a", int(2));
+        assert_eq!(
+            print(&Var::Struct(s)),
+            "struct, 2 elements\n    : 1\t\n    a: 2\t\n"
+        );
+        assert_eq!(
+            print(&Var::Struct(Structure::new())),
+            "struct, 0 elements\n"
+        );
+    }
+
+    #[test]
+    fn a_struct_nested_past_the_depth_prints_its_count_with_dots() {
+        let deep = with(&[("a", with(&[("b", with(&[("c", int(1))]))]))]);
+        assert_eq!(
+            print(&deep),
+            "struct, 1 elements\n    a: struct, 1 elements\n        b: struct, 1 elements...\n"
+        );
+    }
+
+    #[test]
+    fn fields_print_strings_arrays_texts_and_reals_as_at_top_level() {
+        let text = Var::Text(TextArray::new(vec![b"x".to_vec(), b"y".to_vec()]));
+        let array = Var::Array(
+            Array::new(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![1, 2])).expect("two"),
+        );
+        let real = Var::Array(
+            Array::new(Org::Bsq, Shape::new(1, 1, 1), ArrayData::Double(vec![1.5])).expect("one"),
+        );
+        assert_eq!(
+            print(&with(&[
+                ("r", Var::Str(b"text".to_vec())),
+                ("t", text),
+                ("n", array),
+                ("s", real),
+            ])),
+            "struct, 4 elements\n    r: \"text\"\n    t: Text Buffer with 2 lines of text\n        1: x\n        2: y\n    n: 2x1x1 array of int, bsq format [8 bytes]\n    s: 1.500000\t\n"
+        );
     }
 }

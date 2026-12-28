@@ -26,26 +26,39 @@ impl<'a> Parser<'a> {
             Tok::Keyword("define") => self.define_statement(),
             Tok::Keyword("else") => Err(self.syntax()),
             Tok::Keyword(word) => Err(ParseError::NotPorted(format!("{word} statement"))),
-            Tok::Punct(b'{') => self.brace(),
-            Tok::Shell => Err(ParseError::NotPorted("shell command".into())),
-            _ => {
-                let expr = self.expr()?;
-                self.separator()?;
-                Ok(Stmt::Expr(expr))
+            Tok::Punct(b'{') => {
+                if self.brace_is_compound()? {
+                    self.compound()
+                } else {
+                    self.expr_statement()
+                }
             }
+            Tok::Shell => Err(ParseError::NotPorted("shell command".into())),
+            _ => self.expr_statement(),
         }
     }
 
-    /// A statement that starts with `{`. C's grammar reads it as a compound statement `{ statements }`
-    /// or as a constructor `{ args }` (`c/parser.y`). The two share a prefix, so the constructor is
-    /// committed to by a `,` or by `name =`. Until then a line end or `;` after the first
-    /// expression means a compound statement, and the parser starts it over from the `{`. A keyword
-    /// cannot start an argument, so a keyword there (`{ if (...) ...`) means one too.
-    fn brace(&mut self) -> Result<Stmt> {
+    /// An expression, then its separator, as a statement.
+    fn expr_statement(&mut self) -> Result<Stmt> {
+        let expr = self.expr()?;
+        self.separator()?;
+        Ok(Stmt::Expr(expr))
+    }
+
+    /// Whether the `{` at the current token starts a compound statement rather than a constructor
+    /// `{ args }` (`c/parser.y`). The two share a prefix, so the constructor is committed to by a `,`
+    /// or by `name =`. Until then a line end or `;` after the first expression means a compound
+    /// statement, and the parser starts it over from the `{`. A keyword cannot start an argument, so
+    /// a keyword there (`{ if (...) ...`) means one too. The position is left at the `{`.
+    fn brace_is_compound(&mut self) -> Result<bool> {
         let start = self.pos;
         let mut committed = false;
         match self.constructor(&mut committed) {
-            ParseError::Syntax { at }
+            Ok(_) => {
+                self.pos = start;
+                Ok(false)
+            }
+            Err(ParseError::Syntax { at })
                 if !committed
                     && matches!(
                         self.toks[at].tok,
@@ -53,9 +66,9 @@ impl<'a> Parser<'a> {
                     ) =>
             {
                 self.pos = start;
-                self.compound()
+                Ok(true)
             }
-            err => Err(err),
+            Err(err) => Err(err),
         }
     }
 
@@ -338,11 +351,36 @@ mod tests {
 
     #[test]
     fn a_name_assignment_after_a_brace_is_a_constructor_not_a_block() {
+        // The `;` after a constructor's field is a syntax error, as C reads it (divergences, A).
         let toks = lex(b"{ a=1; }\n");
-        assert!(!matches!(
+        assert!(matches!(
             Parser::new(&toks).statement(),
-            Ok(Stmt::Block(_))
+            Err(ParseError::Syntax { .. })
         ));
+        let toks = lex(b"{ a=1 }\n");
+        let Ok(Stmt::Expr(Expr::Construct(args))) = Parser::new(&toks).statement() else {
+            panic!("not a constructor");
+        };
+        assert_eq!(args.len(), 1);
+        assert_eq!(args[0].name.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_constructor_is_an_operand_so_operators_may_follow_it() {
+        let toks = lex(b"{a=1}+1\n");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Ok(Stmt::Expr(Expr::Binary { .. }))
+        ));
+    }
+
+    #[test]
+    fn a_constructor_closed_on_its_line_is_not_a_compound_statement() {
+        let toks = lex(b"if (1) {}\n");
+        let Ok(Stmt::If { then, .. }) = Parser::new(&toks).statement() else {
+            panic!("not an if");
+        };
+        assert!(matches!(*then, Stmt::Expr(Expr::Construct(ref args)) if args.is_empty()));
     }
 
     #[test]
