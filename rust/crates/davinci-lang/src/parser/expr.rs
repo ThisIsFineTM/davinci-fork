@@ -85,15 +85,16 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `mult: unary | mult '*' unary | mult '/' unary`. Modulus and power are not ported, so they
-    /// stop here with `NotPorted`.
+    /// `mult: unary | mult '*' unary | mult '/' unary | mult '%' unary`. Power is not ported, so it
+    /// stops here with `NotPorted`.
     fn mult(&mut self) -> Result<Expr> {
         let mut lhs = self.unary()?;
         loop {
             let op = match self.peek() {
                 Tok::Punct(b'*') => BinOp::Mul,
                 Tok::Punct(b'/') => BinOp::Div,
-                Tok::Punct(b'%' | b'^') => {
+                Tok::Punct(b'%') => BinOp::Mod,
+                Tok::Punct(b'^') => {
                     return Err(ParseError::NotPorted(format!(
                         "operator {}",
                         self.peek_text()

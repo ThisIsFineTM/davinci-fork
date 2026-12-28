@@ -371,9 +371,14 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W5 — modulus `%`
 
-- [ ] Depends: W4. Files: as W3. Change: C's `%` on integers.
-- [ ] Acceptance: `basic/math-op/test-mod`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W4. Files: `parser/expr.rs` (`mult` level), `eval/ops.rs`, `ast.rs` (`BinOp::Mod`). Change: C's `%` on
+  scalar integers: `fmod` on doubles, stored in the promoted format. A zero divisor stores the minimum of int and long,
+  and 0 for byte. Long operands lose their low bits above 2^53, as in C.
+- [x] Pin: `basic/math-op/test-mod-types` (new; passes on C, refused on Rust before the port).
+- [x] Acceptance: `basic/math-op/test-mod` and `test-combined` report `no differences`.
+- [x] Unit / Live: the common boxes. Live check: the dv_tests scripts that contain `%` are unchanged against the parent.
+  Perf: not measured.
+- PR: branch `port-w5-mod`.
 
 #### W6 — power `^`
 

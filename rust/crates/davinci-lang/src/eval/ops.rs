@@ -70,6 +70,7 @@ impl Interp {
             BinOp::Sub => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_sub(y))),
             BinOp::Mul => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_mul(y))),
             BinOp::Div => self.divide(Format::promote(fa, fb), x, y),
+            BinOp::Mod => Value::Set(remainder(Format::promote(fa, fb), x, y)),
             BinOp::Or => boolean(x != 0 || y != 0),
             BinOp::And => boolean(x != 0 && y != 0),
             BinOp::Eq => boolean(x == y),
@@ -114,7 +115,7 @@ impl Interp {
                     BinOp::Ge => compare(order.is_ge()),
                     // C `compare_strings` returns 0 for any other operator. The boolean operators
                     // were refused above.
-                    BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::And | BinOp::Or => {
+                    BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::And | BinOp::Or => {
                         Value::Set(int_var(Format::Int, 0))
                     }
                 }
@@ -135,6 +136,49 @@ fn arithmetic(format: Format, value: i64) -> Var {
         _ => value,
     };
     int_var(format, stored)
+}
+
+/// C `ID_MOD` on scalars, `DO_MATH_LOOP`: `(T2)_S_(fmod((double)v1, (double)v2))`. Both operands go through
+/// `double`, so a long above 2^53 loses low bits, as in C. A zero divisor makes NaN: byte and short store their
+/// lower bound (0 and -32768), and int and long store the minimum of their type (`cvttsd2si` on x86-64).
+fn remainder(format: Format, x: i64, y: i64) -> Var {
+    let r = (x as f64) % (y as f64);
+    let stored = match format {
+        Format::Byte => saturate(r, 0.0, 255.0) as i64,
+        Format::Short => saturate(r, f64::from(i16::MIN), f64::from(i16::MAX)) as i64,
+        Format::Int => c_int(r),
+        _ => c_long(r),
+    };
+    int_var(format, stored)
+}
+
+/// C's `saturate(v, lo, hi)` macro: `v > lo ? (v < hi ? v : hi) : lo`. NaN fails `v > lo` and takes `lo`.
+fn saturate(v: f64, lo: f64, hi: f64) -> f64 {
+    if v > lo {
+        if v < hi { v } else { hi }
+    } else {
+        lo
+    }
+}
+
+/// C `(int)` cast of a double on x86-64: truncates toward zero, and NaN or an out-of-range value gives `INT_MIN`.
+fn c_int(v: f64) -> i64 {
+    let t = v.trunc();
+    if t.is_nan() || !(-2_147_483_648.0..=2_147_483_647.0).contains(&t) {
+        i64::from(i32::MIN)
+    } else {
+        t as i64
+    }
+}
+
+/// C `(long)` cast of a double on x86-64: truncates toward zero, and NaN or an out-of-range value gives `LONG_MIN`.
+fn c_long(v: f64) -> i64 {
+    let t = v.trunc();
+    if t.is_nan() || !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&t) {
+        i64::MIN
+    } else {
+        t as i64
+    }
 }
 
 #[cfg(test)]
@@ -279,12 +323,58 @@ mod tests {
     }
 
     #[test]
+    fn remainder_is_fmod_stored_in_the_promoted_format() {
+        // C `ID_MOD`: `fmod` on doubles, then the store. The values were observed on the C oracle.
+        let mut i = Interp::new();
+        let modulus = |a: i64, b: i64| binary(BinOp::Mod, Expr::Int(a), Expr::Int(b));
+        assert_eq!(
+            i.eval(&modulus(-7, 3)),
+            Ok(Value::Set(int_var(Format::Int, -1)))
+        );
+        assert_eq!(
+            i.eval(&modulus(7, -3)),
+            Ok(Value::Set(int_var(Format::Int, 1)))
+        );
+        assert_eq!(
+            i.eval(&modulus(-2_147_483_648, -1)),
+            Ok(Value::Set(int_var(Format::Int, 0)))
+        );
+        assert_eq!(
+            i.eval(&modulus(i64::MAX, 10)),
+            Ok(Value::Set(int_var(Format::Long, 8)))
+        );
+        assert!(i.messages.is_empty());
+    }
+
+    #[test]
+    fn remainder_by_zero_stores_the_minimum_of_the_format_or_zero_for_byte() {
+        // C: NaN from `fmod`. `saturate` takes its lower bound for byte (0) and short (-32768); the
+        // int and long casts of NaN give the type's minimum. No message is printed.
+        let mut i = Interp::new();
+        let modulus = |a: i64, b: i64| binary(BinOp::Mod, Expr::Int(a), Expr::Int(b));
+        assert_eq!(
+            i.eval(&modulus(7, 0)),
+            Ok(Value::Set(int_var(Format::Int, -2_147_483_648)))
+        );
+        assert_eq!(
+            i.eval(&modulus(4_294_967_296, 0)),
+            Ok(Value::Set(int_var(Format::Long, i64::MIN)))
+        );
+        assert_eq!(remainder(Format::Byte, 1, 0), int_var(Format::Byte, 0));
+        assert_eq!(
+            remainder(Format::Short, 1, 0),
+            int_var(Format::Short, -32768)
+        );
+        assert!(i.messages.is_empty());
+    }
+
+    #[test]
     fn strings_under_other_operators_give_zero_or_refuse_mixed_operands() {
-        // C `compare_strings` gives 0 for `-`, `*` and `/` of two strings. A string with a number
+        // C `compare_strings` gives 0 for `-`, `*`, `/` and `%` of two strings. A string with a number
         // prints `unable to compare strings and non-strings`.
         let mut i = Interp::new();
         let string = |t: &str| Expr::Str(t.as_bytes().to_vec());
-        for op in [BinOp::Sub, BinOp::Mul, BinOp::Div] {
+        for op in [BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::Mod] {
             assert_eq!(
                 i.eval(&binary(op, string("ab"), string("cd"))),
                 Ok(Value::Set(int_var(Format::Int, 0)))
