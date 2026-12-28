@@ -346,6 +346,9 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [ ] Acceptance: `basic/math-op/test-mul`, `test-add`, `test-add-mul`, `test-grouping`, `test-precidence`,
   `basic/math-func/test-fmt-conv`.
 - [ ] Unit / Live / Perf: the common boxes.
+- PR: [#38](https://github.com/ThisIsFineTM/davinci-fork/pull/38) (branch `port-w3-mult`, open). Passes `test-mul`,
+  `test-grouping`, `test-precidence` and the pin `test-mul-types`. `test-add` waits for W4 (`/`), `test-add-mul` for
+  W7 (floats), `test-fmt-conv` for the float and builtin units.
 
 #### W4 — division `/`
 
