@@ -20,6 +20,12 @@ pub enum Stmt {
     /// `{ statements }` (C `compound_statement`). Empty statements are left out. The block's value is
     /// the value of its last statement (C keeps only the last value of a statement list).
     Block(Vec<Stmt>),
+    /// `while (cond) body` (C `ID_WHILE`). The condition runs before each pass. The loop has no value.
+    While { cond: Expr, body: Box<Stmt> },
+    /// `break` (C `ID_BREAK`): leaves the innermost loop.
+    Break,
+    /// `continue` (C `ID_CONT`): goes on with the innermost loop's condition.
+    Continue,
 }
 
 /// An expression.

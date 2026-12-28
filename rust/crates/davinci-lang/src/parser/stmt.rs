@@ -1,6 +1,7 @@
-//! Statements: separators, `if`, and the compound statement `{ ... }`.
+//! Statements: separators, `if`, `while`, `break`, `continue`, and the compound statement `{ ... }`.
 //!
-//! To port from: `c/parser.y` (`statement`, `if`, compound statement).
+//! To port from: `c/parser.y` (`statement`, `if`, `iteration_statement`, `jump_statement`, compound
+//! statement).
 
 use super::{ParseError, Parser, Result};
 use crate::ast::Stmt;
@@ -15,6 +16,9 @@ impl<'a> Parser<'a> {
                 Ok(Stmt::Empty)
             }
             Tok::Keyword("if") => self.if_statement(),
+            Tok::Keyword("while") => self.while_statement(),
+            Tok::Keyword("break") => self.jump(Stmt::Break),
+            Tok::Keyword("continue") => self.jump(Stmt::Continue),
             Tok::Keyword("else") => Err(self.syntax()),
             Tok::Keyword(word) => Err(ParseError::NotPorted(format!("{word} statement"))),
             Tok::Punct(b'{') => self.brace(),
@@ -120,6 +124,25 @@ impl<'a> Parser<'a> {
         body
     }
 
+    /// `while (cond) body`. The body is one statement, as for `if`. A body on the line after the `)`
+    /// is an empty statement (C reads the line end as the body), so the loop has no body and the
+    /// statement after it runs on its own.
+    fn while_statement(&mut self) -> Result<Stmt> {
+        self.bump();
+        self.expect(b'(')?;
+        let cond = self.expr()?;
+        self.expect(b')')?;
+        let body = Box::new(self.statement()?);
+        Ok(Stmt::While { cond, body })
+    }
+
+    /// `break` or `continue`, with the separator that ends it (C `jump_statement`).
+    fn jump(&mut self, stmt: Stmt) -> Result<Stmt> {
+        self.bump();
+        self.separator()?;
+        Ok(stmt)
+    }
+
     fn if_statement(&mut self) -> Result<Stmt> {
         self.bump();
         self.expect(b'(')?;
@@ -175,6 +198,43 @@ mod tests {
             panic!("not a block");
         };
         assert!(matches!(stmts[0], Stmt::If { .. }));
+    }
+
+    #[test]
+    fn while_takes_a_single_statement_or_a_block_as_its_body() {
+        let toks = lex(b"while (i<3) i++\n");
+        let Ok(Stmt::While { body, .. }) = Parser::new(&toks).statement() else {
+            panic!("not a while");
+        };
+        assert!(matches!(*body, Stmt::Expr(Expr::Update { .. })));
+
+        let toks = lex(b"while (i<3) {\n i++\n}\n");
+        let Ok(Stmt::While { body, .. }) = Parser::new(&toks).statement() else {
+            panic!("not a while");
+        };
+        assert!(matches!(*body, Stmt::Block(_)));
+    }
+
+    #[test]
+    fn a_line_end_after_the_condition_is_an_empty_body() {
+        let toks = lex(b"while (i<3)\n i++\n");
+        let mut parser = Parser::new(&toks);
+        let Ok(Stmt::While { body, .. }) = parser.statement() else {
+            panic!("not a while");
+        };
+        assert_eq!(*body, Stmt::Empty);
+        assert!(matches!(parser.statement(), Ok(Stmt::Expr(_))));
+    }
+
+    #[test]
+    fn break_and_continue_need_a_separator() {
+        let toks = lex(b"break }\n");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Err(ParseError::Syntax { .. })
+        ));
+        let toks = lex(b"continue\n");
+        assert_eq!(Parser::new(&toks).statement(), Ok(Stmt::Continue));
     }
 
     #[test]

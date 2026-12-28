@@ -51,6 +51,12 @@ pub struct Interp {
     pub refused: bool,
     /// Variables set by `putenv`, passed to the child processes that `system` and `syscall` start.
     pub env: Environment,
+    /// Loops being run, outermost first (C `scope->loop`). Zero outside any `while`.
+    pub loop_depth: usize,
+    /// Set by `break` (to the loop depth) and `continue` (to one more), and read by the loop and the
+    /// statement list (C `scope->broken`). Zero when nothing is pending. It is not reset between
+    /// top-level statements, so a `continue` at top level skips the next block (as C does).
+    pub broken: usize,
 }
 
 impl Interp {

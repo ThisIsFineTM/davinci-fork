@@ -1,0 +1,107 @@
+# while (c/parser.y, ID_WHILE in c/p.c): the condition runs before each pass, so zero passes
+# run nothing. A single statement or a block is the body. The body's value is not printed.
+# break leaves the innermost loop, continue goes on with the condition, and a syntax error
+# in the body discards the whole loop.
+i=5
+c=0
+while(i<3){
+	c++
+}
+c
+i
+
+i=0
+while(i<3) i++
+i
+
+c=0
+i=0
+while(i<3){
+	i++
+	c=c+i
+}
+c
+i
+
+i=0
+while(i<2){
+	i++
+	i
+	zz
+}
+i
+
+i=0
+c=0
+while(i<5){
+	i++
+	if (i==2) continue
+	c=c+1
+	if (i==4) break
+}
+c
+i
+
+i=0
+j=0
+n=0
+while(i<2){
+	i++
+	j=0
+	while(j<5){
+		j++
+		if (j==2) break
+		n=n+1
+	}
+}
+n
+j
+
+i=0
+while(i<3) break
+i
+
+break
+5
+
+x=0.5
+while(x){
+	x=x-0.5
+}
+x
+
+c=0
+while("text"){
+	c=c+1
+	break
+}
+c
+
+c=0
+while(u){
+	c=c+1
+	break
+}
+c
+
+c=0
+while(zz<3){
+	c=c+1
+}
+c
+
+x=0.0
+c=0
+while(x){
+	c=c+1
+}
+c
+
+i=0
+while(i<2){
+	i++
+	y=1 b=
+}
+i
+
+exit(0)
