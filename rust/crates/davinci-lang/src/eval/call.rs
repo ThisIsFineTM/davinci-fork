@@ -3,13 +3,16 @@
 //! (with `char`) from `c/ff.c` (`ff_conv`), and `atoi`, `atol`, `atof`, `atod` from `c/string.c`.
 //! The math functions on one scalar: the `ff_dfunc` rows of `c/ff.h` (`exp`, `log`, `sqrt`, the
 //! trig functions and their degree forms, `ceil`, `round`), `isnan` and `isinf` (`ff_dfunci`),
-//! `atan2` (`ff_bop`) and `pow` (`ff_pow`). Every other function is refused.
+//! `atan2` (`ff_bop`) and `pow` (`ff_pow`). The reductions `length`, `sum` and `avg`, the sort
+//! `sort`, and `HasValue` (`c/ff_avg.c`, `c/ff_sort.c`, `c/ff.c`, `c/symbol.c`). Every other
+//! function is refused.
 //!
 //! Arguments are matched by `parse_args` (`c/newfunc.c`), which also takes `name=value` keywords.
 
 use davinci_core::{Format, Org, Var};
 use davinci_funcs::generate::{self, CreateSpec, Refusal};
 use davinci_funcs::math::{self, Cast, Number};
+use davinci_funcs::stats::{self, Reduction, SortError};
 use davinci_funcs::{strings, system};
 
 use std::mem;
@@ -50,6 +53,8 @@ enum Param {
     Any(&'static str),
     /// `DOUBLE`: a numeric value, read as its first element. Its refusal says "expected DOUBLE".
     Dbl(&'static str),
+    /// `FLOAT`: a numeric value, read as its first element as a float. Its refusal says "expected FLOAT".
+    Flt(&'static str),
     /// `ID_ENUM`: a name or a string that matches one of the options, ignoring ASCII case.
     Enum(&'static str, &'static [&'static str]),
 }
@@ -62,6 +67,7 @@ impl Param {
             | Param::Val(name)
             | Param::Any(name)
             | Param::Dbl(name)
+            | Param::Flt(name)
             | Param::Enum(name, _) => name,
         }
     }
@@ -226,6 +232,11 @@ impl Interp<'_> {
             "create" => self.create_call(args),
             "clone" => self.clone_call(args),
             "random" | "rand" | "rnoise" => self.random_call(name, args),
+            "length" => self.length_call(args),
+            "HasValue" | "hasvalue" => self.has_value_call(args),
+            "sum" => self.reduce_call(name, Reduction::Sum, args),
+            "avg" => self.reduce_call(name, Reduction::Avg, args),
+            "sort" => self.sort_call(args),
             _ => match (math::unary(name), math::predicate(name)) {
                 (Some(f), _) => self.dfunc_call(name, f, args),
                 (None, Some(p)) => self.predicate_call(name, p, args),
@@ -378,6 +389,15 @@ impl Interp<'_> {
                     }
                     _ => Arg::Var(var),
                 },
+                (Value::Set(var), Param::Flt(key)) => match var {
+                    Var::Str(_) | Var::Text(_) | Var::Struct(_) => {
+                        self.fail(format!(
+                            "Illegal argument {name}(...{key}=...), expected FLOAT"
+                        ));
+                        return Ok(None);
+                    }
+                    _ => Arg::Var(var),
+                },
                 (Value::Set(var), Param::Any(_)) => Arg::Var(var),
             };
             slots[j] = Some(parsed);
@@ -473,6 +493,114 @@ impl Interp<'_> {
                 Err(refusal) => self.refusal(refusal),
             },
         )
+    }
+
+    /// C `ff_length`: `v_length` of the object, as an int. Zero or more arguments are parse errors.
+    fn length_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args("length", args, &[Param::Any("obj")])? else {
+            return Ok(Value::Failed);
+        };
+        match parsed.as_slice() {
+            [Arg::Var(var)] => Ok(Value::Set(int_var(Format::Int, stats::length(var) as i64))),
+            _ => Ok(self.fail("Expected object")),
+        }
+    }
+
+    /// C `HasValue` (`c/symbol.c`): 1 when the one positional argument evaluates to a value, else 0.
+    /// Any other argument list gives 0 without evaluating anything, and so does a keyword.
+    fn has_value_call(&mut self, args: &[CallArg]) -> Eval {
+        let set = match args {
+            [arg] if arg.name.is_none() => matches!(self.eval_now(&arg.value)?, Value::Set(_)),
+            _ => false,
+        };
+        Ok(Value::Set(int_var(Format::Int, i64::from(set))))
+    }
+
+    /// C `ff_avg2` for `sum` and `avg`: the reduction over the axes `axis=` names (all when none).
+    /// `ignore=` drops the elements equal to its first value. `both=` (a struct result) is refused.
+    fn reduce_call(&mut self, name: &str, kind: Reduction, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(
+            name,
+            args,
+            &[
+                Param::Val("object"),
+                Param::Enum("axis", stats::AXES),
+                Param::Val("both"),
+                Param::Val("ignore"),
+            ],
+        )?
+        else {
+            return Ok(Value::Failed);
+        };
+        let Ok([object, axis, both, ignore]) = <[Arg; 4]>::try_from(parsed) else {
+            return Ok(Value::Failed);
+        };
+        let Arg::Var(Var::Array(object)) = object else {
+            // C: `obj == NULL`.
+            return Ok(self.fail(format!("{name}: No object specified\n")));
+        };
+        if !matches!(both, Arg::Missing) {
+            return Ok(self.not_ported(&format!("{name} with both=")));
+        }
+        let axes = match axis {
+            Arg::Choice(option) => stats::Axes::named(option),
+            _ => stats::Axes::ALL,
+        };
+        let ignore = match ignore {
+            Arg::Var(Var::Array(value)) => match value.data().value_at(0) {
+                Some(first) => Some(first),
+                None => return Ok(self.not_ported(&format!("{name} ignore= of no elements"))),
+            },
+            _ => None,
+        };
+        Ok(match stats::reduce(&object, axes, kind, ignore) {
+            Ok(array) => Value::Set(Var::Array(array)),
+            Err(error) => self.not_ported(&format!("{name}: {error}")),
+        })
+    }
+
+    /// C `ff_sort`: the object in sorted order, by its own values or by `by=`. `descend=` above zero
+    /// reverses the order. The messages and the NULL results are C's.
+    fn sort_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args(
+            "sort",
+            args,
+            &[
+                Param::Any("object"),
+                Param::Any("by"),
+                Param::Flt("descend"),
+            ],
+        )?
+        else {
+            return Ok(Value::Failed);
+        };
+        let Ok([object, by, descend]) = <[Arg; 3]>::try_from(parsed) else {
+            return Ok(Value::Failed);
+        };
+        let Arg::Var(object) = object else {
+            return Ok(self.fail("\nNo object specified\n"));
+        };
+        let by = match by {
+            Arg::Var(var) => Some(var),
+            _ => None,
+        };
+        let descend = match descend {
+            Arg::Var(Var::Array(value)) => match stats::first_float(&value) {
+                Some(first) => first,
+                None => return Ok(self.not_ported("sort descend= of no elements")),
+            },
+            _ => 0.0,
+        };
+        Ok(match stats::sort(&object, by.as_ref(), descend) {
+            Ok(var) => Value::Set(var),
+            Err(SortError::Dimensions) => {
+                self.fail("Dimensions of 'object' and 'by' are incompatible")
+            }
+            Err(SortError::ObjectType) => {
+                self.fail("Incompatible object type. Must be TEXT or VAL.")
+            }
+            Err(SortError::NotPorted(what)) => self.not_ported(what),
+        })
     }
 
     /// C `ff_random`, as `random`, `rand` and `rnoise` (each with its own default `type`). The seed is

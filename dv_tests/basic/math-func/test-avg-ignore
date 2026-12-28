@@ -1,0 +1,15 @@
+#
+# test avg() and sum() with ignore=: the ignored values are left out of the count
+# a = create(3,4,1) holds x + 3y, so its values are 0..11
+#
+a = create(3,4,1,format=int)
+if (sum(a, ignore=5) != 61) exit(1);
+if (sum(a, ignore=99) != 66) exit(1);
+
+r = avg(a, axis=y, ignore=5)
+if (r[1] != 4.5) exit(1);
+if (r[2] != 5.5) exit(1);
+if (r[3] != 7) exit(1);
+
+if (avg(a) != 5.5) exit(1);
+exit(0);

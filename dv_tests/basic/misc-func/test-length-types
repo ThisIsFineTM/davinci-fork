@@ -1,0 +1,13 @@
+#
+# test length() on arrays of each format and layout, and on strings
+#
+if (length(create(2,3,4,org=bip)) != 24) exit(1);
+if (length(create(3,5,7,format=long)) != 105) exit(1);
+if (length(create(0,3,4)) != 0) exit(1);
+if (length(create(3,5,7,format=byte)) != 105) exit(1);
+if (length(1//3) != 2) exit(1);
+if (length("abc") != 3) exit(1);
+if (length("") != 0) exit(1);
+if (length(length(1//3)) != 1) exit(1);
+
+exit(0);

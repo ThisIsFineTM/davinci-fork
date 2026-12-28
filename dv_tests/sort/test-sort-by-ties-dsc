@@ -1,0 +1,17 @@
+#
+# test sort(by=, descend=1) with tied keys: descend reverses the sorted order, ties included
+#
+z = create(10,1,1,format=int,start=0,step=0)
+q = sort(create(10,1,1,format=int,start=0,step=1), by=z, descend=1)
+if (q[1] != 9) exit(1);
+if (q[2] != 0) exit(1);
+if (q[3] != 8) exit(1);
+if (q[4] != 2) exit(1);
+if (q[5] != 7) exit(1);
+if (q[6] != 3) exit(1);
+if (q[7] != 6) exit(1);
+if (q[8] != 1) exit(1);
+if (q[9] != 5) exit(1);
+if (q[10] != 4) exit(1);
+
+exit(0);
