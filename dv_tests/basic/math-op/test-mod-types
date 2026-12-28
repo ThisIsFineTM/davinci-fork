@@ -1,0 +1,40 @@
+# Modulus `%` on scalar integers. C computes `fmod` on doubles and stores the result in the promoted format, so
+# the sign follows the dividend, `%` groups with `*` and `/` (left-associative), a long operand loses its low bits
+# above 2^53, and `MIN % -1` does not trap. A zero divisor makes NaN: int and long store their minimum, and byte
+# stores 0. A string operand gives int 0 under `%`.
+if (7%3 != 1) exit(1);
+if (-7%3 != -1) exit(2);
+if (7%-3 != 1) exit(3);
+if (-7%-3 != -1) exit(4);
+if (0%5 != 0) exit(5);
+if (5%7 != 5) exit(6);
+if (10%4%3 != 2) exit(7);
+if (2*7%4 != 2) exit(8);
+if (7%4*2 != 6) exit(9);
+if (1+7%4 != 4) exit(10);
+if (-7%4 != -3) exit(11);
+if (7%-4 != 3) exit(12);
+if (2*3%4-1 != 1) exit(13);
+if (-(7%4) != -3) exit(14);
+if (8%(3%2) != 0) exit(15);
+if ((1==1)%(1==1) != 0) exit(16);
+if (255%2 != 1) exit(17);
+if (2147483647%2 != 1) exit(18);
+if (4294967296%3 != 1) exit(19);
+if (9223372036854775807%10 != 8) exit(20);
+if ((-2147483647-1)%-1 != 0) exit(21);
+if ((-9223372036854775807-1)%-1 != 0) exit(22);
+if (-9223372036854775807%3 != -2) exit(23);
+x = 5;
+if (x%2 != 1) exit(24);
+if (x%x != 0) exit(25);
+if (7%0 != -2147483647-1) exit(26);
+if (-7%0 != -2147483647-1) exit(27);
+if (0%0 != -2147483647-1) exit(28);
+if (4294967296%0 != -9223372036854775807-1) exit(29);
+if ((1==0)%(1==0) != 0) exit(30);
+if ((1==1)%0 != -2147483647-1) exit(31);
+if (1%0+1 != -2147483647) exit(32);
+if (2147483647%0 != -2147483647-1) exit(33);
+if ("ab"%"c" != 0) exit(34);
+exit(0);
