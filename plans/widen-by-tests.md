@@ -476,6 +476,7 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [x] Unit / Live / Perf: the common boxes. Unit: `davinci-lang` 72 passed (11 new: 6 in `parser/stmt.rs`, 5 in `eval/stmt.rs`); `davinci` CLI 31 passed (`constructs_outside_the_slice_are_not_ported` now uses `define`, as `for` is ported). `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` clean. Live: `davinci-diff` `no differences` on `test-for-details`, `test-for-loop`, `test-break`, `test-while-details`, `test-while-loop`, `test-while-empty-body`. Sweep of 182 `test-*` scripts (not `test64-*`), base `2c05e15` against head: no script that ran with rc 0 on base fails now. 3 scripts go from rc 125 to rc 0 (`test-break`, `test-for-loop`, `test-for-details`). 15 still refuse, each at a later blocker, not the `for` (`function read_lines`, `function create`, `concatenating numbers`, and others). Perf: not measured; the named scripts are tiny, and a `for` pass costs one condition, one body and one step, the same shape as `while`.
 - Proofs queued (not written here; for the orchestrator): `for` in `parser/stmt.rs` (`for_statement`, `expr_stmt`) and `eval/stmt.rs` (`run_for`, `for_passes`, `cond_holds`, the `Stmt::For` arm of `stmt_value`); C `ID_LIST`, `ID_WHILE`, `ID_FOR` cases of `evaluate` in `c/p.c`.
 - PR: pending (branch `port-w13-for`).
+- PR: [#63](https://github.com/ThisIsFineTM/davinci-fork/pull/63).
 
 #### W14 — `break`
 
