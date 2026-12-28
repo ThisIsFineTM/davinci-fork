@@ -448,10 +448,12 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W11 — compound statement `{ }`
 
-- [ ] Depends: W10; C1 first (R15 = fix in C, ruled 2026-12-27). Files: `parser/stmt.rs`, `eval/stmt.rs`.
-- [ ] Change: `{ statements }` as one statement; `if (c) { } else { }`.
-- [ ] Acceptance: `basic/control-flow/test-if-test`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W10; C1 first (R15 = fix in C, ruled 2026-12-27; C1 is #15 on `main`). Files: `parser/stmt.rs`, `eval/stmt.rs`, `ast.rs` (`Stmt::Block`).
+- [x] Change: `{ statements }` as one statement; `if (c) { } else { }`. A block runs its statements in order, and its value is the last non-empty statement's, printed once (C keeps only the last value of a statement list). A syntax error anywhere in a block discards all of it. A refused statement inside a block is skipped and the block goes on, so a later syntax error still discards the block. `{ if ...` is a block, as a keyword cannot start a constructor argument. Constructors (`{ 1 }`, `{ a=1 }`) stay "not ported: struct constructor".
+- [x] Pin: `basic/control-flow/test-compound-statement` (new; RED 8848801, C rc 0, Rust rc 125 `not ported: compound statement`).
+- [x] Acceptance: `basic/control-flow/test-if-test` reports `no differences` (davinci-diff), rc 0.
+- [x] Unit / Live / Perf: the common boxes. Unit: `davinci-lang` 54 passed (3 new in `eval/stmt.rs`, 4 new in `parser/stmt.rs`). Live: `davinci-diff` `no differences` on `test-if-test` and the pin. Probe sets: 30 of 30 block probes match C byte for byte; the only other differences are `struct constructor`, which is not ported. Sweep of all 150 `test-*` scripts: no script that passed on `origin/davinci-rs` fails now. Perf: not measured (a parser and eval branch; no hot path).
+- PR: [#55](https://github.com/ThisIsFineTM/davinci-fork/pull/55).
 
 #### W12 — `while`
 

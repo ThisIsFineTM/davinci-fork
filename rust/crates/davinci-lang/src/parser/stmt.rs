@@ -17,7 +17,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword("if") => self.if_statement(),
             Tok::Keyword("else") => Err(self.syntax()),
             Tok::Keyword(word) => Err(ParseError::NotPorted(format!("{word} statement"))),
-            Tok::Punct(b'{') => Err(self.brace()),
+            Tok::Punct(b'{') => self.brace(),
             Tok::Shell => Err(ParseError::NotPorted("shell command".into())),
             _ => {
                 let expr = self.expr()?;
@@ -30,45 +30,84 @@ impl<'a> Parser<'a> {
     /// A statement that starts with `{`. C's grammar reads it as a compound statement `{ statements }`
     /// or as a constructor `{ args }` (`c/parser.y`). The two share a prefix, so the constructor is
     /// committed to by a `,` or by `name =`. Until then a line end or `;` after the first
-    /// expression means a compound statement, and the parser starts it over from the `{`.
-    fn brace(&mut self) -> ParseError {
+    /// expression means a compound statement, and the parser starts it over from the `{`. A keyword
+    /// cannot start an argument, so a keyword there (`{ if (...) ...`) means one too.
+    fn brace(&mut self) -> Result<Stmt> {
         let start = self.pos;
         let mut committed = false;
         match self.constructor(&mut committed) {
             ParseError::Syntax { at }
-                if !committed && matches!(self.toks[at].tok, Tok::Newline | Tok::Punct(b';')) =>
+                if !committed
+                    && matches!(
+                        self.toks[at].tok,
+                        Tok::Newline | Tok::Punct(b';') | Tok::Keyword(_)
+                    ) =>
             {
                 self.pos = start;
                 self.compound()
             }
-            err => err,
+            err => Err(err),
         }
     }
 
-    /// A compound statement `{ statements }`, from its `{`. It runs to the `}`, which is valid C and
-    /// not ported, or to the end of input, where C discards it silently.
-    fn compound(&mut self) -> ParseError {
+    /// A compound statement `{ statements }`, from its `{`. It is one statement, as C reads it: a
+    /// syntax error anywhere in it discards all of it. It ends at its `}`; the end of input inside it
+    /// discards it silently, as C does.
+    fn compound(&mut self) -> Result<Stmt> {
         let outer = std::mem::replace(&mut self.in_if_body, false);
-        let err = self.compound_body();
+        let body = self.compound_body();
         self.in_if_body = outer;
-        err
+        body
     }
 
-    fn compound_body(&mut self) -> ParseError {
+    fn compound_body(&mut self) -> Result<Stmt> {
         self.bump();
+        let mut stmts = Vec::new();
+        let mut refused = None;
         loop {
             match self.peek() {
                 Tok::Punct(b'}') => {
                     self.bump();
-                    return ParseError::NotPorted("compound statement".into());
+                    break;
                 }
-                Tok::Eof => return ParseError::End,
-                _ => {
-                    if let Err(err) = self.statement() {
-                        return err;
+                Tok::Eof => return Err(ParseError::End),
+                _ => match self.statement() {
+                    Ok(Stmt::Empty) => {}
+                    Ok(stmt) => stmts.push(stmt),
+                    // A refused statement is skipped, and the block goes on, so that a later
+                    // syntax error still discards the whole block as C does.
+                    Err(ParseError::NotPorted(what)) => {
+                        refused.get_or_insert(what);
+                        self.skip_refused_in_block();
                     }
-                }
+                    Err(err) => return Err(err),
+                },
             }
+        }
+        match refused {
+            Some(what) => Err(ParseError::NotPorted(what)),
+            None => Ok(Stmt::Block(stmts)),
+        }
+    }
+
+    /// Skips the rest of a refused statement inside a block: to just past its separator, or to the
+    /// `}` that closes the block, which is left unread. Brackets nest, as in [`Parser::recover`].
+    fn skip_refused_in_block(&mut self) {
+        let mut depth = 0usize;
+        loop {
+            match self.peek() {
+                Tok::Eof => return,
+                Tok::Punct(b'(' | b'[' | b'{') => depth += 1,
+                Tok::Punct(b')' | b']') => depth = depth.saturating_sub(1),
+                Tok::Punct(b'}') if depth == 0 => return,
+                Tok::Punct(b'}') => depth -= 1,
+                Tok::Newline | Tok::Punct(b';') if depth == 0 => {
+                    self.separator_consumed();
+                    return;
+                }
+                _ => {}
+            }
+            self.bump();
         }
     }
 
@@ -101,5 +140,49 @@ impl<'a> Parser<'a> {
             then,
             otherwise,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ast::{Expr, Stmt};
+    use crate::lexer::lex;
+    use crate::parser::{ParseError, Parser};
+
+    #[test]
+    fn a_block_over_lines_is_one_statement() {
+        let toks = lex(b"{\n a=1\n\n b\n}\n");
+        let Ok(Stmt::Block(stmts)) = Parser::new(&toks).statement() else {
+            panic!("not a block");
+        };
+        assert_eq!(stmts.len(), 2);
+        assert!(matches!(stmts[0], Stmt::Expr(Expr::Assign { .. })));
+    }
+
+    #[test]
+    fn a_name_assignment_after_a_brace_is_a_constructor_not_a_block() {
+        let toks = lex(b"{ a=1; }\n");
+        assert!(!matches!(
+            Parser::new(&toks).statement(),
+            Ok(Stmt::Block(_))
+        ));
+    }
+
+    #[test]
+    fn a_keyword_after_a_brace_starts_a_block() {
+        let toks = lex(b"{ if (0) x=1; }\n");
+        let Ok(Stmt::Block(stmts)) = Parser::new(&toks).statement() else {
+            panic!("not a block");
+        };
+        assert!(matches!(stmts[0], Stmt::If { .. }));
+    }
+
+    #[test]
+    fn a_syntax_error_inside_a_block_is_an_error_for_the_whole_block() {
+        let toks = lex(b"{\n a=1\n b=\n c=1\n}\n");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Err(ParseError::Syntax { .. })
+        ));
     }
 }
