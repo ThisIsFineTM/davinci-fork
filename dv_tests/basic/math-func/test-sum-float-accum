@@ -1,0 +1,9 @@
+#
+# test sum() of doubles: each element is taken as a float, so the sum of 60 doubles
+# (0.1 + 0.3k) is 537 with an error of about 2.1e-5, not exactly 537
+#
+d = sum(create(3,4,5,format=double,start=0.1,step=0.3)) - 537
+if (d*1e6 < 20.9) exit(1);
+if (d*1e6 > 21.1) exit(1);
+
+exit(0);

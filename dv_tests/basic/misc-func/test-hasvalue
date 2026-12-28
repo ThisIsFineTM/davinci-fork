@@ -1,0 +1,14 @@
+#
+# test HasValue(): 1 when the argument has a value, 0 when it is an unset name,
+# no argument, two arguments, or a keyword
+#
+if (HasValue(1) != 1) exit(1);
+if (HasValue("a") != 1) exit(1);
+if (HasValue(1//2) != 1) exit(1);
+if (hasvalue(1) != 1) exit(1);
+if (HasValue(zz) != 0) exit(1);
+if (HasValue() != 0) exit(1);
+if (HasValue(1,2) != 0) exit(1);
+if (HasValue(obj=3) != 0) exit(1);
+
+exit(0);
