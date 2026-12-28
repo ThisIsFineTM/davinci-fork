@@ -9,7 +9,7 @@ use super::real::{real_var, round_to};
 use super::{Eval, Interp, Value, int_scalar, int_var, numeric_scalar};
 use crate::ast::{BinOp, Expr};
 
-impl Interp {
+impl Interp<'_> {
     /// Unary minus, C `ID_UMINUS`: `pp_math(NULL, ID_SUB, p1)`. The left operand is the byte zero,
     /// so the result is `0 - operand` in the promoted format. A byte result saturates at 0, as C's
     /// `-` does, so `-(1==1)` is 0. A failed operand has reported itself already, so the negation
@@ -91,7 +91,7 @@ impl Interp {
     /// wraps through `int_var`, and long wraps here.
     fn divide(&mut self, format: Format, x: i64, y: i64) -> Value {
         if y == 0 {
-            self.messages.push("Division by zero, 1 times".to_string());
+            self.message("Division by zero, 1 times");
             return Value::Set(int_var(format, 0));
         }
         Value::Set(arithmetic(format, x.wrapping_div(y)))
@@ -117,7 +117,7 @@ impl Interp {
             BinOp::Div => {
                 // C: a zero divisor stores 0 and counts one division by zero, as for integers.
                 if y == 0.0 {
-                    self.messages.push("Division by zero, 1 times".to_string());
+                    self.message("Division by zero, 1 times");
                     stored(0.0)
                 } else {
                     stored(x / y)

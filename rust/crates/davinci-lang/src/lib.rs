@@ -39,24 +39,26 @@ fn with_final_newline(source: &[u8]) -> Cow<'_, [u8]> {
     }
 }
 
-/// Runs a script. Values and parse errors go to `out`; error messages go to `err`.
-/// Returns the exit status: 0, or the argument of the first `exit(n)` that runs.
+/// Runs a script. Values and parse errors go to `out`; error messages go to `err`, each as it
+/// occurs. Returns the exit status: 0, or the argument of the first `exit(n)` that runs. A failed
+/// write to either stream ends the run with that error.
 pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Result<i32> {
     let source = with_final_newline(source);
     let toks = lex(&source);
     let mut parser = Parser::new(&toks);
-    let mut interp = Interp::new();
+    let mut interp = Interp::streaming(err);
     loop {
         match parser.statement() {
             Ok(stmt) => {
                 let result = interp.stmt(&stmt);
-                write_messages(&mut interp, err)?;
+                interp.check_io()?;
                 match result {
                     Ok(Some(value)) => match print::format_value(&value) {
                         Some(bytes) => out.write_all(&bytes)?,
                         None => {
                             interp.refused = true;
-                            writeln!(err, "not ported: printing arrays")?;
+                            interp.message("not ported: printing arrays");
+                            interp.check_io()?;
                         }
                     },
                     Ok(None) => {}
@@ -80,7 +82,8 @@ pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Resul
             }
             Err(ParseError::NotPorted(what)) => {
                 interp.refused = true;
-                writeln!(err, "not ported: {what}")?;
+                interp.message(format!("not ported: {what}"));
+                interp.check_io()?;
                 parser.recover(true);
             }
         }
@@ -94,13 +97,6 @@ fn finish(interp: &Interp, status: i32) -> i32 {
     } else {
         status
     }
-}
-
-fn write_messages(interp: &mut Interp, err: &mut dyn Write) -> io::Result<()> {
-    for message in interp.messages.drain(..) {
-        writeln!(err, "{message}")?;
-    }
-    Ok(())
 }
 
 /// Kani proofs of the shipped code. Run with `cargo kani -p davinci-lang`.
@@ -137,7 +133,57 @@ mod verification {
 
 #[cfg(test)]
 mod tests {
-    use super::with_final_newline;
+    use std::io::{self, Write};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::{run, with_final_newline};
+
+    /// Sends each write down a channel. Its second write fails, so a run that keeps going after a
+    /// failed write stops there.
+    struct Lines {
+        sent: mpsc::Sender<String>,
+        writes: usize,
+    }
+
+    impl Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            if self.writes > 1 {
+                return Err(io::Error::other("stderr is closed"));
+            }
+            let _ = self.sent.send(String::from_utf8_lossy(buf).into_owned());
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Every pass of this loop fails, and the loop never ends. C prints each message as it occurs,
+    /// so the first one reaches stderr while the loop still runs. Messages held until the statement
+    /// ends never arrive here, and the receive times out. The run is on its own thread so that the
+    /// timeout can fail the test.
+    #[test]
+    fn a_loop_writes_each_message_as_it_occurs() {
+        let (sent, first) = mpsc::channel();
+        let (done, outcome) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut err = Lines { sent, writes: 0 };
+            let mut out = Vec::new();
+            let result = run(b"i=0\nwhile(i<1) zz+1\n", &mut out, &mut err);
+            let _ = done.send(result.is_err());
+        });
+        let message = first
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a message is written while the loop runs");
+        assert_eq!(message, "error: Variable not found: zz\n");
+        let stopped_on_write_error = outcome
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the run ends after the failed write");
+        assert!(stopped_on_write_error);
+    }
 
     /// The same property as the Kani proof, checked on every input of up to 3 bytes drawn from
     /// NUL, `a`, CR and LF. This runs when Kani is not available.
