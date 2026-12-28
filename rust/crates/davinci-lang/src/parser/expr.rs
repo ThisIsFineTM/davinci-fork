@@ -3,8 +3,15 @@
 //! To port from: `c/parser.y` (`expr`, `concat`, `unary_expr`, the operator precedence table).
 
 use super::{ParseError, Parser, Result};
-use crate::ast::{BinOp, Expr};
+use crate::ast::{BinOp, Expr, Subscript};
 use crate::lexer::Tok;
+
+/// The left side of `=`, once it is known to be assignable.
+enum Target {
+    Name(String),
+    Index(String, Vec<Subscript>),
+    Where(String, Box<Expr>),
+}
 
 impl<'a> Parser<'a> {
     /// `expr: concat | assignment_expr`. Only a plain name may be assigned to.
@@ -16,12 +23,24 @@ impl<'a> Parser<'a> {
         let lhs = self.concat()?;
         match self.peek() {
             Tok::Punct(b'=') => {
-                let Expr::Name(name) = lhs else {
-                    return Err(self.assigned_to_non_name(&lhs));
+                // The target is checked before the `=` is consumed, so a bad target is reported at the `=`.
+                let target = match lhs {
+                    Expr::Name(name) => Target::Name(name),
+                    Expr::Index { base, ranges } => Target::Index(self.index_base(*base)?, ranges),
+                    Expr::WhereIndex { base, cond } => Target::Where(self.index_base(*base)?, cond),
+                    _ => return Err(self.syntax()),
                 };
                 self.bump();
                 let value = Box::new(self.expr()?);
-                Ok(Expr::Assign { name, value })
+                Ok(match target {
+                    Target::Name(name) => Expr::Assign { name, value },
+                    Target::Index(name, ranges) => Expr::AssignIndex {
+                        name,
+                        ranges,
+                        value,
+                    },
+                    Target::Where(name, cond) => Expr::AssignWhere { name, cond, value },
+                })
             }
             Tok::Op(op @ ("+=" | "-=" | "*=" | "/=" | "++" | "--")) => {
                 let op = *op;
@@ -52,12 +71,23 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The error for an assignment whose target is not a plain name. An index is valid C (`x[1] = 5`)
-    /// but its assignment is not ported; anything else is a syntax error.
+    /// The error for a compound assignment whose target is not a plain name. An index is valid C
+    /// (`x[1] += 5`) but its compound assignment is not ported; anything else is a syntax error.
     fn assigned_to_non_name(&self, target: &Expr) -> ParseError {
         match target {
-            Expr::Index { .. } => ParseError::NotPorted("assignment to an index".into()),
+            Expr::Index { .. } | Expr::WhereIndex { .. } => {
+                ParseError::NotPorted("assignment to an index".into())
+            }
             _ => self.syntax(),
+        }
+    }
+
+    /// The name that an index is taken from. An index of an index (`x[1][2] = 5`) is refused: C
+    /// assigns to a copy there and leaves the variable as it was.
+    fn index_base(&self, base: Expr) -> Result<String> {
+        match base {
+            Expr::Name(name) => Ok(name),
+            _ => Err(ParseError::NotPorted("assignment to an index".into())),
         }
     }
 

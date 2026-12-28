@@ -153,6 +153,15 @@ impl<'w> Interp<'w> {
             Expr::Concat { lhs, rhs } => return self.concat(lhs, rhs),
             Expr::Call { name, args } => return self.call(name, args),
             Expr::Index { base, ranges } => return self.index(base, ranges),
+            Expr::AssignIndex {
+                name,
+                ranges,
+                value,
+            } => return self.assign_index(name, ranges, value),
+            Expr::AssignWhere { name, cond, value } => return self.assign_where(name, cond, value),
+            Expr::WhereIndex { .. } => {
+                return Ok(self.not_ported("assignment to an index"));
+            }
         })
     }
 

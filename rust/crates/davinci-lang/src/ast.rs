@@ -84,6 +84,22 @@ pub enum Expr {
         base: Box<Expr>,
         ranges: Vec<Subscript>,
     },
+    /// `name[ranges] = value` (C `ID_SET` of `ID_ARRAY`). The base is a plain name: an index of an
+    /// index is refused by the parser.
+    AssignIndex {
+        name: String,
+        ranges: Vec<Subscript>,
+        value: Box<Expr>,
+    },
+    /// `name[where(cond)] = value` (C `ID_SET` of `ID_WHERE`). The base is a plain name.
+    AssignWhere {
+        name: String,
+        cond: Box<Expr>,
+        value: Box<Expr>,
+    },
+    /// `base[where cond]` as the left side of `=`, before the parser has seen the `=` (C `ID_WHERE`).
+    /// The parser turns it into [`Expr::AssignWhere`] and never leaves one anywhere else.
+    WhereIndex { base: Box<Expr>, cond: Box<Expr> },
 }
 
 /// One axis of an index, between commas (C `range2`).
