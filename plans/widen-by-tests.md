@@ -604,9 +604,14 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
 
 #### B7 — `create`, `clone`, `random`
 
-- [ ] Depends: W10, W20, W21. Files: `davinci-funcs/src/generate.rs`. `random` ports glibc `drand48`.
-- [ ] Acceptance: `basic/math-func/test-sum`, `basic/math-func/test-avg`, `pca/test-corr`, `pca/test-covar`, `basic/array/math-op/test-add` (with W10 and W20).
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W10, W20, W21 (merged #65, #66, #67). Files: `davinci-funcs/src/generate.rs`; dispatch and argument kinds in `davinci-lang/src/eval/call.rs`; `Interp.rng` in `eval/mod.rs`; sizes as C ints in `davinci-lang/src/print.rs`. `random` ports glibc `random_r`, `drand48`, `mrand48` and `g_random`.
+- [x] Pin: `dv_tests/basic/generate/test-generate-builtins` (aef7652 RED; d7522d3 trims it). RED: C rc 0, Rust rc 125 `not ported: function create`. GREEN: `davinci-diff` `no differences` (stdout and stderr), C rc 0, Rust rc 0. The pin seeds every random stream, since C seeds unseeded streams from the clock.
+- [ ] Acceptance moved out of B7: `basic/math-func/test-sum`, `test-avg` need `sum` (B6). `pca/test-corr`, `pca/test-covar` need `source` (B2) and the pca kernels (B9). `basic/array/math-op/test-add` needs W10 and W20 and then gets past `create`. None is reached by this unit alone.
+- [x] Unit / Live: fmt and clippy `-D warnings` clean; `cargo test -p davinci-funcs -p davinci-lang` passes (27 and 102). `davinci-diff` on the pin: `no differences`.
+- Not in B7: printing a string clone of two or more lines (a Text Buffer). Rust refuses with `not ported: printing arrays`, so the pin drops those statements. One-line string clones (`clone("ab",3)`, `clone("abc",1,1)`) are pinned.
+- Matched C where its behavior is odd: `create(-1,0,0)` prints `-1x0x0` (size as C int); `clone("abc",-1,1)` gives `"(null)"`; create and clone errors end with the newline C prints, so a blank line follows.
+- [ ] Found, not fixed (C bug, for main): `clone("abc",-1,2);` segfaults in C (rc 139). Rust refuses it with `not ported: clone of text with a negative count`. Reproducer: a script holding the single line `clone("abc",-1,2);`, run by the C binary (rc 139).
+- [ ] Proofs queued, not run: `Rng::srandom`, `next_word`, `srand48`, `next48`, `drand48`, `mrand48`, `g_random`, `create`, `clone` (`replicate_array`), `replicate_text`, `random`, `first_int`, `first_double`.
 
 #### IO0 — load and write dispatch, format detection
 
