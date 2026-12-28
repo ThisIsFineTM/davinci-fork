@@ -200,3 +200,328 @@ mod tests {
         assert_eq!(i.messages, ["error: Variable not found: y"]);
     }
 }
+
+/// Kani proofs of the operator code. Run with `cargo kani -p davinci-lang`.
+#[cfg(kani)]
+mod kani_proofs {
+    use davinci_core::{Format, Var};
+
+    use super::arithmetic;
+    use crate::ast::{BinOp, Expr};
+    use crate::eval::{Interp, Value, int_scalar, int_var};
+
+    /// The integer formats a binary operation can see, with the range each one holds.
+    const FORMATS: [Format; 4] = [Format::Byte, Format::Short, Format::Int, Format::Long];
+
+    fn range(format: Format) -> (i64, i64) {
+        match format {
+            Format::Byte => (0, 255),
+            Format::Short => (i16::MIN.into(), i16::MAX.into()),
+            Format::Int => (i32::MIN.into(), i32::MAX.into()),
+            _ => (i64::MIN, i64::MAX),
+        }
+    }
+
+    /// A symbolic value of `format`, inside the range that format holds.
+    fn any_in(format: Format) -> i64 {
+        let (lo, hi) = range(format);
+        let v: i64 = kani::any();
+        kani::assume(v >= lo && v <= hi);
+        v
+    }
+
+    fn any_format() -> Format {
+        FORMATS[usize::from(kani::any::<u8>() % 4)]
+    }
+
+    /// `(format, value)` of an integer scalar.
+    fn scalar(var: &Var) -> (Format, i64) {
+        match int_scalar(var) {
+            Some(scalar) => scalar,
+            None => panic!("not an integer scalar"),
+        }
+    }
+
+    /// The format a binary integer operation yields: the operand with the larger C format code.
+    /// Byte is 1, Short 2, Int 3 and Long 7, so Long beats Int beats Short beats Byte.
+    fn result_format(a: Format, b: Format) -> Format {
+        let has = |f: Format| a == f || b == f;
+        if has(Format::Long) {
+            Format::Long
+        } else if has(Format::Int) {
+            Format::Int
+        } else if has(Format::Short) {
+            Format::Short
+        } else {
+            Format::Byte
+        }
+    }
+
+    /// Byte results clamp to 0..=255, as C's `saturate_byte` does.
+    #[kani::proof]
+    fn arithmetic_clamps_byte_results() {
+        let v: i64 = kani::any();
+        assert!(scalar(&arithmetic(Format::Byte, v)) == (Format::Byte, v.clamp(0, 255)));
+    }
+
+    /// Short results clamp to the short range, as C's `saturate_short` does.
+    #[kani::proof]
+    fn arithmetic_clamps_short_results() {
+        let v: i64 = kani::any();
+        let (lo, hi) = range(Format::Short);
+        assert!(scalar(&arithmetic(Format::Short, v)) == (Format::Short, v.clamp(lo, hi)));
+    }
+
+    /// Int results wrap to 32 bits: the store truncates, as C's does.
+    #[kani::proof]
+    fn arithmetic_wraps_int_results() {
+        let v: i64 = kani::any();
+        assert!(scalar(&arithmetic(Format::Int, v)) == (Format::Int, i64::from(v as i32)));
+    }
+
+    /// Long results are stored as they are.
+    #[kani::proof]
+    fn arithmetic_keeps_long_results() {
+        let v: i64 = kani::any();
+        assert!(scalar(&arithmetic(Format::Long, v)) == (Format::Long, v));
+    }
+
+    /// Relational and logical operators on two integers: the result is a byte, 0 or 1, that
+    /// says whether the relation holds. Operands are `long` and byte, so both ends of the range
+    /// are reached.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn integer_relations_yield_a_byte_truth_value() {
+        let x: i64 = kani::any();
+        let y: i64 = any_in(Format::Byte);
+        let op = match kani::any::<u8>() % 8 {
+            0 => BinOp::Or,
+            1 => BinOp::And,
+            2 => BinOp::Eq,
+            3 => BinOp::Ne,
+            4 => BinOp::Lt,
+            5 => BinOp::Gt,
+            6 => BinOp::Le,
+            _ => BinOp::Ge,
+        };
+        let mut interp = Interp::new();
+        let got = interp.apply(op, &int_var(Format::Long, x), &int_var(Format::Byte, y));
+        let Value::Set(var) = got else {
+            panic!("a relation yields a value");
+        };
+        let truth = match op {
+            BinOp::Or => x != 0 || y != 0,
+            BinOp::And => x != 0 && y != 0,
+            BinOp::Eq => x == y,
+            BinOp::Ne => x != y,
+            BinOp::Lt => x < y,
+            BinOp::Gt => x > y,
+            BinOp::Le => x <= y,
+            _ => x >= y,
+        };
+        assert!(scalar(&var) == (Format::Byte, i64::from(truth)));
+        assert!(interp.messages.is_empty());
+    }
+
+    /// `+` on two integers, for one pair of operand formats: the result takes the larger format
+    /// and is stored as `arithmetic` stores it.
+    fn add_case(fa: Format, fb: Format, x: i64, y: i64) {
+        let mut interp = Interp::new();
+        let got = interp.apply(BinOp::Add, &int_var(fa, x), &int_var(fb, y));
+        let Value::Set(var) = got else {
+            panic!("an addition yields a value");
+        };
+        let format = result_format(fa, fb);
+        assert!(scalar(&var) == scalar(&arithmetic(format, x.wrapping_add(y))));
+        assert!(scalar(&var).0 == format);
+    }
+
+    /// `-` on two integers, for one pair of operand formats.
+    fn sub_case(fa: Format, fb: Format, x: i64, y: i64) {
+        let mut interp = Interp::new();
+        let got = interp.apply(BinOp::Sub, &int_var(fa, x), &int_var(fb, y));
+        let Value::Set(var) = got else {
+            panic!("a subtraction yields a value");
+        };
+        let format = result_format(fa, fb);
+        assert!(scalar(&var) == scalar(&arithmetic(format, x.wrapping_sub(y))));
+        assert!(scalar(&var).0 == format);
+    }
+
+    /// One proof per operand-format pair keeps each search small. Same-format pairs cover every
+    /// format; mixed pairs cover the promotion rule.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_byte_byte() {
+        add_case(
+            Format::Byte,
+            Format::Byte,
+            any_in(Format::Byte),
+            any_in(Format::Byte),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_short_short() {
+        add_case(
+            Format::Short,
+            Format::Short,
+            any_in(Format::Short),
+            any_in(Format::Short),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_int_int() {
+        add_case(
+            Format::Int,
+            Format::Int,
+            any_in(Format::Int),
+            any_in(Format::Int),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_long_long() {
+        add_case(
+            Format::Long,
+            Format::Long,
+            any_in(Format::Long),
+            any_in(Format::Long),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_byte_int_takes_int() {
+        add_case(
+            Format::Byte,
+            Format::Int,
+            any_in(Format::Byte),
+            any_in(Format::Int),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn add_short_long_takes_long() {
+        add_case(
+            Format::Short,
+            Format::Long,
+            any_in(Format::Short),
+            any_in(Format::Long),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_byte_byte() {
+        sub_case(
+            Format::Byte,
+            Format::Byte,
+            any_in(Format::Byte),
+            any_in(Format::Byte),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_short_short() {
+        sub_case(
+            Format::Short,
+            Format::Short,
+            any_in(Format::Short),
+            any_in(Format::Short),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_int_int() {
+        sub_case(
+            Format::Int,
+            Format::Int,
+            any_in(Format::Int),
+            any_in(Format::Int),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_long_long() {
+        sub_case(
+            Format::Long,
+            Format::Long,
+            any_in(Format::Long),
+            any_in(Format::Long),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_byte_int_takes_int() {
+        sub_case(
+            Format::Byte,
+            Format::Int,
+            any_in(Format::Byte),
+            any_in(Format::Int),
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn sub_short_long_takes_long() {
+        sub_case(
+            Format::Short,
+            Format::Long,
+            any_in(Format::Short),
+            any_in(Format::Long),
+        );
+    }
+
+    /// Strings concatenate with `+`, and compare in byte order, for strings of up to 2 bytes.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn string_concatenation_and_comparison() {
+        let la: usize = kani::any();
+        let lb: usize = kani::any();
+        kani::assume(la <= 2 && lb <= 2);
+        let a: [u8; 2] = kani::any();
+        let b: [u8; 2] = kani::any();
+        let mut interp = Interp::new();
+        let a_var = Var::Str(a[..la].to_vec());
+        let b_var = Var::Str(b[..lb].to_vec());
+
+        let Value::Set(Var::Str(cat)) = interp.apply(BinOp::Add, &a_var, &b_var) else {
+            panic!("concatenation yields a string");
+        };
+        assert!(cat.len() == la + lb);
+        assert!(cat[..la] == a[..la]);
+        assert!(cat[la..] == b[..lb]);
+
+        // Byte order: the first differing byte decides; a prefix is smaller.
+        let mut lt = la < lb;
+        let mut decided = false;
+        for i in 0..2 {
+            if !decided && i < la && i < lb && a[i] != b[i] {
+                lt = a[i] < b[i];
+                decided = true;
+            }
+        }
+        let got = interp.apply(BinOp::Lt, &a_var, &b_var);
+        assert!(got == Value::Set(int_var(Format::Int, i64::from(lt))));
+    }
+
+    /// Boolean operators on strings are refused with C's message.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn string_boolean_logic_is_refused() {
+        let mut interp = Interp::new();
+        let got = interp.apply(BinOp::And, &Var::Str(vec![b'a']), &Var::Str(vec![b'b']));
+        assert!(got == Value::Failed);
+        assert!(interp.messages.len() == 1);
+    }
+}

@@ -30,7 +30,8 @@ No data file in this repo, LFS files included, was found with 5-byte floats.
 |----------|-------|
 | `write_isis` writes double suffix planes as 8-byte items under `SUFFIX_BYTES = 4` | Reject, narrow to float, or support 8 bytes? |
 | `write_isis_planes` (`c/dvio_isis.c`) has no BIL branch | Suffix round trips in BIL gave no result |
-| A user function with its statements on the `define` line: `define f(x){ y=3; z=4; return(y+z); }` gives `Variable not found` and a parse error. **Fixed in entry 9** (`main` [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28), `davinci-rs` [#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29)). Still open there: a block inside a statement on one line, `if (x) { y=3; }` (same in a body and at top level). | See entry 9. |
+| A PGM/PPM file whose plain-text header comment runs to end of file hangs C: `P2\n2 1\n255\n# unterminated` never returns (`get_int` in `c/iomedley/io_pnm.c` loops on EOF). The Rust reader (`pnm.rs`, IO4) ends the comment at EOF and reads the pixels as missing, so both are 255. | Is 255, 255 the fix? A C fix needs a test that fails by timing out. Same loop in `getbit`. |
+| A user function with its statements on the `define` line: `define f(x){ y=3; z=4; return(y+z); }` gives `Variable not found` and a parse error. **Fixed in entry 9** (`main` [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28), `davinci-rs` [#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29)). The block inside a statement on one line, `if (x) { y=3; }`, is ruled: match C (see "Ambiguous behaviors", A). | See entry 9. |
 
 ## C parser bugs (fixed entries are marked)
 
@@ -204,10 +205,10 @@ printf("%d\n", a)
 - Fixed in [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28) (`main`), [#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29) (`davinci-rs`). Tests:
   `basic/test-ufunc/test-define-line-body`, `test-define-line-body-no-separator`, `test-define-line-body-two-lines`,
   `test-define-line-body-space-before-brace`.
-- Still open: a block inside a statement on one line, `if (x) { y=3; }`, fails at top level and in a body. Over
-  lines (`if (x) {` / `y=3;` / `}`) it works. The `{` at the start of a statement is read as a constructor. Fixing it
-  changes the grammar, and needs an owner ruling.
-- `{}` is not split, so the body still reads as a constructor, as `x={}` does. Not ruled on.
+- A block inside a statement on one line, `if (x) { y=3; }`, fails at top level and in a body. Over lines
+  (`if (x) {` / `y=3;` / `}`) it works. Ruled 2026-12-27: match C, so the one-line form stays a parse error. See
+  "Ambiguous behaviors", A.
+- `{}` is not split. Ruled 2026-12-27: match C. See "Ambiguous behaviors", B.
 
 Where C fails, or gives a result that differs from run to run, the port has no C output to match. It refuses
 the input (exit 125, "not ported") or computes the value, as entries 6 to 8 and the questions below say.
@@ -229,6 +230,61 @@ define s1(x){
   whole token. `c/lexer.c` is regenerated from `c/lexer.l` with flex 2.6.4.
 - Fixed in [#30](https://github.com/ThisIsFineTM/davinci-fork/pull/30) (`main`), [#31](https://github.com/ThisIsFineTM/davinci-fork/pull/31) (`davinci-rs`). Tests:
   `basic/test-ufunc/test-define-body-string-brace`, `test-define-body-comment-brace`.
+
+## Ambiguous behaviors (ruled: match C)
+
+Owner ruling, 2026-12-27: where C's behavior is ambiguous, Rust matches C, and the ambiguity is written down here.
+C is not changed for these. Each script was run as `davinci -q -f script`, on the C oracle built from
+`origin/davinci-rs` (`89c6dc7`) with `c/build.sh`, and on the Rust `davinci` built from the same commit.
+"Refused" means Rust exits 125 with `not ported: ...`, so Rust gives no answer to match yet.
+
+### A. A block on one line: `if (x) { y=3; }`
+
+Each script ends with `y`, which shows whether `y` was set.
+
+| Script | C (observed) | Rust (observed) |
+|--------|--------------|-----------------|
+| `if (1) { y=3; }` | Parse error, printed twice. `Unable to find variable: y`. Exit 0. | Same. Matches. |
+| `if (1) { y=3 }` (no `;`) | No parse error. Prints `struct, 1 elements` and `y: 3`. `y` stays unset. Exit 0. | Refused: `not ported: struct constructor`. |
+| `if (1) {` / ` y=3; }` (split after `{`) | Runs. Prints `3`. Exit 0. | Refused: `not ported: compound statement`. |
+| `if (1) { y=3; } else { y=4; }` | Parse error, printed three times. Exit 0. | Same. Matches. |
+| `for (i=0;i<1;i++) { y=3; }` | Parse error, printed twice. | Refused: `not ported: for statement`. |
+| In a body, one line: `define g(x){ if (x) { y=3; } return(y) }` | Parse errors on the body's line, then the call returns a 4x3x2 float array, not 3. | Refused: `not ported: define statement`. |
+| In a body, split after `{`: `if (x) {` / ` y=3; }` | Runs. Prints `3`. | Refused: `not ported: define statement`. |
+
+Why it is ambiguous: `{ y=3` on one line starts a struct constructor `'{' args '}'` (`c/parser.y`), which then fails at
+the `;`. A `{` that ends its line is read as a compound statement instead. Which reading wins depends on the line
+break. The cause is not traced further. Ruled: C's result stands.
+Rust matches the two parse-error rows. The other rows are refused, so Rust does not print C's result for them yet.
+
+### B. The empty `{}`
+
+| Script | C (observed) | Rust (observed) |
+|--------|--------------|-----------------|
+| `{}` / `q=2` / `q` | Prints `struct, 0 elements`, then `2` and `2`. Exit 0. | Refused: `not ported: struct constructor`. The later lines still run. Exit 125. |
+| `x={}` / `x` | Prints `struct, 0 elements` twice. | Refused: `not ported: struct constructor`. |
+| `if (1) {}` | Prints `struct, 0 elements`. | Refused: `not ported: struct constructor`. |
+| `if (1) {` / `}` | Prints nothing: an empty compound statement. | Refused: `not ported: compound statement`. |
+| `define e(x){}`, or `define e(x){` / `}`, or `define e(x){ }`, then `a=e(x=1)` / `a` | Loads `e`. Prints two 4x3x2 float arrays (from `a=e(x=1)` and from `a`), not a struct and not 0. Five runs of `define e(x){}` and of the split layout gave the same stdout. | Refused: `not ported: define statement`. |
+
+Why it is ambiguous: `{}` can be an empty struct constructor (C reads `{}` on one line as one, as `x={}` shows) or an
+empty compound statement (C reads `{` then a line break then `}` that way). An empty function body is neither: it
+returns an array. Where that array comes from is not traced. Ruled: C's result stands. Rust refuses every form.
+
+### C. `-f` on a missing file
+
+| Script | C (observed) | Rust (observed) |
+|--------|--------------|-----------------|
+| `davinci -q -f missing.dv` | stdout empty. stderr `error: Could not source file: missing.dv`. Exit 0. Standard input is not read. | Same. |
+| `davinci -f missing.dv` (no `-q`) | Same as above. | Same as above. |
+
+Why it is ambiguous: C reports the error on stderr but exits 0, so a caller that checks the status cannot see the
+failure. Ruled: match C. Not ported: C's `DV_SCRIPT_FILES` search for the name, and running several `-f` files (Rust
+takes the last one).
+
+Pinned in `rust/crates/davinci/tests/cli.rs`: row 1 of A (`a_block_on_one_line_at_top_level_is_a_parse_error`) and C
+(`a_missing_script_file_is_reported_and_exits_zero`). Rows A 2 to 7 and all of B are not pinned: Rust does not match C
+there.
 
 ## C parser questions (not decided)
 

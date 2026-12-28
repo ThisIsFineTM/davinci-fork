@@ -111,6 +111,9 @@ names the next blocker and stays open.
 | R13 | Are GUI and display code in scope (`ff_display.c`, xplot, `pause`)? | B10, parent open question |
 | R14 | Near-zero FFT bins: compare 12 digits per element or relative to the largest value? Drop the unused DCT/DST in `fft2f.c`? | Numerics (not in this plan's first phase) |
 | R15 | The C parser bugs (divergences entries 1 to 8) are documented, not fixed. Fix them in `c/` (each C PR below, then the dependent PR implements the fixed behavior), or reproduce them in Rust (no C PR; the dependent PR matches today's C output)? **Ruled 2026-12-27: fix them in `c/`**, one PR to `main` per bug, then cherry-pick to `davinci-rs`. Per-PR effects: [C bugs](#c-bugs-and-divergences-that-block-a-pr). | none (resolved); C1 to C8 keep their order dependencies |
+| R16 | A block on one line, `if (x) { y=3; }`: what does it mean? **Ruled 2026-12-27: match C**, a parse error at top level and in a body. See [divergences.md](../docs/porting/divergences.md), "Ambiguous behaviors", A. | none (resolved); the refused forms (struct, compound, define) wait for their port units |
+| R17 | What does an empty `{}` mean: a struct, a block, or a value? **Ruled 2026-12-27: match C.** See [divergences.md](../docs/porting/divergences.md), "Ambiguous behaviors", B. | none (resolved); Rust refuses every form for now |
+| R18 | `davinci -q -f missing.dv`: exit status and message. **Ruled 2026-12-27: match C** (exit 0, `error: Could not source file`). Rust matches. See divergences, "Ambiguous behaviors", C. | none (resolved) |
 
 Settled by existing tests, so no ruling is needed unless the owner says otherwise: Q1 (names read late,
 `basic/math-op/test-late-name-read` expects `b==0`) and Q2 (unset name in `if` takes the then-branch,
@@ -138,7 +141,7 @@ C4 after C3). C9 is a probe, not a C fix. The table below shows what each depend
 | C10 | Entry 9: a function body on the define line fails. Fixed on `main` ([#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28)) and here ([#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29)) | none | User functions are not ported in Rust, so no Rust change |
 | C11 | Entry 10: a `}` in a string or comment ends a function body early. Fixed on `main` ([#30](https://github.com/ThisIsFineTM/davinci-fork/pull/30)) and here ([#31](https://github.com/ThisIsFineTM/davinci-fork/pull/31)) | none | User functions are not ported in Rust, so no Rust change |
 
-Open rulings in the same file that block a PR: R8 (Q3 to Q5). R1, R12 and R15 were ruled 2026-12-27 (above). Q1 and Q2 are settled by the tests (above).
+Open rulings in the same file that block a PR: R8 (Q3 to Q5). R1, R12, R15, R16, R17 and R18 were ruled 2026-12-27 (above). Q1 and Q2 are settled by the tests (above).
 
 Effect of the R15 ruling (fix in C) on the dependent PRs:
 
@@ -304,7 +307,8 @@ PRs: [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28) (`main`), [#29]
 - [x] `define f(x){ y=3; z=4; return(y+z); }` runs as the same body over lines. Tests:
   `basic/test-ufunc/test-define-line-body`, `-no-separator`, `-two-lines`, `-space-before-brace`. The four scripts fail
   on `origin/main` before the fix. Files (C): `c/ufunc.c`.
-- [ ] Still open: a block inside a statement on one line, `if (x) { y=3; }`. Needs an owner ruling (grammar).
+- [x] Ruled 2026-12-27: match C. A block on one line, `if (x) { y=3; }`, is a parse error, as C gives. See
+  [divergences.md](../docs/porting/divergences.md), "Ambiguous behaviors", A (R16).
 
 #### C11 — a `}` in a string or comment ends a function body (entry 10)
 
