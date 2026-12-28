@@ -541,9 +541,11 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W21 — printing arrays
 
-- [ ] Depends: W20. Files: `print.rs`, `lib.rs`. Change: C's array summary line (for example `100x1x1 array of int, bsq format [400 bytes]`).
-- [ ] Acceptance: `basic/array/test64-access` (after W18).
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W20. Files: `rust/crates/davinci-lang/src/print.rs` (`lib.rs` unchanged). Change: C `pp_print_var` and `dump_var`: the summary line (`2x1x1 array of int, bsq format [8 bytes]`, byte count with commas), then the values when there are at most 100 elements; a newline per line, a blank line after each band.
+- [x] Pin: `basic/array/test-print-arrays` (new; RED: C rc 0, Rust rc 125 `not ported: printing arrays`; GREEN: `davinci-diff` `no differences`, rc 0). It covers the 2-element int, float and double arrays a script can build before B7, since `//` joins only two numbers and `create` is not ported.
+- [ ] Acceptance: `basic/array/test64-access` (after W18 and B7). Not reached.
+- [x] Unit / Live / Perf: the common boxes. Unit: `davinci-lang` 91 passed (new: summary and values, byte/short/long, every organization, zero-size shapes, 100-element limit, comma grouping, inf, single element); `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (workspace) clean. Live: `basic/` `test-*` sweep (129 scripts), base `origin/davinci-rs` against head: the only change is `test-print-arrays` (`differs` to `no differences`); no script regressed. Perf: not measured (printing runs once per statement; no hot path).
+- Proofs queued (not written here): `format_value`, `format_array`, `dump_values`, `grouped` in `print.rs`. The Kani harness `multi_element_arrays_are_not_printed` was removed, since its premise (multi-element arrays are refused) no longer holds.
 
 #### W22 — parse-error text and caret
 
