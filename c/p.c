@@ -251,7 +251,7 @@ evaluate(Var * n)
             /**
              ** special case for FOR loops.
              **/
-            if (V_TYPE(right) == ID_FOR) {
+            if (right && V_TYPE(right) == ID_FOR) {
                 evaluate(V_NODE(right)->right);
             }
             if (!scope->returned) {
