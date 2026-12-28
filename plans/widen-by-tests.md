@@ -393,8 +393,10 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 #### W7 — real literals
 
 - [ ] Depends: W6. Files: `lexer.rs`, `eval/mod.rs`. A double constructor in `davinci-core/src/var.rs` is orchestrator-owned: ask before touching it.
-- [ ] Change: a real literal becomes a double value, as C's `real1` and `real2` rules.
-- [ ] Acceptance: `basic/math-func/test-trig`.
+- [x] Change: a real literal is a float, or a double when it does not fit a float, as C `make_sym` (`c/globals.c:61`).
+- [ ] Left over: `if` and `exit` on a real value still refuse (C: `if (1.5)` is true, `exit(1.5)` exits 1).
+- [ ] Acceptance: `basic/math-func/test-trig`. Blocked by unported builtins (`sin`, `cos`, `tan` and the rest).
+- PR: [#43](https://github.com/ThisIsFineTM/davinci-fork/pull/43) (branch `port-w7-real`).
 - [ ] Unit / Live / Perf: the common boxes.
 
 #### W8 — concatenation `//` (probe first)
