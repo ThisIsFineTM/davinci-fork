@@ -1197,7 +1197,7 @@ writeIsis3Tbl(Var *tableObj, const char * tableName, Var *tableParentObj, FILE *
 
 	buff = (char *)calloc(rowBytes, sizeof(char));
 	if (buff == NULL){
-		fprintf(stderr, "%s: Unable to alloc %ld bytes for table %s\n", funcName, rowBytes, tableName);
+		fprintf(stderr, "%s: Unable to alloc %d bytes for table %s\n", funcName, rowBytes, tableName);
 		rc = 0;
 	}
 	else {
@@ -1205,7 +1205,7 @@ writeIsis3Tbl(Var *tableObj, const char * tableName, Var *tableParentObj, FILE *
 
 		fieldDataVars = (Var **)calloc(nFields, sizeof(Var *));
 		if (fieldDataVars == NULL){
-			fprintf(stderr, "%s: Unable to calloc(%ld,%d).\n", funcName, nFields, sizeof(Var *));
+			fprintf(stderr, "%s: Unable to calloc(%d,%zu).\n", funcName, nFields, sizeof(Var *));
 			rc = 0;
 		}
 		else {
@@ -1233,7 +1233,7 @@ writeIsis3Tbl(Var *tableObj, const char * tableName, Var *tableParentObj, FILE *
 					}
 				}
 				if (fwrite(buff, rowBytes, 1, fp) != 1){
-					fprintf(stderr, "writeIsis3Tbl(): Unable to write %ld bytes to \"%s\". Cause: %s\n", rowBytes, fname, strerror(errno));
+					fprintf(stderr, "writeIsis3Tbl(): Unable to write %d bytes to \"%s\". Cause: %s\n", rowBytes, fname, strerror(errno));
 					rc = 0;
 				}
 			}
@@ -1318,10 +1318,10 @@ writeIsis3OrgLbl(Var *root, FILE *fp, const char *fname){
 			objSize = ftell(fp) - objStart;
 
 			if (VERBOSE > 3)
-				fprintf(stderr, "%s: Updating %s.%s to %d and %s.%s to %d\n", 
+				fprintf(stderr, "%s: Updating %s.%s to %ld and %s.%s to %ld\n", 
 					funcName, orgLblNames[i], KW_START_BYTE, objStart+1, orgLblNames[i], KW_BYTES, objSize);
 			if (!updateIsis3OriginalLblStartAndSize(root, objStart+1, objSize)){
-				fprintf(stderr, "%s: Failed updating %s.%s to %d and %s.%s to %d\n",
+				fprintf(stderr, "%s: Failed updating %s.%s to %ld and %s.%s to %ld\n",
 					funcName, orgLblNames[i], KW_START_BYTE, objStart+1, orgLblNames[i], KW_BYTES, objSize);
 			}
 		}
@@ -1375,10 +1375,10 @@ writeIsis3History(Var *root, FILE *fp, const char *fname){
 			objSize = ftell(fp) - objStart;
 
 			if (VERBOSE > 3)
-				fprintf(stderr, "%s: Updating %s.%s to %d and %s.%s to %d\n", 
+				fprintf(stderr, "%s: Updating %s.%s to %ld and %s.%s to %ld\n", 
 					funcName, histNames[i], KW_START_BYTE, objStart+1, histNames[i], KW_BYTES, objSize);
 			if (!updateIsis3HistoryStartAndSize(root, objStart+1, objSize)){
-				fprintf(stderr, "%s: Failed updating %s.%s to %d and %s.%s to %d\n",
+				fprintf(stderr, "%s: Failed updating %s.%s to %ld and %s.%s to %ld\n",
 					funcName, histNames[i], KW_START_BYTE, objStart+1, histNames[i], KW_BYTES, objSize);
 			}
 		}
@@ -1414,9 +1414,9 @@ do_writeISIS3(Var *obj, char *ISIS3_filename)
 		fprintf(stderr, "Unable to seek to offset %ld in file \"%s\". Cause: %s\n", labelSize, ISIS3_filename, strerror(errno));
 	}
 	if (VERBOSE > 3)
-		fprintf(stderr, "Updating Label.Bytes to %d\n", labelSize);
+		fprintf(stderr, "Updating Label.Bytes to %zu\n", labelSize);
 	if (!updateLabelSize(objCopy, labelSize)){
-		fprintf(stderr, "Failed updating Label.Bytes to %d\n", labelSize);
+		fprintf(stderr, "Failed updating Label.Bytes to %zu\n", labelSize);
 	}
 
 	// TODO write data for all objects retaining offsets and sizes
@@ -1426,9 +1426,9 @@ do_writeISIS3(Var *obj, char *ISIS3_filename)
 	writeIsis3CoreData(objCopy, fp, ISIS3_filename);
 	objSize = ftell(fp) - objStart;
 	if (VERBOSE > 3)
-		fprintf(stderr, "Updating Core.StartByte to %d\n", objStart+1);
+		fprintf(stderr, "Updating Core.StartByte to %ld\n", objStart+1);
 	if (!updateIsis3CoreStartAndSize(objCopy, objStart+1, objSize)){
-		fprintf(stderr, "Failed updating Core.StartByte to %d\n", objStart+1);
+		fprintf(stderr, "Failed updating Core.StartByte to %ld\n", objStart+1);
 	}
 
 	// write each table updating its start in the label structure
@@ -2137,7 +2137,7 @@ readIsis3Core(Var *coreObj, const char *lblFileName){
 	dataFileName = buildDataFileName(coreObj, KW_OBJ_CORE, lblFileName);
 
 	if (VERBOSE > 2)
-		fprintf(stderr, "Reading Core from \"%s\" at start byte %d\n", dataFileName, startByte);
+		fprintf(stderr, "Reading Core from \"%s\" at start byte %ld\n", dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
 		fprintf(stderr, "readIsis3Core(): Unable to open file \"%s\" for reading. Cause: %s\n", dataFileName, strerror(errno));
 	}
@@ -2303,7 +2303,7 @@ readIsis3Tbl(Var *coreObj, const char *lblFileName){
 	dataFileName = buildDataFileName(coreObj, KW_OBJ_TABLE, lblFileName);
 
 	if (VERBOSE > 2)
-		fprintf(stderr, "Reading Table [%s] from \"%s\" at start byte %d\n", tblName, dataFileName, startByte);
+		fprintf(stderr, "Reading Table [%s] from \"%s\" at start byte %ld\n", tblName, dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
 		fprintf(stderr, "readIsis3Tbl(): Unable to open file \"%s\" for reading. Cause: %s\n", dataFileName, strerror(errno));
 	}
@@ -2369,7 +2369,7 @@ readIsis3OrgLbl(Var *coreObj, const char *lblFileName){
 	data = (char *)calloc(byteSize, sizeof(char));
 
 	if (VERBOSE > 2)
-		fprintf(stderr, "Reading OriginalLabel from \"%s\" at start byte %d\n", dataFileName, startByte);
+		fprintf(stderr, "Reading OriginalLabel from \"%s\" at start byte %ld\n", dataFileName, startByte);
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
 		fprintf(stderr, "readIsis3OrgLbl(): Unable to open file \"%s\" for reading. Cause: %s\n", dataFileName, strerror(errno));
 	}
@@ -2419,7 +2419,7 @@ readIsis3Hist(Var *coreObj, const char *lblFileName, int useNames, int useUnits)
 	dataFileName = buildDataFileName(coreObj, KW_OBJ_HISTORY, lblFileName);
 
 	if (VERBOSE > 2)
-		fprintf(stderr, "Reading History from \"%s\" at start byte %d\n", dataFileName, startByte);
+		fprintf(stderr, "Reading History from \"%s\" at start byte %ld\n", dataFileName, startByte);
 
 	if ((dfp = fopen(dataFileName,"rb")) == NULL){
 		fprintf(stderr, "readIsis3Hist(): Unable to open file \"%s\" for reading. Cause: %s\n", dataFileName, strerror(errno));

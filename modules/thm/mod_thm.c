@@ -922,7 +922,7 @@ thm_rectify(vfuncptr func, Var * arg)
   /* assign memory to sheared and slanted array */
   pic = (float *)malloc(sizeof(float)*z*u*width);
   if (pic == NULL) {
-    parse_error("Memory allocation for pic failed: z=%i, u=%i, width=%i", z, u, width);
+    parse_error("Memory allocation for pic failed: z=%i, u=%zu, width=%i", z, u, width);
     parse_error("Probable cause: the image is too big to be rectified with this algorithm.");
     return NULL;
   }
@@ -2824,11 +2824,11 @@ int *do_corners(Var *pic_a, float nullval)
   }
   
   if (row_avg == NULL) {
-    parse_error("\nError! Unable to allocate %d bytes for row_avg\n", sizeof(int)*y);
+    parse_error("\nError! Unable to allocate %zu bytes for row_avg\n", sizeof(int)*y);
     return NULL;
   }
   if (col_avg == NULL) {
-    parse_error("\nError! Unable to allocate %d bytes for col_avg\n", sizeof(int)*x);
+    parse_error("\nError! Unable to allocate %zu bytes for col_avg\n", sizeof(int)*x);
     return NULL;
   }
   
@@ -3972,7 +3972,7 @@ thm_y_shear(vfuncptr func, Var * arg)
     pic = (float *)calloc(sizeof(float), x*z*(y+abs(lshift)));
 
     if (pic == NULL) {
-      parse_error("ERROR! Unable to allocate %d bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
+      parse_error("ERROR! Unable to allocate %zu bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
       return NULL;
     }
 
@@ -4024,7 +4024,7 @@ thm_y_shear(vfuncptr func, Var * arg)
     pic = (float *)calloc(sizeof(float), x*z*(y-abs(lshift)));
 
     if (pic == NULL) {
-      parse_error("ERROR! Unable to allocate %d bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
+      parse_error("ERROR! Unable to allocate %zu bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
       return NULL;
     }
 

@@ -592,7 +592,7 @@ Var *ff_kfill(vfuncptr func, Var * arg)
   /* extract weight data */
   wgt = (float *)calloc(sizeof(float), w*w);
   if (wgt == NULL){
-    parse_error("ERROR! Unable to alloc %d bytes.\n", sizeof(float)*w*w);
+    parse_error("ERROR! Unable to alloc %zu bytes.\n", sizeof(float)*w*w);
     return NULL;
   }
 
@@ -609,14 +609,14 @@ Var *ff_kfill(vfuncptr func, Var * arg)
   pic_x = x+2*wth; pic_y = y+2*wth;
   pic = (float *)calloc(sizeof(float), pic_x*pic_y);
   if (pic == NULL){
-    parse_error("ERROR! Unable to alloc %d bytes.\n", sizeof(float)*pic_x*pic_y);
+    parse_error("ERROR! Unable to alloc %zu bytes.\n", sizeof(float)*pic_x*pic_y);
     free(wgt); /* cleanup before exit */
     return NULL;
   }
 
   pic2 = (float *)calloc(sizeof(float), pic_x*pic_y);
   if (pic2 == NULL){
-    parse_error("ERROR! Unable to alloc %d bytes.\n", sizeof(float)*pic_x*pic_y);
+    parse_error("ERROR! Unable to alloc %zu bytes.\n", sizeof(float)*pic_x*pic_y);
     free(wgt); /* cleanup before exit */
     free(pic);
     return NULL;

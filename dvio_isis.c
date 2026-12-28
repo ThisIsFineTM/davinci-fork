@@ -157,9 +157,10 @@ write_PDS_Qube(Var *core, Var *side, Var *bottom, Var *back, FILE *fp)
         }
         if (error) {
           parse_error("%s: Suffix plane %s does not match core size: "
-                      "%d [%dx%dx%d] vs %dx%dx%d\n",
+                      "%d [%dx%dx%d] vs %zux%zux%zu\n",
                       func_name,
                       name,
+                      i,
                       suf_size[0], suf_size[1], suf_size[2],
                       size[0], size[1], size[2]);
           return(NULL);
@@ -185,7 +186,7 @@ write_PDS_Qube(Var *core, Var *side, Var *bottom, Var *back, FILE *fp)
         for (n = 0 ; n < nsuffix[0] ; n++) {
           get_struct_element(suffix[0], n, NULL, &v);
           if (!write_one(v, 0, j, k, fp)){
-            parse_error("%s: Unable to write %ld bytes.\n", func_name, GetNbytes(v));
+            parse_error("%s: Unable to write %d bytes.\n", func_name, GetNbytes(v));
             return(NULL);
           }
         }
@@ -220,7 +221,7 @@ write_PDS_Qube(Var *core, Var *side, Var *bottom, Var *back, FILE *fp)
         for (n = 0 ; n < nsuffix[2] ; n++) {
           get_struct_element(suffix[2], n, NULL, &v);
           if (!write_one(v, j, k, 0, fp)){
-            parse_error("%s: Unable to write %ld bytes.\n", func_name, GetNbytes(v));
+            parse_error("%s: Unable to write %d bytes.\n", func_name, GetNbytes(v));
             return(NULL);
           }
         }
@@ -2103,7 +2104,7 @@ ff_read_suffix_plane(vfuncptr func, Var * arg)
         n = OdlGetAllKwdValuesArray(key, &name_list);
         if (n == suffix[iom_orders[s.org][type]]) {
             fprintf(stderr, "Extracting %.*s '%s'\n",
-                    strlen(suffix_item_name)-5,
+                    (int)(strlen(suffix_item_name)-5),
                     suffix_item_name,
                     name_list[plane]);
         } else {

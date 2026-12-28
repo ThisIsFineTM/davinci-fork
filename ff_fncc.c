@@ -1126,7 +1126,7 @@ ff_fncc_fft2d(vfuncptr func, Var *arg)
 
     input = (COMPLEX *)calloc(sizeof(COMPLEX), rows*cols);
     if (input == NULL){
-            parse_error("%s: calloc(%d,%d) failed\n", sizeof(COMPLEX), rows*cols, func->name);
+            parse_error("%s: calloc(%zu,%d) failed\n", func->name, sizeof(COMPLEX), rows*cols);
             return NULL;
     }
 
@@ -1184,7 +1184,7 @@ ff_fncc_ifft2d(vfuncptr func, Var *arg)
 
     input = (COMPLEX *)calloc(sizeof(COMPLEX), rows*cols);
     if (input == NULL){
-            parse_error("%s: calloc(%d,%d) failed\n", sizeof(COMPLEX), rows*cols, func->name);
+            parse_error("%s: calloc(%zu,%d) failed\n", func->name, sizeof(COMPLEX), rows*cols);
             return NULL;
     }
 
@@ -1253,7 +1253,7 @@ ff_fncc_cmplx_mul(vfuncptr func, Var *arg)
     i1 = (COMPLEX *)calloc(sizeof(COMPLEX), rows*cols);
     i2 = (COMPLEX *)calloc(sizeof(COMPLEX), rows*cols);
     if (i1 == NULL || i2 == NULL){
-            parse_error("%s: calloc(%d,%d)*2 failed\n", sizeof(COMPLEX), rows*cols, func->name);
+            parse_error("%s: calloc(%zu,%d)*2 failed\n", func->name, sizeof(COMPLEX), rows*cols);
             free(i1); free(i2);
             return NULL;
     }
@@ -1277,7 +1277,7 @@ ff_fncc_cmplx_mul(vfuncptr func, Var *arg)
 
     output = (double *)calloc(sizeof(double), rows*cols*2);
     if (output == NULL){
-            parse_error("%s: calloc(%d,%d)*2 failed\n", sizeof(double), rows*cols, func->name);
+            parse_error("%s: calloc(%zu,%d)*2 failed\n", func->name, sizeof(double), rows*cols);
             free(result);
             return NULL;
     }
@@ -1329,8 +1329,8 @@ ff_fncc_fft_conv_real(vfuncptr func, Var *arg)
     for(o=0; o<2; o++){
             input[o] = (double *)calloc(sizeof(double), rows[o]*cols[o]);
             if (input[o] == NULL){
-                    parse_error("%s: calloc(%d,%d) failed\n",
-                                sizeof(double), rows[o]*cols[o], func->name);
+                    parse_error("%s: calloc(%zu,%d) failed\n",
+                                func->name, sizeof(double), rows[o]*cols[o]);
                     free(input[0]); free(input[1]);
                     return NULL;
             }
@@ -1347,7 +1347,7 @@ ff_fncc_fft_conv_real(vfuncptr func, Var *arg)
     result = fft_convolve_real(input[0], rows[0], cols[0], input[1], rows[1], cols[1], &outrows, &outcols);
     free(input[0]); free(input[1]);
     if (result == NULL){
-        parse_error("%g: Mem allocation failure in fft_convolve_real()\n", func->name);
+        parse_error("%s: Mem allocation failure in fft_convolve_real()\n", func->name);
         return NULL;
     }
 
