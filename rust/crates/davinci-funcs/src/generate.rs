@@ -13,6 +13,7 @@ use davinci_core::{Array, ArrayData, Format, Org, Shape, TextArray, Var, element
 
 use crate::math::{Number, float_to_int};
 
+#[cfg(not(kani))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The `type` options of `random`, in C's order (`c/ff_random.c`).
@@ -74,17 +75,25 @@ impl Default for Rng {
             pending: false,
             gset: 0.0,
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        let seed = now as u32;
-        rng.srandom(seed);
-        rng.srand48(i64::from(seed));
+        // Under Kani the generators stay unseeded: it cannot read the clock, and the seeding loop
+        // exceeds the unwind bound of every proof that only needs an `Interp`.
+        #[cfg(not(kani))]
+        rng.seed_from_clock();
         rng
     }
 }
 
 impl Rng {
+    #[cfg(not(kani))]
+    fn seed_from_clock(&mut self) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let seed = now as u32;
+        self.srandom(seed);
+        self.srand48(i64::from(seed));
+    }
+
     /// glibc `srandom`: the table from `seed` (0 is taken as 1), then 310 outputs are discarded.
     pub fn srandom(&mut self, seed: u32) {
         let seed = if seed == 0 { 1 } else { seed };

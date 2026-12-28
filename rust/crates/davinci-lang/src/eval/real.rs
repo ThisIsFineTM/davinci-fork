@@ -92,3 +92,62 @@ mod tests {
         assert_eq!(round_to(Format::Double, 16_777_217.0), 16_777_217.0);
     }
 }
+
+/// Kani proofs of the real scalars. Run with `cargo kani -p davinci-lang`.
+#[cfg(kani)]
+mod kani_proofs {
+    use davinci_core::{Format, Var};
+
+    use super::{literal, real_scalar, real_var, round_to};
+
+    /// Rounding to float gives a float value, and a float is its own rounding. A double is kept.
+    #[kani::proof]
+    fn round_to_float_gives_a_float_and_is_idempotent() {
+        let v: f64 = kani::any();
+        kani::assume(!v.is_nan());
+        let r = round_to(Format::Float, v);
+        assert!(f64::from(r as f32) == r);
+        assert!(round_to(Format::Float, r) == r);
+        assert!(round_to(Format::Double, v) == v);
+    }
+
+    /// A value made by `real_var` reads back with its format and its value, for a float and a
+    /// double. The value is rounded to its format first, as the callers do. Checked on fixed
+    /// values, since a symbolic float conversion is too large for Kani.
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn real_var_reads_back_its_format_and_value() {
+        for v in [
+            0.0,
+            -0.0,
+            1.5,
+            -2.25,
+            16_777_217.0,
+            3.4e38,
+            1e-45,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            for format in [Format::Float, Format::Double] {
+                let value = round_to(format, v);
+                assert!(real_scalar(&real_var(format, value)) == Some((format, value)));
+            }
+        }
+    }
+
+    /// A string is not a real scalar.
+    #[kani::proof]
+    fn real_scalar_rejects_a_string() {
+        assert!(real_scalar(&Var::Str(vec![b'1'])).is_none());
+    }
+
+    /// A literal is a float when it fits in float, and a double when it does not. Zero is a float.
+    /// These are concrete texts, since the parse itself is not symbolic.
+    #[kani::proof]
+    fn literal_is_a_float_when_it_fits_and_a_double_when_not() {
+        assert!(real_scalar(&literal("1.5")) == Some((Format::Float, 1.5)));
+        assert!(real_scalar(&literal("0.0")).map(|(f, _)| f) == Some(Format::Float));
+        assert!(real_scalar(&literal("1e39")).map(|(f, _)| f) == Some(Format::Double));
+        assert!(real_scalar(&literal("1e-50")).map(|(f, _)| f) == Some(Format::Double));
+    }
+}

@@ -1534,7 +1534,7 @@ mod kani_proofs {
             assert!(data.format() == format);
             assert!(data.len() == len);
             for i in 0..len {
-                assert!(data.get(i) == Some(0.0));
+                assert!(data.value_at(i) == Some(0.0));
             }
         }
     }
