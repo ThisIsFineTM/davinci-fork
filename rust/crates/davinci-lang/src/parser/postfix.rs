@@ -21,6 +21,20 @@ impl<'a> Parser<'a> {
                 }
                 (Tok::Punct(b'['), base) => {
                     self.bump();
+                    if *self.peek() == Tok::Keyword("where") {
+                        // C `postfix_expr '[' WHERE expr ']' '=' expr`: only an assignment, so nothing
+                        // may follow the `]` but the `=`.
+                        self.bump();
+                        let cond = self.expr()?;
+                        self.expect(b']')?;
+                        if *self.peek() != Tok::Punct(b'=') {
+                            return Err(self.syntax());
+                        }
+                        return Ok(Expr::WhereIndex {
+                            base: Box::new(base),
+                            cond: Box::new(cond),
+                        });
+                    }
                     let ranges = self.subscripts()?;
                     expr = Expr::Index {
                         base: Box::new(base),

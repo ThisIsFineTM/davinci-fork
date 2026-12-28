@@ -293,6 +293,16 @@ fn physical_sizes(org: Org, shape: Shape) -> [usize; 3] {
 /// elements are copied in the order C copies them (the last physical axis outermost), so the
 /// result's memory layout is C's.
 pub fn extract(array: &Array, ranges: &[AxisRange]) -> Option<Array> {
+    let (shape, indices) = subset_positions(array, ranges)?;
+    Array::new(array.org(), shape, gather(array.data(), &indices)).ok()
+}
+
+/// The subset that [`extract`] takes, as positions: its shape, and the buffer position in `array`
+/// of each of its elements, in the order [`extract`] copies them. `None` where `extract` refuses.
+///
+/// Element `n` of the subset, at buffer position `n` of an array of the subset's shape and `array`'s
+/// organization, is `indices[n]` of `array`. C: `fixup_ranges` and `extract_array` (`c/array.c`).
+pub fn subset_positions(array: &Array, ranges: &[AxisRange]) -> Option<(Shape, Vec<usize>)> {
     let org = array.org();
     let sizes = physical_sizes(org, array.shape());
     let mut lo = [0i64; 3];
@@ -336,13 +346,12 @@ pub fn extract(array: &Array, ranges: &[AxisRange]) -> Option<Array> {
         i += step[2];
     }
 
-    let data = gather(array.data(), &indices);
     let shape = Shape::new(
         count[ORDERS[org.code() as usize][0]],
         count[ORDERS[org.code() as usize][1]],
         count[ORDERS[org.code() as usize][2]],
     );
-    Array::new(org, shape, data).ok()
+    Some((shape, indices))
 }
 
 /// The elements at the given buffer positions, in that order.
@@ -355,6 +364,182 @@ fn gather(data: &ArrayData, indices: &[usize]) -> ArrayData {
         ArrayData::Float(v) => ArrayData::Float(indices.iter().map(|&i| v[i]).collect()),
         ArrayData::Double(v) => ArrayData::Double(indices.iter().map(|&i| v[i]).collect()),
     }
+}
+
+/// The outcome of [`Array::replace_subset`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Replace {
+    /// Every element of the subset was written.
+    Written,
+    /// The ranges are not a subset of the array (C `Illegal range value.`). Nothing was written.
+    Illegal,
+    /// A source axis is neither of size 1 nor of the subset's size (C `Array sizes don't match`).
+    /// Nothing was written.
+    SizeMismatch,
+}
+
+impl Array {
+    /// Writes `src` into the subset that `ranges` select, as C `array_replace` does (`c/pp.c`). A source
+    /// axis of size 1 repeats along its axis. Each value is stored with [`Store::Saturate`].
+    ///
+    /// `None` is returned only if an index cannot be formed (an internal error, not a script error).
+    pub fn replace_subset(&mut self, ranges: &[AxisRange], src: &Self) -> Option<Replace> {
+        let Some((shape, positions)) = subset_positions(self, ranges) else {
+            return Some(Replace::Illegal);
+        };
+        let count = [shape.samples(), shape.lines(), shape.bands()];
+        let src_shape = src.shape();
+        let src_size = [src_shape.samples(), src_shape.lines(), src_shape.bands()];
+        for axis in 0..3 {
+            if src_size[axis] != 1 && count[axis] != src_size[axis] {
+                return Some(Replace::SizeMismatch);
+            }
+        }
+        // Each source axis is at least 1 here, so the remainders below are defined.
+        for (n, &pos) in positions.iter().enumerate() {
+            let (i, j, k) = element_coordinates(self.org, shape, n);
+            let s = element_index(
+                src.org,
+                src_shape,
+                i % src_size[0],
+                j % src_size[1],
+                k % src_size[2],
+            )
+            .ok()?;
+            self.data.store_from(pos, &src.data, s, Store::Saturate)?;
+        }
+        Some(Replace::Written)
+    }
+
+    /// Writes `src` into each element of `self` where `mask` is non-zero, as C `pp_set_where` does
+    /// (`c/pp.c`). The element of `self` at `(x, y, z)` takes the element of `src` at `(x, y, z)` taken
+    /// modulo the sizes of `src`, and the mask is read the same way. Each value is stored with
+    /// [`Store::Cast`]. The mask is read as an integer, so `0.5` is false.
+    ///
+    /// `None` if `mask` or `src` has no elements (C divides by their sizes), or an index cannot be formed.
+    pub fn replace_where(&mut self, mask: &Self, src: &Self) -> Option<()> {
+        let (ms, ss) = (mask.shape(), src.shape());
+        if ms.element_count().ok()? == 0 || ss.element_count().ok()? == 0 {
+            return None;
+        }
+        for n in 0..self.data.len() {
+            let (x, y, z) = element_coordinates(self.org, self.shape, n);
+            let m = element_index(
+                mask.org,
+                ms,
+                x % ms.samples(),
+                y % ms.lines(),
+                z % ms.bands(),
+            )
+            .ok()?;
+            if c_int(&mask.data, m)? != 0 {
+                let s = element_index(
+                    src.org,
+                    ss,
+                    x % ss.samples(),
+                    y % ss.lines(),
+                    z % ss.bands(),
+                )
+                .ok()?;
+                self.data.store_from(n, &src.data, s, Store::Cast)?;
+            }
+        }
+        Some(())
+    }
+}
+
+/// How a value is converted on its way into an array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Store {
+    /// `x[r] = v` (C `array_replace`): an integer is clamped to the range of the target (`saturate_*`).
+    Saturate,
+    /// `x[where(c)] = v` (C `pp_set_where`): a plain cast, so an integer wraps into a byte or short.
+    Cast,
+}
+
+impl ArrayData {
+    /// Stores element `src_pos` of `src` at buffer position `pos`, converted to this format as C
+    /// converts it. `None` if a position is out of range.
+    ///
+    /// C: `array_replace` and `pp_set_where` (`c/pp.c`), with `extract_int`, `extract_long`,
+    /// `extract_float` and `extract_double` (`c/pp_math.c`). A float that does not fit an integer is
+    /// C undefined behavior; here it saturates.
+    pub fn store_from(&mut self, pos: usize, src: &Self, src_pos: usize, how: Store) -> Option<()> {
+        match self {
+            Self::Byte(v) => {
+                let x = c_int(src, src_pos)?;
+                *v.get_mut(pos)? = match how {
+                    Store::Saturate => x.clamp(0, 255) as u8,
+                    Store::Cast => x as u8,
+                };
+            }
+            Self::Short(v) => {
+                let x = c_int(src, src_pos)?;
+                *v.get_mut(pos)? = match how {
+                    Store::Saturate => x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                    Store::Cast => x as i16,
+                };
+            }
+            Self::Int(v) => *v.get_mut(pos)? = c_int(src, src_pos)?,
+            Self::Long(v) => *v.get_mut(pos)? = c_long(src, src_pos)?,
+            Self::Float(v) => {
+                *v.get_mut(pos)? = match how {
+                    Store::Saturate => c_float(src, src_pos)?,
+                    Store::Cast => c_double(src, src_pos)? as f32,
+                };
+            }
+            Self::Double(v) => *v.get_mut(pos)? = c_double(src, src_pos)?,
+        }
+        Some(())
+    }
+}
+
+/// C `extract_int` on element `i`: an integer read as `int`, which wraps a `long`.
+fn c_int(src: &ArrayData, i: usize) -> Option<i32> {
+    Some(match src {
+        ArrayData::Byte(v) => i32::from(*v.get(i)?),
+        ArrayData::Short(v) => i32::from(*v.get(i)?),
+        ArrayData::Int(v) => *v.get(i)?,
+        ArrayData::Long(v) => *v.get(i)? as i32,
+        ArrayData::Float(v) => *v.get(i)? as i32,
+        ArrayData::Double(v) => *v.get(i)? as i32,
+    })
+}
+
+/// C `extract_long` on element `i`.
+fn c_long(src: &ArrayData, i: usize) -> Option<i64> {
+    Some(match src {
+        ArrayData::Byte(v) => i64::from(*v.get(i)?),
+        ArrayData::Short(v) => i64::from(*v.get(i)?),
+        ArrayData::Int(v) => i64::from(*v.get(i)?),
+        ArrayData::Long(v) => *v.get(i)?,
+        ArrayData::Float(v) => *v.get(i)? as i64,
+        ArrayData::Double(v) => *v.get(i)? as i64,
+    })
+}
+
+/// C `extract_double` on element `i`.
+fn c_double(src: &ArrayData, i: usize) -> Option<f64> {
+    Some(match src {
+        ArrayData::Byte(v) => f64::from(*v.get(i)?),
+        ArrayData::Short(v) => f64::from(*v.get(i)?),
+        ArrayData::Int(v) => f64::from(*v.get(i)?),
+        ArrayData::Long(v) => *v.get(i)? as f64,
+        ArrayData::Float(v) => f64::from(*v.get(i)?),
+        ArrayData::Double(v) => *v.get(i)?,
+    })
+}
+
+/// C `extract_float` on element `i`: each integer is converted to `float` in its own type.
+fn c_float(src: &ArrayData, i: usize) -> Option<f32> {
+    Some(match src {
+        ArrayData::Byte(v) => f32::from(*v.get(i)?),
+        ArrayData::Short(v) => f32::from(*v.get(i)?),
+        ArrayData::Int(v) => *v.get(i)? as f32,
+        ArrayData::Long(v) => *v.get(i)? as f32,
+        ArrayData::Float(v) => *v.get(i)?,
+        ArrayData::Double(v) => *v.get(i)? as f32,
+    })
 }
 
 /// The shape of an element-wise operation on cubes of shapes `a` and `b`, or `None` if the
@@ -1711,5 +1896,129 @@ mod extract_tests {
         let sub = extract(&a, &[r(2, 2, 0)]).unwrap();
         assert_eq!(sub.data(), &ArrayData::Double(vec![2.5]));
         assert_eq!(sub.format(), Format::Double);
+    }
+
+    /// The conversions of C `array_replace` (saturate) and `pp_set_where` (cast), with the values the
+    /// C binary gives for them.
+    #[test]
+    fn stores_convert_as_c_does() {
+        // Stores `value` into a one-element `target` and reads the result back as an integer.
+        fn stored(target: ArrayData, value: ArrayData, how: Store) -> i64 {
+            let mut target = target;
+            target.store_from(0, &value, 0, how).unwrap();
+            target.int_at(0).unwrap()
+        }
+        // Saturate clamps 300 to 255 in a byte and -5 to 0; a cast wraps 300 to 44.
+        assert_eq!(
+            stored(
+                ArrayData::Byte(vec![0]),
+                ArrayData::Int(vec![300]),
+                Store::Saturate
+            ),
+            255
+        );
+        assert_eq!(
+            stored(
+                ArrayData::Byte(vec![0]),
+                ArrayData::Int(vec![-5]),
+                Store::Saturate
+            ),
+            0
+        );
+        assert_eq!(
+            stored(
+                ArrayData::Byte(vec![0]),
+                ArrayData::Int(vec![300]),
+                Store::Cast
+            ),
+            44
+        );
+        // A float is truncated toward zero into an int; a long wraps into an int.
+        assert_eq!(
+            stored(
+                ArrayData::Int(vec![0]),
+                ArrayData::Float(vec![1.5]),
+                Store::Saturate
+            ),
+            1
+        );
+        assert_eq!(
+            stored(
+                ArrayData::Int(vec![0]),
+                ArrayData::Float(vec![-2.5]),
+                Store::Saturate
+            ),
+            -2
+        );
+        assert_eq!(
+            stored(
+                ArrayData::Int(vec![0]),
+                ArrayData::Long(vec![5_000_000_000]),
+                Store::Cast
+            ),
+            705_032_704
+        );
+        // A short saturates to its own range, and a cast wraps.
+        assert_eq!(
+            stored(
+                ArrayData::Short(vec![0]),
+                ArrayData::Int(vec![40_000]),
+                Store::Saturate
+            ),
+            32_767
+        );
+        assert_eq!(
+            stored(
+                ArrayData::Short(vec![0]),
+                ArrayData::Int(vec![40_000]),
+                Store::Cast
+            ),
+            -25_536
+        );
+    }
+
+    #[test]
+    fn replace_subset_writes_only_the_subset() {
+        let mut a = Array::new(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![1, 2])).unwrap();
+        let five = Array::new(Org::Bsq, Shape::new(1, 1, 1), ArrayData::Int(vec![5])).unwrap();
+        assert_eq!(
+            a.replace_subset(&[r(1, 1, 0)], &five),
+            Some(Replace::Written)
+        );
+        assert_eq!(a.data(), &ArrayData::Int(vec![5, 2]));
+        // A bad range writes nothing; a source of the wrong size writes nothing.
+        assert_eq!(
+            a.replace_subset(&[r(3, 3, 0)], &five),
+            Some(Replace::Illegal)
+        );
+        let two = Array::new(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Int(vec![7, 8])).unwrap();
+        assert_eq!(
+            a.replace_subset(&[r(1, 1, 0)], &two),
+            Some(Replace::SizeMismatch)
+        );
+        assert_eq!(a.data(), &ArrayData::Int(vec![5, 2]));
+        // Index 0 is the whole axis: every element is written.
+        assert_eq!(
+            a.replace_subset(&[r(0, 0, 0)], &two),
+            Some(Replace::Written)
+        );
+        assert_eq!(a.data(), &ArrayData::Int(vec![7, 8]));
+    }
+
+    #[test]
+    fn replace_where_reads_the_mask_modulo_its_size() {
+        // A 4-element target, a mask of 2 elements (1 and 0), and a value of 3 elements (7, 8, 9).
+        let mut a = Array::new(
+            Org::Bsq,
+            Shape::new(4, 1, 1),
+            ArrayData::Int(vec![1, 2, 3, 4]),
+        )
+        .unwrap();
+        let mask = Array::new(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Byte(vec![1, 0])).unwrap();
+        let value =
+            Array::new(Org::Bsq, Shape::new(3, 1, 1), ArrayData::Int(vec![7, 8, 9])).unwrap();
+        a.replace_where(&mask, &value).unwrap();
+        // Elements 0, 2 take mask 0 (true) and value 0, 2 (7, 9); elements 1, 3 take mask 1 (false).
+        assert_eq!(a.data(), &ArrayData::Int(vec![7, 2, 9, 4]));
     }
 }

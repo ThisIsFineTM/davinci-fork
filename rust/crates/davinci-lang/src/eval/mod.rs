@@ -153,6 +153,15 @@ impl<'w> Interp<'w> {
             Expr::Concat { lhs, rhs } => return self.concat(lhs, rhs),
             Expr::Call { name, args } => return self.call(name, args),
             Expr::Index { base, ranges } => return self.index(base, ranges),
+            Expr::AssignIndex {
+                name,
+                ranges,
+                value,
+            } => return self.assign_index(name, ranges, value),
+            Expr::AssignWhere { name, cond, value } => return self.assign_where(name, cond, value),
+            Expr::WhereIndex { .. } => {
+                return Ok(self.not_ported("assignment to an index"));
+            }
         })
     }
 
@@ -192,6 +201,24 @@ impl<'w> Interp<'w> {
     fn eval_now(&mut self, expr: &Expr) -> Eval {
         let value = self.eval(expr)?;
         Ok(self.resolve(value))
+    }
+
+    /// The variable `resolve` would read, without copying it. `None` where the value is unset or NULL.
+    fn borrow<'a>(&'a self, value: &'a Value) -> Option<&'a Var> {
+        let name = match value {
+            Value::Set(var) => return Some(var),
+            Value::Name(name) => name,
+            Value::Failed => return None,
+        };
+        match self.scope.get(name)? {
+            Value::Set(var) => Some(var),
+            // See `resolve`: a parameter bound to a name is looked up once more.
+            Value::Name(next) => match self.scope.get(next)? {
+                Value::Set(var) => Some(var),
+                _ => None,
+            },
+            Value::Failed => None,
+        }
     }
 
     /// C's `eval` on a pushed value: a name that is set becomes its value. An unset name stays a
