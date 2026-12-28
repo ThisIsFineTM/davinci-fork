@@ -68,6 +68,7 @@ impl Interp {
         match op {
             BinOp::Add => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_add(y))),
             BinOp::Sub => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_sub(y))),
+            BinOp::Mul => Value::Set(arithmetic(Format::promote(fa, fb), x.wrapping_mul(y))),
             BinOp::Or => boolean(x != 0 || y != 0),
             BinOp::And => boolean(x != 0 && y != 0),
             BinOp::Eq => boolean(x == y),
@@ -97,6 +98,7 @@ impl Interp {
                     BinOp::Le => compare(order.is_le()),
                     BinOp::Ge => compare(order.is_ge()),
                     BinOp::Sub | BinOp::And | BinOp::Or => self.not_ported("string subtraction"),
+                    BinOp::Mul => self.not_ported("string multiplication"),
                 }
             }
             _ if op == BinOp::Add => self.not_ported("concatenating a string and a number"),
@@ -163,6 +165,30 @@ mod tests {
         assert_eq!(
             i.eval(&neg(Expr::Int(2_147_483_648))),
             Ok(Value::Set(int_var(Format::Long, -2_147_483_648)))
+        );
+    }
+
+    #[test]
+    fn product_wraps_in_its_promoted_format() {
+        // C `ID_MULT`: `v1*v2` in the promoted format. Int products wrap at 32 bits, and a product
+        // of a long operand stays long. The values were observed on the C oracle.
+        let mut i = Interp::new();
+        let product = |a: i64, b: i64| Expr::Binary {
+            op: BinOp::Mul,
+            lhs: Box::new(Expr::Int(a)),
+            rhs: Box::new(Expr::Int(b)),
+        };
+        assert_eq!(
+            i.eval(&product(3, 4)),
+            Ok(Value::Set(int_var(Format::Int, 12)))
+        );
+        assert_eq!(
+            i.eval(&product(2_147_483_647, 2)),
+            Ok(Value::Set(int_var(Format::Int, -2)))
+        );
+        assert_eq!(
+            i.eval(&product(4_294_967_296, 2)),
+            Ok(Value::Set(int_var(Format::Long, 8_589_934_592)))
         );
     }
 

@@ -1,4 +1,4 @@
-//! Expressions: assignment, the binary levels from `concat` down to `additive`, and unary minus.
+//! Expressions: assignment, the binary levels from `concat` down to `mult`, and unary minus.
 //!
 //! To port from: `c/parser.y` (`expr`, `concat`, `unary_expr`, the operator precedence table).
 
@@ -62,15 +62,37 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// `additive: mult | additive '+' mult | additive '-' mult`. Multiplication, division,
-    /// modulus, power and shifts are not ported, so they stop here with `NotPorted`.
+    /// `additive: mult | additive '+' mult | additive '-' mult`. Shifts are not ported, so they stop
+    /// here with `NotPorted`.
     fn additive(&mut self) -> Result<Expr> {
-        let mut lhs = self.unary()?;
+        let mut lhs = self.mult()?;
         loop {
             let op = match self.peek() {
                 Tok::Punct(b'+') => BinOp::Add,
                 Tok::Punct(b'-') => BinOp::Sub,
-                Tok::Punct(b'*' | b'/' | b'%' | b'^') | Tok::Op("<<" | ">>") => {
+                Tok::Op("<<" | ">>") => {
+                    return Err(ParseError::NotPorted(format!(
+                        "operator {}",
+                        self.peek_text()
+                    )));
+                }
+                _ => return Ok(lhs),
+            };
+            self.bump();
+            let rhs = self.mult()?;
+            self.count_operator()?;
+            lhs = binary_node(op, lhs, rhs);
+        }
+    }
+
+    /// `mult: unary | mult '*' unary`. Division, modulus and power are not ported, so they stop
+    /// here with `NotPorted`.
+    fn mult(&mut self) -> Result<Expr> {
+        let mut lhs = self.unary()?;
+        loop {
+            let op = match self.peek() {
+                Tok::Punct(b'*') => BinOp::Mul,
+                Tok::Punct(b'/' | b'%' | b'^') => {
                     return Err(ParseError::NotPorted(format!(
                         "operator {}",
                         self.peek_text()
