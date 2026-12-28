@@ -1,0 +1,16 @@
+# name=value in a builtin call. A keyword matches a parameter by a case-insensitive prefix, and it sets that
+# parameter even when a positional argument or an earlier keyword already did. Positional arguments fill the
+# first parameter still unset. Error statements print their message and the script carries on.
+if (pow(ob1=2, ob2=3) != 8) exit(1);
+if (pow(ob2=3, ob1=2) != 8) exit(1);
+if (pow(ob2=3, 2) != 8) exit(1);
+if (pow(2, ob2=3) != 8) exit(1);
+if (pow(OB1=2, Ob2=3) != 8) exit(1);
+if (pow(ob1=2, ob2=3, ob2=4) != 16) exit(1);
+if (int(object=3) != 3) exit(1);
+if (atoi(obj="12") != 12) exit(1);
+if (system(c="true") != 0) exit(1);
+exp(x=0);
+exp(object=0, 1);
+pow(ob=2, ob2=3);
+exit(0);
