@@ -32,6 +32,14 @@ pub enum Expr {
     Name(String),
     /// `name = value` (C `ID_SET`). The target is always a plain name in this slice.
     Assign { name: String, value: Box<Expr> },
+    /// `name OP= value`, `name++` and `name--` (C `ID_INC`, `ID_DEC`, `ID_MULSET`, `ID_DIVSET`). It means
+    /// `name = name OP value`; `++` and `--` use the value `1` with `Add` and `Sub`. The op is one of
+    /// `Add`, `Sub`, `Mul` and `Div`.
+    Update {
+        name: String,
+        op: BinOp,
+        value: Box<Expr>,
+    },
     /// Unary minus (C `ID_UMINUS`).
     Neg(Box<Expr>),
     /// A binary operator (C `ID_OR` ... `ID_SUB`).

@@ -23,8 +23,30 @@ impl<'a> Parser<'a> {
                 let value = Box::new(self.expr()?);
                 Ok(Expr::Assign { name, value })
             }
-            Tok::Op("+=" | "-=" | "*=" | "/=" | "++" | "--") => {
-                Err(ParseError::NotPorted("compound assignment".into()))
+            Tok::Op(op @ ("+=" | "-=" | "*=" | "/=" | "++" | "--")) => {
+                let op = *op;
+                let Expr::Name(name) = lhs else {
+                    return Err(self.syntax());
+                };
+                self.bump();
+                let (op, value) = match op {
+                    "++" => (BinOp::Add, Expr::Int(1)),
+                    "--" => (BinOp::Sub, Expr::Int(1)),
+                    _ => {
+                        let op = match op {
+                            "+=" => BinOp::Add,
+                            "-=" => BinOp::Sub,
+                            "*=" => BinOp::Mul,
+                            _ => BinOp::Div,
+                        };
+                        (op, self.expr()?)
+                    }
+                };
+                Ok(Expr::Update {
+                    name,
+                    op,
+                    value: Box::new(value),
+                })
             }
             _ => Ok(lhs),
         }
