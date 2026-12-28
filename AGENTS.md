@@ -61,12 +61,14 @@ Port one **unit** at a time: one operator, builtin or file format, small enough 
 4. **Port** until it passes. Name the C source in the module doc comment.
 5. **Check:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, the `dv_tests`
    directory for the unit on both binaries, and a comparison of probe output under the parity rules. Done when all are clean.
-6. **Verify** every function you translated with Kani or Verus ([Formal verification](#formal-verification)).
+6. **Queue the proofs:** list in the PR the functions you translated; the proof worker verifies them
+   ([Formal verification](#formal-verification)).
 7. **Review** against the C function, commit, and open a PR (below).
 
 ## Formal verification
 
-Every translated function gets a Kani harness or a Verus specification, written to uncover edge cases.
+Every translated function gets a Kani harness or a Verus specification, written to uncover edge cases. Proofs
+follow behind the port: a porting PR merges on its RED-GREEN tests and checks, and does not wait for them.
 
 - The proof **must test the actual code**: the harness calls the shipped function, and a Verus specification is
   attached to it. A proof about a copy or a model of the function does not count.
@@ -181,6 +183,8 @@ Ratings for every skill: [docs/porting/skills.md](docs/porting/skills.md).
 
 - Start each kickoff with `Read <poteto-mode folder>/worker.md before anything else.`, then: `AGENTS.md overrides
   worker.md where they differ: read it, meet its checks, and return questions for the owner to the orchestrator.`
-- Give each subagent one unit, its C files, the Rust files it owns, and the checks in steps 5 and 6.
+- Run three workers: two port (C to Rust, RED-GREEN), one writes proofs for merged code. The proof worker adds
+  `kani_proofs` modules and may split functions, keeps behavior, and rebases onto the porting work.
+- Give each subagent one unit, its C files, the Rust files it owns, and the check in step 5.
 - One writer per file. `registry.rs`, `Var` and the workspace manifests stay with the orchestrator.
 - Treat a report as a claim: rerun the check before accepting the unit.
