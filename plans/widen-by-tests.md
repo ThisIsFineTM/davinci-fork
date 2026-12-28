@@ -602,6 +602,14 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
   `sort/test-sort-txt-asc`, `sort/test-sort-txt-dsc`.
 - [ ] Unit / Live / Perf: the common boxes.
 
+- Status (port-b6, lane B6): ported `length`, `HasValue`, `sum`, `avg` (axis, ignore) and `sort` (by, descend, ties).
+  Pins: `basic/misc-func/test-hasvalue`, `basic/misc-func/test-length-types`, `basic/math-func/test-sum-axis`,
+  `basic/math-func/test-avg-ignore`, `basic/math-func/test-sum-float-accum`, `sort/test-sort-by-ties`, `sort/test-sort-by-ties-dsc`.
+  Live: `basic/math-func/test-sum` and `test-avg` report no differences. Still refused: `misc-func/test-length` (struct
+  constructor), `array/text/test-length` and `sort/test-sort-txt-*` (`cat`, text indexing), `string-op/test-add` (string
+  ops), `sort/test-sort-asc|dsc`, `sort/test-sort-by-asc|dsc` (`//` on numbers, `dim`). Not ported: `stddev`, `both=`,
+  `sort` of `long` and of a cube longer than one on all three axes (C bugs, reproducers in the PR body).
+
 #### B7 — `create`, `clone`, `random`
 
 - [x] Depends: W10, W20, W21 (merged #65, #66, #67). Files: `davinci-funcs/src/generate.rs`; dispatch and argument kinds in `davinci-lang/src/eval/call.rs`; `Interp.rng` in `eval/mod.rs`; sizes as C ints in `davinci-lang/src/print.rs`. `random` ports glibc `random_r`, `drand48`, `mrand48` and `g_random`.
