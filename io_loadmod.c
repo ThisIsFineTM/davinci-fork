@@ -372,7 +372,7 @@ static IOmodPtr open_io_module(char * modname, char * modpath) {
   }
   
   if (new_module->implements == 0) {
-    parse_error("ERROR: Module '%s' doesn't implement any usable methods!");
+    parse_error("ERROR: Module '%s' doesn't implement any usable methods!", modname);
     goto error_exit;
   }
   append_typelist(init_list, new_module);

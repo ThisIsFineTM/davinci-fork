@@ -961,6 +961,8 @@ static int print_data(data* the_data, unpack_digest* input)
 	float tempfloat;
 	int tempint;
 	unsigned int utempint;
+	long tempint8;
+	unsigned long utempint8;
 	short tempshort;
 	unsigned short utempshort;
 	char signedbyte;
@@ -1009,8 +1011,8 @@ static int print_data(data* the_data, unpack_digest* input)
 					case SIGNED_MSB_INT:
 					case SIGNED_LSB_INT:
 						if(bytesize == 8) {
-							memcpy(&tempint, &the_data[j].array[(i*columns+k)*8], 8);
-							printf("%ld\t",tempint);
+							memcpy(&tempint8, &the_data[j].array[(i*columns+k)*8], 8);
+							printf("%ld\t",tempint8);
 						}
 						else if(bytesize == 4) {
 							memcpy(&tempint, &the_data[j].array[(i*columns+k)*4], 4);
@@ -1030,8 +1032,8 @@ static int print_data(data* the_data, unpack_digest* input)
 					case UNSIGNED_MSB_INT:
 					case UNSIGNED_LSB_INT:
 						if(bytesize == 8) {
-							memcpy(&utempint, &the_data[j].array[(i*columns+k)*8], 8);
-							printf("%lu\t",utempint);
+							memcpy(&utempint8, &the_data[j].array[(i*columns+k)*8], 8);
+							printf("%lu\t",utempint8);
 						}
 						else if(bytesize == 4) {
 							memcpy(&utempint, &the_data[j].array[(i*columns+k)*4], 4);

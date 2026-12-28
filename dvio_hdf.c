@@ -582,7 +582,7 @@ group_iter(hid_t parent, const char *name, void *iter_data)
 				// non-standard davinci file -- Lines attribute does not exist in the file
 				// if we did not find Lines - assume it is equal to size[0]
 				Lines = size[0];
-                parse_error("Unable to get lines for \"%s\" (non-davinci HDF5 text dataset). Assuming %d lines of %d chars.\n", name, Lines, dsize);
+                parse_error("Unable to get lines for \"%s\" (non-davinci HDF5 text dataset). Assuming %d lines of %lu chars.\n", name, Lines, (unsigned long)dsize);
 				databuf = (unsigned char *)calloc(Lines*(dsize)+1, sizeof(char));
 				H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, databuf);
 

@@ -165,7 +165,7 @@ kjn_y_shear(vfuncptr func, Var * arg)
     pic = (float *)calloc(sizeof(float), x*z*(y+abs(lshift)));
 
     if (pic == NULL) {
-      parse_error("ERROR! Unable to allocate %d bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
+      parse_error("ERROR! Unable to allocate %zu bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
       return NULL;
     }
 
@@ -217,7 +217,7 @@ kjn_y_shear(vfuncptr func, Var * arg)
     pic = (float *)calloc(sizeof(float), x*z*(y-abs(lshift)));
 
     if (pic == NULL) {
-      parse_error("ERROR! Unable to allocate %d bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
+      parse_error("ERROR! Unable to allocate %zu bytes\n", sizeof(float)*x*z*(y+abs(lshift)));
       return NULL;
     }
 
@@ -344,7 +344,7 @@ kjn_kfill(vfuncptr func, Var * arg)
   /* extract weight data */
   wgt = (float *)calloc(sizeof(float), w*w);
   if (wgt == NULL){
-    parse_error("ERROR! Unable to alloc %d bytes.\n", sizeof(float)*w*w);
+    parse_error("ERROR! Unable to alloc %zu bytes.\n", sizeof(float)*w*w);
     return NULL;
   }
 
@@ -361,14 +361,14 @@ kjn_kfill(vfuncptr func, Var * arg)
   pic_x = x+2*wth; pic_y = y+2*wth;
   pic = (float *)calloc(sizeof(float), pic_x*pic_y);
   if (pic == NULL){
-    parse_error("ERROR! Unable to alloc %d bytes.\n", sizeof(float)*pic_x*pic_y);
+    parse_error("ERROR! Unable to alloc %zu bytes.\n", sizeof(float)*pic_x*pic_y);
     free(wgt); /* cleanup before exit */
     return NULL;
   }
 
   pic2 = (float *)calloc(sizeof(float), pic_x*pic_y);
   if (pic2 == NULL){
-    parse_error("ERROR! Unable to alloc %d bytes.\n", sizeof(float)*pic_x*pic_y);
+    parse_error("ERROR! Unable to alloc %zu bytes.\n", sizeof(float)*pic_x*pic_y);
     free(wgt); /* cleanup before exit */
     free(pic);
     return NULL;
@@ -982,11 +982,11 @@ int *do_corners(Var *pic_a, float nullval)
   }
   
   if (row_avg == NULL) {
-    parse_error("\nError! Unable to allocate %d bytes for row_avg\n", sizeof(int)*y);
+    parse_error("\nError! Unable to allocate %zu bytes for row_avg\n", sizeof(int)*y);
     return NULL;
   }
   if (col_avg == NULL) {
-    parse_error("\nError! Unable to allocate %d bytes for col_avg\n", sizeof(int)*x);
+    parse_error("\nError! Unable to allocate %zu bytes for col_avg\n", sizeof(int)*x);
     return NULL;
   }
   
