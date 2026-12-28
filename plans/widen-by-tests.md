@@ -453,7 +453,7 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [x] Pin: `basic/control-flow/test-compound-statement` (new; RED 8848801, C rc 0, Rust rc 125 `not ported: compound statement`).
 - [x] Acceptance: `basic/control-flow/test-if-test` reports `no differences` (davinci-diff), rc 0.
 - [x] Unit / Live / Perf: the common boxes. Unit: `davinci-lang` 54 passed (3 new in `eval/stmt.rs`, 4 new in `parser/stmt.rs`). Live: `davinci-diff` `no differences` on `test-if-test` and the pin. Probe sets: 30 of 30 block probes match C byte for byte; the only other differences are `struct constructor`, which is not ported. Sweep of all 150 `test-*` scripts: no script that passed on `origin/davinci-rs` fails now. Perf: not measured (a parser and eval branch; no hot path).
-- PR: branch `port-w11-compound-stmt` (opening, see the PR).
+- PR: [#55](https://github.com/ThisIsFineTM/davinci-fork/pull/55).
 
 #### W12 — `while`
 
