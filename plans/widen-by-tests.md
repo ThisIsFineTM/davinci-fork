@@ -465,6 +465,7 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [x] C bug (report, not fixed here): an empty body with a true condition segfaults. Reproducer: `i=0` / `while(i<3);` (or `while(i<3)` then a newline, or `while(i<3)` alone on a line), rc 139, no output. Rust refuses with `not ported: while with an empty body`. The fix goes to `main` as its own PR.
 - [x] Unit / Live / Perf: the common boxes. Unit: `davinci-lang` 61 passed (3 new in `parser/stmt.rs`, 4 new in `eval/stmt.rs`). Live: `davinci-diff` `no differences` on `test-while-loop` and the pin. Pin output: C and Rust bytes identical. Probes: about 85 C scripts covering the list above. Sweep on head: 51 of 178 `test-*` scripts match C, 127 differ (refusals of other units). The base sweep was not run. No script without a `while`, `break` or `continue` token can change, and those with the tokens were refused on base too (`test-break`, `test-for-loop`, three `break`-in-`for` scripts). Perf: C 4 ms, base 0 ms, head 0 ms (5 runs each, `test-while-loop` and the pin).
 - PR: pending.
+- PR: [#58](https://github.com/ThisIsFineTM/davinci-fork/pull/58).
 
 #### W13 — `for`
 
