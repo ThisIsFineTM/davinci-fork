@@ -117,8 +117,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The body of an `if`, `else` or `for`. A body may end at the end of input with no newline. C then
-    /// runs the statement as if the input had one, and a plain statement at the end is still dropped.
+    /// The body of an `if`, `else`, `while` or `for`. A body may end at the end of input with no
+    /// newline. C then runs the statement as if the input had one, and a plain statement at the end is
+    /// still dropped.
     fn if_body(&mut self) -> Result<Stmt> {
         let outer = std::mem::replace(&mut self.in_if_body, true);
         let body = self.statement();
@@ -126,15 +127,15 @@ impl<'a> Parser<'a> {
         body
     }
 
-    /// `while (cond) body`. The body is one statement, as for `if`. A body on the line after the `)`
-    /// is an empty statement (C reads the line end as the body), so the loop has no body and the
-    /// statement after it runs on its own.
+    /// `while (cond) body`. The body is one statement, read as an if body, so the input may end right
+    /// after it (C runs it, as with `for`). A body on the line after the `)` is an empty statement (C
+    /// reads the line end as the body), so the loop has no body and the statement after it runs on its own.
     fn while_statement(&mut self) -> Result<Stmt> {
         self.bump();
         self.expect(b'(')?;
         let cond = self.expr()?;
         self.expect(b')')?;
-        let body = Box::new(self.statement()?);
+        let body = Box::new(self.if_body()?);
         Ok(Stmt::While { cond, body })
     }
 
@@ -328,6 +329,15 @@ mod tests {
         assert!(matches!(
             Parser::new(&toks).statement(),
             Ok(Stmt::For { .. })
+        ));
+    }
+
+    #[test]
+    fn a_while_body_may_end_at_the_end_of_input() {
+        let toks = lex(b"while(i<2) i++");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Ok(Stmt::While { .. })
         ));
     }
 

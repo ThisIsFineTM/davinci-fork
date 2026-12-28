@@ -303,6 +303,13 @@ mod tests {
     }
 
     #[test]
+    fn a_while_body_at_the_end_of_input_runs() {
+        let mut i = Interp::new();
+        run_program(&mut i, "i=0\nwhile(i<2) i++");
+        assert_eq!(value_of(&i, "i"), Some(int_var(Format::Int, 2)));
+    }
+
+    #[test]
     fn a_for_runs_its_step_after_a_continue_but_not_after_a_break() {
         let mut i = Interp::new();
         run_program(
