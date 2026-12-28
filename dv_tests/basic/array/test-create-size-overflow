@@ -1,0 +1,5 @@
+# create() multiplies its dimensions in size_t. 2^30 * 2^30 * 16 = 2^64 wraps
+# to 0, so calloc() got 0 bytes and the fill wrote past the end (abort). create()
+# must report the size as an error and return, so the script runs on to exit(0).
+x = create(1073741824,1073741824,16,format=byte);
+exit(0);
