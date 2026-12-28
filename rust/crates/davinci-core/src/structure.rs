@@ -117,11 +117,19 @@ mod kani_proofs {
 
     const NAMES: [&[u8]; 3] = [b"a", b"b", b"c"];
 
-    /// Up to two fields set beforehand, then one more `set` with any name and any value.
+    /// The one byte a harness stores in a `Var::Str`.
+    fn byte(v: &Var) -> u8 {
+        match v {
+            Var::Str(s) => s[0],
+            _ => unreachable!(),
+        }
+    }
+
+    /// Up to two fields set beforehand, then one more `set` with any name and any byte.
     /// Replacing keeps the position and returns the old value. Appending adds one field.
     /// Other names are untouched. C: `add_struct`, which replaces through `Narray_replace`.
     #[kani::proof]
-    #[kani::unwind(6)]
+    #[kani::unwind(8)]
     fn set_replaces_in_place_or_appends() {
         let mut s = Structure::new();
         let pre: usize = kani::any();
@@ -132,36 +140,35 @@ mod kani_proofs {
         }
         let before = s.clone();
         let n = NAMES[(kani::any::<u8>() % 3) as usize];
-        let v = Var::Str(vec![kani::any()]);
-        let ret = s.set(n, v.clone());
+        let b: u8 = kani::any();
+        let ret = s.set(n, Var::Str(vec![b]));
 
-        assert_eq!(s.get(n), Some(&v));
-        let existed = before.get(n).is_some();
-        if existed {
-            assert_eq!(ret, before.get(n).cloned());
-            assert_eq!(s.len(), before.len());
-            for i in 0..before.len() {
-                assert_eq!(s.fields()[i].name, before.fields()[i].name);
-            }
+        assert!(s.get(n).map(byte) == Some(b));
+        if before.get(n).is_some() {
+            assert!(ret.as_ref().map(byte) == before.get(n).map(byte));
+            assert!(s.len() == before.len());
         } else {
-            assert_eq!(ret, None);
-            assert_eq!(s.len(), before.len() + 1);
-            assert_eq!(s.fields()[before.len()].name.as_deref(), Some(n));
+            assert!(ret.is_none());
+            assert!(s.len() == before.len() + 1);
+        }
+        for i in 0..before.len() {
+            assert!(s.fields()[i].name.as_deref() == before.fields()[i].name.as_deref());
         }
         for m in NAMES {
             if m != n {
-                assert_eq!(s.get(m), before.get(m));
+                assert!(s.get(m).map(byte) == before.get(m).map(byte));
             }
         }
     }
 
     /// An unnamed field never matches a name, not even the empty name.
     #[kani::proof]
+    #[kani::unwind(2)]
     fn push_unnamed_never_matches_a_name() {
         let mut s = Structure::new();
         s.push_unnamed(Var::Str(vec![]));
-        assert_eq!(s.len(), 1);
+        assert!(s.len() == 1);
         assert!(s.fields()[0].name.is_none());
-        assert_eq!(s.get(b""), None);
+        assert!(s.get(b"").is_none());
     }
 }

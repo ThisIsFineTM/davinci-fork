@@ -75,6 +75,7 @@ mod kani_proofs {
     /// `ff_format` prints the `FORMAT2STR` name for numeric cubes (`c/ff.c:652`, `c/init.c`).
     /// Only the storable formats can be an array here, so the unported ones cannot reach it.
     #[kani::proof]
+    #[kani::unwind(12)]
     fn type_name_and_format_match_the_c_names() {
         let code: u8 = kani::any::<u8>() % 6;
         let (f, want) = match code {
