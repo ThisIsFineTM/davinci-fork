@@ -85,28 +85,34 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `mult: unary | mult '*' unary | mult '/' unary | mult '%' unary`. Power is not ported, so it
-    /// stops here with `NotPorted`.
+    /// `mult: power | mult '*' power | mult '/' power | mult '%' power`.
     fn mult(&mut self) -> Result<Expr> {
-        let mut lhs = self.unary()?;
+        let mut lhs = self.power()?;
         loop {
             let op = match self.peek() {
                 Tok::Punct(b'*') => BinOp::Mul,
                 Tok::Punct(b'/') => BinOp::Div,
                 Tok::Punct(b'%') => BinOp::Mod,
-                Tok::Punct(b'^') => {
-                    return Err(ParseError::NotPorted(format!(
-                        "operator {}",
-                        self.peek_text()
-                    )));
-                }
                 _ => return Ok(lhs),
             };
             self.bump();
-            let rhs = self.unary()?;
+            let rhs = self.power()?;
             self.count_operator()?;
             lhs = binary_node(op, lhs, rhs);
         }
+    }
+
+    /// `power: unary | power '^' unary`, as `c/parser.y`. Left-associative, so `2^3^2` is `(2^3)^2`.
+    /// The right operand is a unary expression, so `2^-1` is valid and `-2^2` is `(-2)^2`.
+    fn power(&mut self) -> Result<Expr> {
+        let mut lhs = self.unary()?;
+        while *self.peek() == Tok::Punct(b'^') {
+            self.bump();
+            let rhs = self.unary()?;
+            self.count_operator()?;
+            lhs = binary_node(BinOp::Pow, lhs, rhs);
+        }
+        Ok(lhs)
     }
 
     /// `unary: postfix | '-' unary`. Runs one level of the grammar, like the other levels.

@@ -382,9 +382,13 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W6 — power `^`
 
-- [ ] Depends: W5. Files: as W3. Change: C's `^` (integer and float results per format).
-- [ ] Acceptance: `basic/math-op/test-pow`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W5. Files: `parser/expr.rs` (`power` level between `mult` and `unary`), `eval/ops.rs` (`power`,
+  shared `stored_double` with `%`), `ast.rs` (`BinOp::Pow`). Change: C's `^` on scalar integers. Float results wait for W7.
+- [x] Pin: `basic/math-op/test-pow-types` (new; passes on C, refused on Rust before the port).
+- [x] Acceptance: `basic/math-op/test-pow` reports `no differences`.
+- [x] Unit / Live: the common boxes. Live check: the dv_tests scripts that contain `^` (listed in the PR) and the
+  `%` pin are unchanged against the parent, except where a later blocker now shows. Perf: not measured.
+- PR: branch `port-w6-pow`.
 
 #### W7 — real literals
 

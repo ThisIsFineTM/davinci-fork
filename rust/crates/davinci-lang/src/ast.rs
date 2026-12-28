@@ -60,6 +60,7 @@ pub enum BinOp {
     Mul,
     Div,
     Mod,
+    Pow,
 }
 
 impl BinOp {
