@@ -298,29 +298,26 @@ pub fn storage_order(org: Org, shape: Shape) -> [(usize, usize); 3] {
     out
 }
 
-/// A subset of a cube, as C `extract_array` (`c/array.c`) takes it. `ranges` are the script's
-/// ranges on samples, lines and bands, in that order; an axis without one is the whole axis.
-///
-/// Returns `None` where C reports `Illegal range value.`: after the defaults, a bound below 1, a step
-/// below 1, `lo` above `hi`, or `hi` past the axis. The result has the same organization. The
-/// elements are copied in the order C copies them (the last physical axis outermost), so the
-/// result's memory layout is C's.
-pub fn extract(array: &Array, ranges: &[AxisRange]) -> Option<Array> {
-    let (shape, indices) = subset_positions(array, ranges)?;
-    Array::new(array.org(), shape, gather(array.data(), &indices)).ok()
+/// A subset of a cube, resolved against the cube: its shape, and each physical axis's first buffer
+/// index, step and count. C `fixup_ranges` (`c/array.c`).
+#[derive(Debug, Clone, Copy)]
+struct Subset {
+    shape: Shape,
+    lo: [usize; 3],
+    step: [usize; 3],
+    count: [usize; 3],
 }
 
-/// The subset that [`extract`] takes, as positions: its shape, and the buffer position in `array`
-/// of each of its elements, in the order [`extract`] copies them. `None` where `extract` refuses.
-///
-/// Element `n` of the subset, at buffer position `n` of an array of the subset's shape and `array`'s
-/// organization, is `indices[n]` of `array`. C: `fixup_ranges` and `extract_array` (`c/array.c`).
-pub fn subset_positions(array: &Array, ranges: &[AxisRange]) -> Option<(Shape, Vec<usize>)> {
+/// Resolves `ranges` against `array`, as C `extract_array` takes them. `None` where C reports
+/// `Illegal range value.`: after the defaults, a bound below 1, a step below 1, `lo` above `hi`, or
+/// `hi` past the axis. The ranges are the script's ranges on samples, lines and bands, in that order;
+/// an axis without one is the whole axis.
+fn subset_of(array: &Array, ranges: &[AxisRange]) -> Option<Subset> {
     let org = array.org();
     let sizes = physical_sizes(org, array.shape());
-    let mut lo = [0i64; 3];
-    let mut hi = [0i64; 3];
-    let mut step = [1i64; 3];
+    let mut lo = [0usize; 3];
+    let mut step = [1usize; 3];
+    let mut count = [0usize; 3];
     for (k, &axis) in ORDERS[org.code() as usize].iter().enumerate() {
         let range = ranges.get(k).copied().unwrap_or_default();
         let max = i64::try_from(sizes[axis]).ok()?;
@@ -330,52 +327,98 @@ pub fn subset_positions(array: &Array, ranges: &[AxisRange]) -> Option<(Shape, V
         if lo_k < 0 || hi_k < 0 || step_k < 0 || lo_k > hi_k || hi_k > max {
             return None;
         }
-        lo[axis] = lo_k - 1;
-        hi[axis] = hi_k - 1;
-        step[axis] = step_k;
-    }
-
-    let mut count = [0usize; 3];
-    for axis in 0..3 {
-        let n = (hi[axis] - lo[axis]) / step[axis] + 1;
+        lo[axis] = usize::try_from(lo_k - 1).ok()?;
+        step[axis] = usize::try_from(step_k).ok()?;
+        let n = (hi_k - lo_k) / step_k + 1;
         count[axis] = usize::try_from(n).ok()?;
     }
-
-    let [s0, s1, _] = sizes;
-    let mut indices = Vec::new();
-    let mut i = lo[2];
-    while i <= hi[2] {
-        let row = i as usize * s0 * s1;
-        let mut j = lo[1];
-        while j <= hi[1] {
-            let base = row + j as usize * s0;
-            let mut k = lo[0];
-            while k <= hi[0] {
-                indices.push(base + k as usize);
-                k += step[0];
-            }
-            j += step[1];
-        }
-        i += step[2];
-    }
-
     let shape = Shape::new(
         count[ORDERS[org.code() as usize][0]],
         count[ORDERS[org.code() as usize][1]],
         count[ORDERS[org.code() as usize][2]],
     );
-    Some((shape, indices))
+    Some(Subset {
+        shape,
+        lo,
+        step,
+        count,
+    })
 }
 
-/// The elements at the given buffer positions, in that order.
-fn gather(data: &ArrayData, indices: &[usize]) -> ArrayData {
+/// The shape of the subset that [`extract`] takes, or `None` where `extract` refuses.
+pub fn subset_shape(array: &Array, ranges: &[AxisRange]) -> Option<Shape> {
+    subset_of(array, ranges).map(|sub| sub.shape)
+}
+
+/// Calls `f` with the buffer position in an array of physical `sizes` of each element of `sub`, in
+/// storage order (the last physical axis outermost).
+fn for_each_position(sub: &Subset, sizes: [usize; 3], mut f: impl FnMut(usize)) {
+    let [s0, s1, _] = sizes;
+    for a2 in 0..sub.count[2] {
+        let row2 = (sub.lo[2] + a2 * sub.step[2]) * s0 * s1;
+        for a1 in 0..sub.count[1] {
+            let row1 = row2 + (sub.lo[1] + a1 * sub.step[1]) * s0;
+            for a0 in 0..sub.count[0] {
+                f(row1 + sub.lo[0] + a0 * sub.step[0]);
+            }
+        }
+    }
+}
+
+/// The subset that [`extract`] takes, as positions: its shape, and the buffer position in `array`
+/// of each of its elements, in the order [`extract`] copies them. `None` where `extract` refuses.
+///
+/// Element `n` of the subset, at buffer position `n` of an array of the subset's shape and `array`'s
+/// organization, is `indices[n]` of `array`. C: `fixup_ranges` and `extract_array` (`c/array.c`).
+pub fn subset_positions(array: &Array, ranges: &[AxisRange]) -> Option<(Shape, Vec<usize>)> {
+    let sub = subset_of(array, ranges)?;
+    let mut indices = Vec::with_capacity(sub.shape.element_count().ok()?);
+    for_each_position(&sub, physical_sizes(array.org(), array.shape()), |p| {
+        indices.push(p);
+    });
+    Some((sub.shape, indices))
+}
+
+/// A subset of a cube, as C `extract_array` (`c/array.c`) takes it. `ranges` are the script's
+/// ranges on samples, lines and bands, in that order; an axis without one is the whole axis.
+///
+/// Returns `None` where C reports `Illegal range value.`: after the defaults, a bound below 1, a step
+/// below 1, `lo` above `hi`, or `hi` past the axis. The result has the same organization. The
+/// elements are copied in the order C copies them (the last physical axis outermost), so the
+/// result's memory layout is C's.
+pub fn extract(array: &Array, ranges: &[AxisRange]) -> Option<Array> {
+    let sub = subset_of(array, ranges)?;
+    let data = copy_subset(array.data(), &sub, physical_sizes(array.org(), array.shape()));
+    Array::new(array.org(), sub.shape, data).ok()
+}
+
+/// The elements of `sub` from a buffer of physical `sizes`, in storage order. A run along the first
+/// physical axis is copied as a slice when its step is one.
+fn copy_subset(data: &ArrayData, sub: &Subset, sizes: [usize; 3]) -> ArrayData {
+    fn runs<T: Copy>(src: &[T], sub: &Subset, sizes: [usize; 3]) -> Vec<T> {
+        let [s0, s1, _] = sizes;
+        let total = sub.count[0] * sub.count[1] * sub.count[2];
+        let mut out = Vec::with_capacity(total);
+        for a2 in 0..sub.count[2] {
+            let plane = (sub.lo[2] + a2 * sub.step[2]) * s0 * s1;
+            for a1 in 0..sub.count[1] {
+                let start = plane + (sub.lo[1] + a1 * sub.step[1]) * s0 + sub.lo[0];
+                if sub.step[0] == 1 {
+                    out.extend_from_slice(&src[start..start + sub.count[0]]);
+                } else {
+                    out.extend((0..sub.count[0]).map(|a0| src[start + a0 * sub.step[0]]));
+                }
+            }
+        }
+        out
+    }
     match data {
-        ArrayData::Byte(v) => ArrayData::Byte(indices.iter().map(|&i| v[i]).collect()),
-        ArrayData::Short(v) => ArrayData::Short(indices.iter().map(|&i| v[i]).collect()),
-        ArrayData::Int(v) => ArrayData::Int(indices.iter().map(|&i| v[i]).collect()),
-        ArrayData::Long(v) => ArrayData::Long(indices.iter().map(|&i| v[i]).collect()),
-        ArrayData::Float(v) => ArrayData::Float(indices.iter().map(|&i| v[i]).collect()),
-        ArrayData::Double(v) => ArrayData::Double(indices.iter().map(|&i| v[i]).collect()),
+        ArrayData::Byte(v) => ArrayData::Byte(runs(v, sub, sizes)),
+        ArrayData::Short(v) => ArrayData::Short(runs(v, sub, sizes)),
+        ArrayData::Int(v) => ArrayData::Int(runs(v, sub, sizes)),
+        ArrayData::Long(v) => ArrayData::Long(runs(v, sub, sizes)),
+        ArrayData::Float(v) => ArrayData::Float(runs(v, sub, sizes)),
+        ArrayData::Double(v) => ArrayData::Double(runs(v, sub, sizes)),
     }
 }
 
@@ -397,10 +440,10 @@ impl Array {
     ///
     /// `None` is returned only if an index cannot be formed (an internal error, not a script error).
     pub fn replace_subset(&mut self, ranges: &[AxisRange], src: &Self) -> Option<Replace> {
-        let Some((shape, positions)) = subset_positions(self, ranges) else {
+        let Some(sub) = subset_of(self, ranges) else {
             return Some(Replace::Illegal);
         };
-        let count = [shape.samples(), shape.lines(), shape.bands()];
+        let count = [sub.shape.samples(), sub.shape.lines(), sub.shape.bands()];
         let src_shape = src.shape();
         let src_size = [src_shape.samples(), src_shape.lines(), src_shape.bands()];
         for axis in 0..3 {
@@ -408,18 +451,37 @@ impl Array {
                 return Some(Replace::SizeMismatch);
             }
         }
-        // Each source axis is at least 1 here, so the remainders below are defined.
-        for (n, &pos) in positions.iter().enumerate() {
-            let (i, j, k) = element_coordinates(self.org, shape, n);
-            let s = element_index(
-                src.org,
-                src_shape,
-                i % src_size[0],
-                j % src_size[1],
-                k % src_size[2],
-            )
-            .ok()?;
-            self.data.store_from(pos, &src.data, s, Store::Saturate)?;
+        // The source element of a subset element is at the source's index for the coordinates taken
+        // modulo its sizes. The index is linear in each coordinate, so each axis contributes a table
+        // built once, and no division runs per element.
+        let mut contribution: [Vec<usize>; 3] = Default::default();
+        for k in 0..3 {
+            let mut unit = [0usize; 3];
+            unit[k] = 1;
+            let stride = if src_size[k] > 1 {
+                element_index(src.org, src_shape, unit[0], unit[1], unit[2]).ok()?
+            } else {
+                0
+            };
+            contribution[k] = (0..count[k]).map(|t| (t % src_size[k]) * stride).collect();
+        }
+        // Physical axis `p` of the subset holds script axis `order[p].0`.
+        let order = storage_order(self.org, sub.shape);
+        let sizes = physical_sizes(self.org, self.shape);
+        let [c0, c1, c2] = sub.count;
+        let [s0, s1, _] = sizes;
+        for a2 in 0..c2 {
+            let plane = (sub.lo[2] + a2 * sub.step[2]) * s0 * s1;
+            for a1 in 0..c1 {
+                let row = plane + (sub.lo[1] + a1 * sub.step[1]) * s0;
+                for a0 in 0..c0 {
+                    let pos = row + sub.lo[0] + a0 * sub.step[0];
+                    let coords = [a0, a1, a2];
+                    let from = (0..3).map(|p| contribution[order[p].0][coords[p]]).sum();
+                    self.data
+                        .store_from(pos, &src.data, from, Store::Saturate)?;
+                }
+            }
         }
         Some(Replace::Written)
     }
