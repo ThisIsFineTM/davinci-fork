@@ -798,7 +798,7 @@ ff_create(vfuncptr func, Var * arg)
     else if (!strcasecmp(format_str, "double")) format = DOUBLE;
   }
   if (x < 0 || y < 0 || z <0 || (x==0 && y==0 && z==0)) {
-    parse_error("create(): invalid dimensions: %dx%dx%d\n", x,y,z);
+    parse_error("create(): invalid dimensions: %zux%zux%zu\n", x,y,z);
     return(NULL);
   }
 
@@ -1736,7 +1736,7 @@ ff_resize(vfuncptr func, Var * arg)
     return(NULL);
   }
   if (((size_t)x)*((size_t)y)*((size_t)z) != V_DSIZE(obj)) {
-    parse_error("Illegal dimensions: %dx%dx%d != %d\n",
+    parse_error("Illegal dimensions: %dx%dx%d != %zu\n",
                 x, y, z, V_DSIZE(obj));
     return(NULL);
   }

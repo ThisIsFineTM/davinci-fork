@@ -190,7 +190,7 @@ ff_realfft3(vfuncptr func, Var * arg)
 
   n = V_DSIZE(obj);
   if (n > INT_MAX){
-  	parse_error("%s: fft function does not handle objects greater than %ld bytes.\n", func->name, INT_MAX);
+  	parse_error("%s: fft function does not handle objects greater than %d bytes.\n", func->name, INT_MAX);
   	return NULL;
   }
 
