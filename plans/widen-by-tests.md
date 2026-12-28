@@ -511,10 +511,15 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W19 — struct constructor `{ name=value, ... }`
 
-- [ ] Depends: W11. Files: `parser/expr.rs`, `eval/mod.rs`, `davinci-core/src/structure.rs` (orchestrator; ask).
-- [ ] Change: a `Var::Struct` value, as C's `ID_CONSTRUCT`.
-- [ ] Acceptance (after B14 and IO0): `basic/misc-func/test-fexists`, `io/csv/test-csv`, `io/test-fits-bintable`, `io/test-hdf`.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W11 (done). Files: `parser/postfix.rs`, `parser/stmt.rs`, `ast.rs` (`Expr::Construct`), `eval/mod.rs` (`construct`), `print.rs` (struct printing). `davinci-core/src/structure.rs` is unchanged (its `set`, `push_unnamed` and `fields` already serve). Branch `port-w19`, PR: pending.
+- [x] Change: `{ args }` is a `Var::Struct`, as C's `ID_CONSTRUCT` and `create_struct`. `{ }` is an empty struct. Named fields replace in place. Every value is evaluated first, and names are read after (`{a=u, b=(u=7)}` gives `a` 7). A positional value that failed is left out; an unset name fails the constructor with `Unable to find variable: NAME`. A constructor is an operand: `{a=1}+1` parses, then refuses. Struct printing: `struct, N elements`, fields one level down, `...` past depth 2 (C `DEPTH`).
+- [x] Pin: `dv_tests/basic/struct/test-struct-constructor` (RED on `a4a2d6f`: C rc 0, Rust rc 125 `not ported: struct constructor`; GREEN: `davinci-diff` `no differences`).
+- [x] Divergences A and B (`docs/porting/divergences.md`): every row that was refused now prints what C prints; checked on the Rust binary (see the PR).
+- [ ] Still refused, named: struct arithmetic and comparison (C: `Can only add structs to structs`, `Structures both contain element named`), `-x` on a struct, `x//y` with a struct (C: `cat(), improper object specified`), indexing a struct (`x[1]`, W18), `if (x)` and `while (x)` on a struct (C: true; Rust: `not ported`), `printf` of a struct (B8).
+- [x] Acceptance: `basic/misc-func/test-fexists` reports `no differences` (vacuous: `good` and `bad` are not set in the script, so both sides pass). `basic/misc-func/test-length` still refuses at `concatenating numbers` (`results // (...)`, the W8 leftover: number `//` number). The io scripts need IO0.
+- [ ] Unit / Live / Perf: the common boxes. Live: `davinci-diff` on the pin and the probe sets; the base-vs-head sweep of `basic/` and `sort/` (see the PR).
+- Found, not fixed (C bugs, for `main`): a keyword argument whose value failed crashes the constructor: `{a=nosuch(1)}`, `{a=length()}`, `{a=create(0,0,0)}`, `{a=1//u}`, `{a=u+1}` (the last after `Variable not found: u`). Reproducers in the PR body.
+- Open, not decided: a leading comma in a constructor or a call is accepted by C (`{,a=1}` and `length(,1)` give 1 field and 1). Rust gives a parse error. The rule is in the parser for calls too, so it is not W19's alone.
 
 #### W17 — member access `x.name`
 
