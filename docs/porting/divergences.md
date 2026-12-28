@@ -30,6 +30,7 @@ No data file in this repo, LFS files included, was found with 5-byte floats.
 |----------|-------|
 | `write_isis` writes double suffix planes as 8-byte items under `SUFFIX_BYTES = 4` | Reject, narrow to float, or support 8 bytes? |
 | `write_isis_planes` (`c/dvio_isis.c`) has no BIL branch | Suffix round trips in BIL gave no result |
+| A PGM/PPM file whose plain-text header comment runs to end of file hangs C: `P2\n2 1\n255\n# unterminated` never returns (`get_int` in `c/iomedley/io_pnm.c` loops on EOF). The Rust reader (`pnm.rs`, IO4) ends the comment at EOF and reads the pixels as missing, so both are 255. | Is 255, 255 the fix? A C fix needs a test that fails by timing out. Same loop in `getbit`. |
 | A user function with its statements on the `define` line: `define f(x){ y=3; z=4; return(y+z); }` gives `Variable not found` and a parse error. **Fixed in entry 9** (`main` [#28](https://github.com/ThisIsFineTM/davinci-fork/pull/28), `davinci-rs` [#29](https://github.com/ThisIsFineTM/davinci-fork/pull/29)). The block inside a statement on one line, `if (x) { y=3; }`, is ruled: match C (see "Ambiguous behaviors", A). | See entry 9. |
 
 ## C parser bugs (fixed entries are marked)
