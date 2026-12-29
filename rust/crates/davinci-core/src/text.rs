@@ -3,16 +3,21 @@
 //! To port from: `c/parser.h` (`struct _text`, lines 135-138), `c/ff_text.c`
 //! (`newText`, `ff_create_text`), and `free_var` in `c/symbol.c` (`ID_TEXT`).
 
+use std::rc::Rc;
+
 /// A list of byte strings. C keeps the row count and the `char **` separately (`Row`, `text`).
-/// Here the count is the length of the list, so the two cannot disagree.
+/// Here the count is the length of the list, so the two cannot disagree. A clone shares the rows, so
+/// reading a variable does not copy them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextArray {
-    rows: Vec<Vec<u8>>,
+    rows: Rc<Vec<Vec<u8>>>,
 }
 
 impl TextArray {
     pub fn new(rows: Vec<Vec<u8>>) -> Self {
-        Self { rows }
+        Self {
+            rows: Rc::new(rows),
+        }
     }
 
     pub fn len(&self) -> usize {
