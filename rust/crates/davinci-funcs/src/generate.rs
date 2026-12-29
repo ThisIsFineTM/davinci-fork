@@ -274,6 +274,9 @@ pub fn create(spec: CreateSpec) -> Result<Var, Refusal> {
         if step == 0.0 {
             // Element 0 holds `start`, and the rest are copies of it.
             fill(&mut data, start);
+        } else if org == Org::Bsq {
+            // In BSQ the buffer position is the count itself, so the counted values run in storage order.
+            count_in_order(&mut data, start, step);
         } else {
             let mut count: u64 = 0;
             for k in 0..shape.bands() {
@@ -406,6 +409,44 @@ fn set(data: &mut ArrayData, index: usize, v: f64) {
         ArrayData::Long(d) => d[index] = long_value_of(v),
         ArrayData::Float(d) => d[index] = v as f32,
         ArrayData::Double(d) => d[index] = v,
+    }
+}
+
+/// [`set`] at buffer position `p` = count, for every `p`, with `v = count * step + start`: the same
+/// conversion as [`set`], with the format matched once rather than per element.
+fn count_in_order(data: &mut ArrayData, start: f64, step: f64) {
+    let value = |count: usize| count as f64 * step + start;
+    match data {
+        ArrayData::Byte(d) => {
+            for (p, slot) in d.iter_mut().enumerate() {
+                *slot = byte_of(value(p));
+            }
+        }
+        ArrayData::Short(d) => {
+            for (p, slot) in d.iter_mut().enumerate() {
+                *slot = short_of(value(p));
+            }
+        }
+        ArrayData::Int(d) => {
+            for (p, slot) in d.iter_mut().enumerate() {
+                *slot = int_of(value(p));
+            }
+        }
+        ArrayData::Long(d) => {
+            for (p, slot) in d.iter_mut().enumerate() {
+                *slot = long_value_of(value(p));
+            }
+        }
+        ArrayData::Float(d) => {
+            for (p, slot) in d.iter_mut().enumerate() {
+                *slot = value(p) as f32;
+            }
+        }
+        ArrayData::Double(d) => {
+            for (p, slot) in d.iter_mut().enumerate() {
+                *slot = value(p);
+            }
+        }
     }
 }
 
@@ -586,6 +627,34 @@ mod tests {
         rng.srand48(-5);
         assert_eq!(rng.mrand48(), -786_767_173);
         assert_eq!(rng.mrand48(), 974_741_364);
+    }
+
+    #[test]
+    fn count_in_order_matches_the_element_setter_in_every_format() {
+        for format in [
+            Format::Byte,
+            Format::Short,
+            Format::Int,
+            Format::Long,
+            Format::Float,
+            Format::Double,
+        ] {
+            for (start, step) in [
+                (0.0, 1.0),
+                (250.0, 3.0),
+                (-7.5, 0.5),
+                (1e10, 1e9),
+                (-2.0, -1.25),
+            ] {
+                let mut fast = ArrayData::zeroed(format, 9).expect("allocated");
+                count_in_order(&mut fast, start, step);
+                let mut slow = ArrayData::zeroed(format, 9).expect("allocated");
+                for p in 0..9 {
+                    set(&mut slow, p, p as f64 * step + start);
+                }
+                assert_eq!(fast, slow, "{format:?} start {start} step {step}");
+            }
+        }
     }
 
     #[test]
