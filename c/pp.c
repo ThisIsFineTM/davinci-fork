@@ -824,18 +824,27 @@ pp_argv(Var *left, Var *right)
     scope = scope_tos();
 
     if (right != NULL) {
-        if (strcasecmp(V_NAME(left), "argv")) {
-            sprintf(error_buf, "Unable to subscript $%s", V_NAME(left));
+        /* left is a number for $1[n], which has no name. */
+        if (V_NAME(left) == NULL || strcasecmp(V_NAME(left), "argv")) {
+            if (V_NAME(left) != NULL) {
+                sprintf(error_buf, "Unable to subscript $%s", V_NAME(left));
+            } else {
+                sprintf(error_buf, "Unable to subscript $%d", extract_int(left, 0));
+            }
             parse_error(NULL);
             return(NULL);
         }
         v = eval(right);
+        if (v == NULL || V_TYPE(v) != ID_VAL) {
+            parse_error("$argv needs a number as its index");
+            return(NULL);
+        }
     } else {
         v = left;
     }
 
     if (V_TYPE(v) == ID_VAL) {
-        n = V_INT(v);
+        n = extract_int(v, 0);
 		v = dd_get_argv(scope, n);
 		if (v == NULL)  {
             parse_error("Argument does not exist: $%d\n", n);
