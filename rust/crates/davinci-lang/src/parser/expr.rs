@@ -28,6 +28,10 @@ impl<'a> Parser<'a> {
                     Expr::Name(name) => Target::Name(name),
                     Expr::Index { base, ranges } => Target::Index(self.index_base(*base)?, ranges),
                     Expr::WhereIndex { base, cond } => Target::Where(self.index_base(*base)?, cond),
+                    // C assigns to a member (`ID_DEREF`); that is not ported yet.
+                    Expr::Member { .. } => {
+                        return Err(ParseError::NotPorted("assignment to a member".into()));
+                    }
                     _ => return Err(self.syntax()),
                 };
                 self.bump();
@@ -71,13 +75,15 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The error for a compound assignment whose target is not a plain name. An index is valid C
-    /// (`x[1] += 5`) but its compound assignment is not ported; anything else is a syntax error.
+    /// The error for a compound assignment whose target is not a plain name. An index or a member is
+    /// valid C (`x[1] += 5`, `s.a += 5`) but its compound assignment is not ported; anything else is a
+    /// syntax error.
     fn assigned_to_non_name(&self, target: &Expr) -> ParseError {
         match target {
             Expr::Index { .. } | Expr::WhereIndex { .. } => {
                 ParseError::NotPorted("assignment to an index".into())
             }
+            Expr::Member { .. } => ParseError::NotPorted("assignment to a member".into()),
             _ => self.syntax(),
         }
     }

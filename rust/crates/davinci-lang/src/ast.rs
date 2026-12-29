@@ -87,6 +87,9 @@ pub enum Expr {
         base: Box<Expr>,
         ranges: Vec<Subscript>,
     },
+    /// `base.name` (C `ID_DEREF`): the element `name` of a structure. Reading is ported; assigning to it
+    /// is refused by the parser.
+    Member { base: Box<Expr>, name: String },
     /// `name[ranges] = value` (C `ID_SET` of `ID_ARRAY`). The base is a plain name: an index of an
     /// index is refused by the parser.
     AssignIndex {

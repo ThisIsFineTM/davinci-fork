@@ -1,0 +1,15 @@
+# A structure element is read as name.member (c/p.c ID_DEREF, c/ff_struct.c find_struct). Members nest,
+# and a parenthesised structure, a member in an expression, a call's result and a copy of an element all
+# read the same value. A missing member or a non-structure base fails with a message, which is tested
+# in the unit tests of rust/crates/davinci-lang/src/eval/member.rs, not here.
+s = { a=1, b="x", c={ d=2 } }
+if (s.a != 1) exit(1);
+if (s.b != "x") exit(1);
+if (s.c.d != 2) exit(1);
+if ((s).a != 1) exit(1);
+if (s . a + s.c.d != 3) exit(1);
+define f(x) { return({ k=x }); }
+if (f(x=4).k != 4) exit(1);
+t = s.c
+if (t.d != 2) exit(1);
+exit(0);
