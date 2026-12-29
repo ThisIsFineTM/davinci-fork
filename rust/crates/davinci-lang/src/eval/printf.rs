@@ -12,6 +12,7 @@ use davinci_core::Var;
 use davinci_funcs::printf::{self, FormatArg, FormatError};
 use davinci_funcs::strings::{self, ExpandError};
 
+use super::argument::NAMELESS;
 use super::{Eval, Interp, Quit, Value};
 use crate::ast::CallArg;
 
@@ -87,6 +88,7 @@ impl Interp<'_> {
             .into_iter()
             .filter_map(|value| match self.resolve(value) {
                 Value::Set(var) => Some(FormatArg::Var(var)),
+                Value::Name(name) if name == NAMELESS => Some(FormatArg::NoValue),
                 Value::Name(name) => Some(FormatArg::Unset(name)),
                 Value::Failed => None,
             })

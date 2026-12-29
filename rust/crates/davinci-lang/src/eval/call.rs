@@ -18,6 +18,7 @@ use davinci_funcs::{strings, system};
 use std::mem;
 use std::rc::Rc;
 
+use super::argument::{NAMELESS, Positional, bind_arguments};
 use super::real;
 use super::{Eval, Interp, Quit, Value, int_scalar, int_var};
 use crate::ast::{CallArg, Expr};
@@ -73,6 +74,20 @@ impl Param {
     }
 }
 
+impl Param {
+    /// The type as an error message names it.
+    fn kind(self) -> &'static str {
+        match self {
+            Param::Str(_) => "STRING",
+            Param::Int(_) => "INT",
+            Param::Val(_) => "VAL",
+            Param::Dbl(_) => "DOUBLE",
+            Param::Flt(_) => "FLOAT",
+            Param::Any(_) | Param::Enum(..) => "",
+        }
+    }
+}
+
 /// An argument after `parse_args`. `Missing` is a parameter with no value: C passes NULL for it,
 /// which is also what an argument that failed to evaluate becomes.
 enum Arg {
@@ -103,16 +118,16 @@ impl Interp<'_> {
 
     /// C `dispatch_ufunc`. Every argument is evaluated first, in order. Then each one is bound in
     /// the new scope: a keyword sets the parameter it names (a value with no value unsets it), and a
-    /// positional argument counts toward the limits and binds nothing. A keyword is bound to the
-    /// caller's own variable or element where there is one, and to a value of its own otherwise. The
-    /// body then runs in that scope and the value of `return` is the call's value.
+    /// positional argument is the next of `$1`, `$2` and so on (see `eval/argument.rs`). Either is
+    /// bound to the caller's own variable or element where there is one, and to a value of its own
+    /// otherwise. The body then runs in that scope and the value of `return` is the call's value.
     fn dispatch(&mut self, define: &Define, args: &[CallArg]) -> Eval {
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
             values.push((arg, self.eval(&arg.value)?));
         }
         let mut scope = Scope::new();
-        let mut argc: i64 = 0;
+        let mut positional = Vec::new();
         for (arg, value) in values {
             match arg.name.as_deref() {
                 Some(key) => {
@@ -122,22 +137,24 @@ impl Interp<'_> {
                             define.name
                         )));
                     }
-                    match (self.place_of(&arg.value), value) {
-                        (_, Value::Failed) => scope.remove(key),
-                        (Some(place), _) => scope.bind(key, Slot::Ref(place)),
-                        (None, value) => {
-                            let value = self.resolve(value);
-                            let nameless = !matches!(value, Value::Name(_));
-                            scope.bind(key, Slot::Own { value, nameless });
-                        }
+                    match self.slot_for(&arg.value, value) {
+                        Some(slot) => scope.bind(key, slot),
+                        None => scope.remove(key),
                     }
                 }
                 None => {
                     // C leaves a positional argument with no value out of the count.
-                    if self.resolve(value) == Value::Failed {
+                    let Some(slot) = self.slot_for(&arg.value, value) else {
                         continue;
-                    }
-                    argc += 1;
+                    };
+                    let name = match &arg.value {
+                        Expr::Assign { name, .. } | Expr::Update { name, .. } => {
+                            self.variable_name(&Expr::Name(name.clone()))
+                        }
+                        expr => self.variable_name(expr),
+                    };
+                    positional.push(Positional { slot, name });
+                    let argc = positional.len() as i64;
                     if define.max_args >= 0 && argc > define.max_args {
                         return Ok(self.fail(format!(
                             "error: Too many arguments to ufunc: {}().  Only expecting {}",
@@ -147,7 +164,7 @@ impl Interp<'_> {
                 }
             }
         }
-        if define.min_args > 0 && argc < define.min_args {
+        if define.min_args > 0 && (positional.len() as i64) < define.min_args {
             return Ok(self.fail(format!(
                 "error: Not enough arguments to ufunc: {}().  Expecting {}.",
                 define.name, define.min_args
@@ -157,6 +174,7 @@ impl Interp<'_> {
             // C: `parse_error("%s(): recursion too deep", f->name)`. The call gives NULL and the run goes on.
             return Ok(self.fail(format!("{}(): recursion too deep", define.name)));
         }
+        bind_arguments(&mut scope, positional);
         let outer = Frame {
             broken: mem::take(&mut self.broken),
             loop_depth: mem::take(&mut self.loop_depth),
@@ -182,7 +200,33 @@ impl Interp<'_> {
         self.rval = outer.rval;
         self.returned = outer.returned;
         ran?;
-        Ok(value.unwrap_or(Value::Failed))
+        Ok(match value {
+            // C takes the name away from the value it gives the caller.
+            Some(Value::Name(_)) => Value::Name(NAMELESS.to_owned()),
+            Some(value) => value,
+            None => Value::Failed,
+        })
+    }
+
+    /// What an argument of a call is bound to: the caller's own value where `expr` is one, or else a
+    /// value of its own. `None` when it failed.
+    fn slot_for(&self, expr: &Expr, value: Value) -> Option<Slot> {
+        let place = match &value {
+            Value::Failed => return None,
+            // The value of `$1` or `$argv[1]` is the name it is kept under.
+            Value::Name(name) if matches!(expr, Expr::Argument { .. }) => {
+                self.place_of(&Expr::Name(name.clone()))
+            }
+            _ => self.place_of(expr),
+        };
+        Some(match place {
+            Some(place) => Slot::Ref(place),
+            None => {
+                let value = self.resolve(value);
+                let nameless = !matches!(value, Value::Name(_));
+                Slot::Own { value, nameless }
+            }
+        })
     }
 
     /// Stores a define, as C's `save_ufunc` does after `load_function` reads it. The checks and the
@@ -557,6 +601,24 @@ impl Interp<'_> {
                         }
                     }
                 }
+                // An argument with no value is of the wrong type for any parameter that has one.
+                (Value::Name(var), param) if var == NAMELESS => {
+                    match param {
+                        Param::Str(_) => self.fail(format!(
+                            "Illegal argument to function {name}(), expected STRING"
+                        )),
+                        Param::Int(key) | Param::Val(key) | Param::Dbl(key) | Param::Flt(key) => {
+                            let kind = param.kind();
+                            self.fail(format!(
+                                "Illegal argument {name}(...{key}=...), expected {kind}"
+                            ))
+                        }
+                        Param::Any(_) | Param::Enum(..) => {
+                            self.not_ported(&format!("{name} of an argument with no value"))
+                        }
+                    };
+                    return Ok(None);
+                }
                 (Value::Name(var), _) => {
                     self.fail(format!("{name}: Variable not found: {var}"));
                     return Ok(None);
@@ -741,7 +803,12 @@ impl Interp<'_> {
     /// Any other argument list gives 0 without evaluating anything, and so does a keyword.
     fn has_value_call(&mut self, args: &[CallArg]) -> Eval {
         let set = match args {
-            [arg] if arg.name.is_none() => matches!(self.eval_now(&arg.value)?, Value::Set(_)),
+            // C finds an argument that was given a name with no value to be a value.
+            [arg] if arg.name.is_none() => match self.eval_now(&arg.value)? {
+                Value::Set(_) => true,
+                Value::Name(name) => name == NAMELESS,
+                Value::Failed => false,
+            },
             _ => false,
         };
         Ok(Value::Set(int_var(Format::Int, i64::from(set))))

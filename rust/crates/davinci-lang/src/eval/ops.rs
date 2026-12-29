@@ -10,6 +10,7 @@ use davinci_core::{
     element_index,
 };
 
+use super::argument::NAMELESS;
 use super::real::round_to;
 use super::{Eval, Interp, Value, int_scalar, int_var, numeric_scalar};
 use crate::ast::{BinOp, Expr};
@@ -84,6 +85,9 @@ impl Interp<'_> {
         }
         match self.resolve(value) {
             Value::Set(var) => Ok(Operand::Var(var)),
+            Value::Name(name) if name == NAMELESS => {
+                Err(self.fail("math operation illegal on non-values"))
+            }
             Value::Name(name) => Err(self.fail(format!("error: Variable not found: {name}"))),
             Value::Failed => Err(Value::Failed),
         }

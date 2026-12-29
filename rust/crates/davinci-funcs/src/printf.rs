@@ -12,11 +12,13 @@ use davinci_core::Var;
 
 use crate::generate::{first_double, first_int, first_long};
 
-/// An argument after the format, read already. `Unset` is a name that has no value.
+/// An argument after the format, read already. `Unset` is a name that has no value, and `NoValue` is
+/// a function's argument that was given one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FormatArg {
     Var(Var),
     Unset(String),
+    NoValue,
 }
 
 /// Why a format gave nothing.
@@ -54,9 +56,11 @@ struct Spec {
 struct Args<'a>(std::slice::Iter<'a, FormatArg>);
 
 impl<'a> Args<'a> {
-    fn next(&mut self) -> Result<&'a Var> {
+    /// The next argument, or `None` for one that is of no type a conversion reads.
+    fn next(&mut self) -> Result<Option<&'a Var>> {
         match self.0.next() {
-            Some(FormatArg::Var(var)) => Ok(var),
+            Some(FormatArg::Var(var)) => Ok(Some(var)),
+            Some(FormatArg::NoValue) => Ok(None),
             Some(FormatArg::Unset(name)) => Err(FormatError::Message(format!(
                 "error: Variable not found: {name}"
             ))),
@@ -67,7 +71,7 @@ impl<'a> Args<'a> {
     /// The next argument, which must be numeric. Its first element is read.
     fn number(&mut self) -> Result<&'a Var> {
         match self.next()? {
-            var @ Var::Array(_) => Ok(var),
+            Some(var @ Var::Array(_)) => Ok(var),
             _ => Err(FormatError::Message(
                 "error: sprintf: Expected a value".to_owned(),
             )),
@@ -76,7 +80,7 @@ impl<'a> Args<'a> {
 
     fn string(&mut self) -> Result<&'a [u8]> {
         match self.next()? {
-            Var::Str(bytes) => Ok(c_str(bytes)),
+            Some(Var::Str(bytes)) => Ok(c_str(bytes)),
             _ => Err(FormatError::Message(
                 "sprintf: Expected a string".to_owned(),
             )),
@@ -87,8 +91,8 @@ impl<'a> Args<'a> {
     /// gives NUL (C leaves the character unset).
     fn character(&mut self) -> Result<u8> {
         Ok(match self.next()? {
-            var @ Var::Array(_) => first_int(var) as u8,
-            Var::Str(bytes) => bytes.first().copied().unwrap_or(0),
+            Some(var @ Var::Array(_)) => first_int(var) as u8,
+            Some(Var::Str(bytes)) => bytes.first().copied().unwrap_or(0),
             _ => 0,
         })
     }

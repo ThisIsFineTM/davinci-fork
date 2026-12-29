@@ -10,6 +10,7 @@
 //! The evaluator is split by family: `ops` (binary operators), `real` (float and double scalars),
 //! `call` (functions) and `stmt` (statements).
 
+mod argument;
 mod call;
 mod concat;
 mod index;
@@ -30,6 +31,7 @@ use crate::ast::{BinOp, CallArg, Expr};
 use crate::print;
 use crate::scope::{RESERVED, Scope};
 use crate::ufunc::Ufuncs;
+use argument::NAMELESS;
 
 /// What an expression produced.
 #[derive(Debug, Clone, PartialEq)]
@@ -196,6 +198,10 @@ impl<'w> Interp<'w> {
             Expr::Name(name) => Value::Name(name.clone()),
             Expr::Assign { name, value } => return self.assign(name, value),
             Expr::Update { name, op, value } => return self.update(name, *op, value),
+            Expr::Argument {
+                argument,
+                subscript,
+            } => return self.argument(argument, subscript.as_deref()),
             Expr::Neg(operand) => return self.negate(operand),
             Expr::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs),
             Expr::Concat { lhs, rhs } => return self.concat(lhs, rhs),
@@ -256,6 +262,8 @@ impl<'w> Interp<'w> {
                 self.write(name, var.clone());
                 Value::Set(var)
             }
+            // C stores an argument that has no value without a word, and the name stays unset.
+            Value::Name(source) if source == NAMELESS => Value::Failed,
             Value::Name(source) => self.fail(format!("Variable not found: {source}")),
             Value::Failed => Value::Failed,
         })
@@ -279,6 +287,9 @@ impl<'w> Interp<'w> {
         for (name, value) in values {
             let var = match self.resolve(value) {
                 Value::Set(var) => var,
+                Value::Name(unset) if unset == NAMELESS => {
+                    return Ok(self.not_ported("a structure with an element that has no value"));
+                }
                 Value::Name(unset) => {
                     return Ok(self.fail(format!("Unable to find variable: {unset}")));
                 }

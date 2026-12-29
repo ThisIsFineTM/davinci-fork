@@ -44,6 +44,15 @@ pub enum Stmt {
     Define(Box<Define>),
 }
 
+/// What follows a `$` (C `ID_ARGV`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Argument {
+    /// `$n`: an argument of the running function. `$0` is their count.
+    Number(i32),
+    /// `$argc`, `$argv`, or the name of an environment variable.
+    Name(String),
+}
+
 /// An expression.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
@@ -64,6 +73,12 @@ pub enum Expr {
         name: String,
         op: BinOp,
         value: Box<Expr>,
+    },
+    /// `$n`, `$NAME` and `$argv[subscript]` (C `ID_ARGV`). Any name parses with a subscript, and only
+    /// `$argv` evaluates with one.
+    Argument {
+        argument: Argument,
+        subscript: Option<Box<Expr>>,
     },
     /// Unary minus (C `ID_UMINUS`).
     Neg(Box<Expr>),
