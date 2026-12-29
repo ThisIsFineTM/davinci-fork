@@ -1,0 +1,44 @@
+# Writing into an index of a text array (C `set_text`, c/ff_text.c): the first range is the
+# columns and the second the rows. Reading text by index is not ported, so what each write left
+# is printed and compared between the binaries.
+t=clone("", y=3)
+t[,1]="hello"
+t[,2]="world"
+t[,3]="abc"
+t
+t[1]="Z"
+t
+t[2:3,2]="Q"
+t
+t[10,1]="W"
+t
+t[,5]="x"
+t[3:1]="x"
+t
+u=clone("", y=3)
+u[,1]="11"
+u[,2]="22"
+u[,3]="33"
+t[1]=u
+t
+y=(t[1,1]="R")
+y
+t[2:100,1:3:2]="end"
+t
+s={t=clone("", y=2)}
+s.t[,1]="abc"
+s.t[,2]="def"
+s.t[2]="ZZ"
+s.t
+define row(a) {
+	a[,1]="new"
+}
+row(a=s.t)
+s.t
+row(a=t)
+t
+t[1]=clone("", y=3)
+t[,1]=""
+t
+
+exit(0);
