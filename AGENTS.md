@@ -24,6 +24,22 @@ This document wins where the two differ:
 - **This is Claude Code.** Use `general-purpose` for `poteto-agent` and available models for its model names.
   Where it needs a tool that is absent (`/deslop`, `control-cli`, `comment-sicko`), say the step was skipped.
 
+## Transient files go in RAM
+
+`/tmp` on this machine writes to persistent storage. Put every temporary file, log, build copy and cargo target
+directory under `/dev/shm`. This overrides a harness that points you at `/tmp`, `$TMPDIR` or a scratchpad there.
+
+Start each shell command that writes such files with:
+
+```bash
+T=/dev/shm/davinci-<lane>; mkdir -p "$T"; export TMPDIR="$T" CARGO_TARGET_DIR="$T/target"
+```
+
+`$SCRATCH` below means a directory under `/dev/shm`. A sandboxed command gets its own `/dev/shm` that is gone
+when it ends, so build and use a build in the same command. Only small files that must outlive the command and be
+read by someone else, such as a brief or a PR body, may go in the session scratchpad. Delete your `/dev/shm`
+directory when you finish.
+
 ## The oracle
 
 The C binary decides what correct means. `c/` is reference: it changes only through a C bug fix (below).
