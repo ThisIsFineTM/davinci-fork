@@ -9,7 +9,7 @@
 //!
 //! Arguments are matched by `parse_args` (`c/newfunc.c`), which also takes `name=value` keywords.
 
-use davinci_core::{Array, ArrayData, Format, Org, Shape, Var};
+use davinci_core::{Array, ArrayData, Format, Org, Shape, TextArray, Var};
 use davinci_funcs::generate::{self, CreateSpec, Refusal};
 use davinci_funcs::math::{self, Cast, Number};
 use davinci_funcs::stats::{self, Reduction, SortError};
@@ -279,6 +279,7 @@ impl Interp<'_> {
             "pow" => self.pow_call(name, args),
             "create" => self.create_call(args),
             "clone" => self.clone_call(args),
+            "text" => self.text_call(args),
             "random" | "rand" | "rnoise" => self.random_call(name, args),
             "length" => self.length_call(args),
             "HasValue" | "hasvalue" => self.has_value_call(args),
@@ -560,6 +561,26 @@ impl Interp<'_> {
         params: &[Param],
     ) -> Result<Option<Vec<Arg>>, Quit> {
         let mut slots: Vec<Option<Arg>> = params.iter().map(|_| None).collect();
+        if !self.fill_args(name, args, params, &mut slots)? {
+            return Ok(None);
+        }
+        Ok(Some(
+            slots
+                .into_iter()
+                .map(|slot| slot.unwrap_or(Arg::Missing))
+                .collect(),
+        ))
+    }
+
+    /// `parse_args` into `slots`, which keep what was read before a refused argument, as C's
+    /// variables do. `false` if one was refused.
+    fn fill_args(
+        &mut self,
+        name: &str,
+        args: &[CallArg],
+        params: &[Param],
+        slots: &mut [Option<Arg>],
+    ) -> Result<bool, Quit> {
         for call_arg in args {
             let value = match self.eval_now(&call_arg.value)? {
                 // C: `if (v == NULL) continue;`. A keyword is resolved first, below.
@@ -569,13 +590,13 @@ impl Interp<'_> {
             let j = match &call_arg.name {
                 Some(key) => match self.keyword_param(name, key, params) {
                     Some(j) => j,
-                    None => return Ok(None),
+                    None => return Ok(false),
                 },
                 None => match slots.iter().position(Option::is_none) {
                     Some(j) => j,
                     None => {
                         self.fail(format!("Too many arguments to function: {name}()"));
-                        return Ok(None);
+                        return Ok(false);
                     }
                 },
             };
@@ -583,7 +604,7 @@ impl Interp<'_> {
                 // A keyword whose value is NULL: C `"Illegal argument to function %s()\n"`.
                 (Value::Failed, _) => {
                     self.fail(format!("Illegal argument to function {name}()\n"));
-                    return Ok(None);
+                    return Ok(false);
                 }
                 // C `ID_ENUM`: a bare name, or a string, matched against the options. A name that is not
                 // an option is refused, and so is any other value.
@@ -597,7 +618,7 @@ impl Interp<'_> {
                         Some(option) => Arg::Choice(option),
                         None => {
                             self.fail(format!("Illegal argument to function {name}(...{key}...)"));
-                            return Ok(None);
+                            return Ok(false);
                         }
                     }
                 }
@@ -617,11 +638,11 @@ impl Interp<'_> {
                             self.not_ported(&format!("{name} of an argument with no value"))
                         }
                     };
-                    return Ok(None);
+                    return Ok(false);
                 }
                 (Value::Name(var), _) => {
                     self.fail(format!("{name}: Variable not found: {var}"));
-                    return Ok(None);
+                    return Ok(false);
                 }
                 (Value::Set(Var::Str(bytes)), Param::Str(_)) => Arg::Str(bytes),
                 // C: an INT argument must have a format up to int, so a long is refused too.
@@ -631,21 +652,21 @@ impl Interp<'_> {
                         self.fail(format!(
                             "Illegal argument {name}(...{key}=...), expected INT"
                         ));
-                        return Ok(None);
+                        return Ok(false);
                     }
                 },
                 (Value::Set(_), Param::Str(_)) => {
                     self.fail(format!(
                         "Illegal argument to function {name}(), expected STRING"
                     ));
-                    return Ok(None);
+                    return Ok(false);
                 }
                 (Value::Set(var), Param::Val(key)) => match var {
                     Var::Str(_) | Var::Text(_) | Var::Struct(_) => {
                         self.fail(format!(
                             "Illegal argument {name}(...{key}=...), expected VAL"
                         ));
-                        return Ok(None);
+                        return Ok(false);
                     }
                     _ => Arg::Var(var),
                 },
@@ -654,7 +675,7 @@ impl Interp<'_> {
                         self.fail(format!(
                             "Illegal argument {name}(...{key}=...), expected DOUBLE"
                         ));
-                        return Ok(None);
+                        return Ok(false);
                     }
                     _ => Arg::Var(var),
                 },
@@ -663,7 +684,7 @@ impl Interp<'_> {
                         self.fail(format!(
                             "Illegal argument {name}(...{key}=...), expected FLOAT"
                         ));
-                        return Ok(None);
+                        return Ok(false);
                     }
                     _ => Arg::Var(var),
                 },
@@ -671,12 +692,25 @@ impl Interp<'_> {
             };
             slots[j] = Some(parsed);
         }
-        Ok(Some(
-            slots
-                .into_iter()
-                .map(|slot| slot.unwrap_or(Arg::Missing))
-                .collect(),
-        ))
+        Ok(true)
+    }
+
+    /// C `ff_create_text` (`c/ff_text.c`): a text of `count` empty rows. C goes on with whatever
+    /// was read when an argument is refused.
+    fn text_call(&mut self, args: &[CallArg]) -> Eval {
+        let mut slots = [None];
+        self.fill_args("text", args, &[Param::Int("count")], &mut slots)?;
+        let count = slots[0].as_ref().map_or(0, |arg| int_arg(arg, 0));
+        // C makes a text with a negative row count, which its allocator cannot hold.
+        let Ok(count) = usize::try_from(count) else {
+            return Ok(self.fail("Invalid argument to text.  count must be greater than 0."));
+        };
+        let mut rows = Vec::new();
+        if rows.try_reserve_exact(count).is_err() {
+            return Ok(self.not_ported("text of this many rows"));
+        }
+        rows.resize(count, Vec::new());
+        Ok(Value::Set(Var::Text(TextArray::new(rows))))
     }
 
     /// C `ff_create`: a cube of `x` by `y` by `z` elements, filled from `start` and `step` when `init`

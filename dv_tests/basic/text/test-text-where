@@ -1,0 +1,31 @@
+# Writing a string into the rows of a text under a mask (C where_text, c/ff_text.c). The mask must
+# have as many lines as the text has rows; its element i chooses row i. The value is the string.
+t=cat("hello","wo",axis=y)
+t=cat(t,"",axis=y)
+t=cat(t,"abcdefg",axis=y)
+t[where(create(1,4,1))]="q"
+t
+m=create(1,4,1)
+z=(t[where(m>1)]="r")
+z
+t
+t[where(create(4,4,1))]="s"
+t
+t[where(create(1,4,1,format=float,start=0.5,step=1))]="f"
+t
+t[where(t=="f")]="g"
+t
+t[where(create(1,3,1))]="q"
+t[where(create(4,1,1))]="q"
+t[where(create(1,4,1,org=bil))]="q"
+t[where(1)]="q"
+t[where(nosuch)]="q"
+t[where(1)]=nosuch
+t
+a={t=cat("ab","cd",axis=y)}
+a.t[where(create(1,2,1))]="Q"
+a.t
+a.nosuch[where(m)]="q"
+if (t[,1] != "hello") exit(1);
+if (a.t[,2] != "Q") exit(1);
+exit(0);

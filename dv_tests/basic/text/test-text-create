@@ -1,0 +1,26 @@
+# text(count) (C ff_create_text): that many empty rows. A refused argument is reported, and the text
+# is made from what was read before it.
+a=text()
+a
+b=text(2)
+b[1]="q"
+b
+if (b[,2] != "q") exit(1);
+c=text(count=3)
+c
+d=text(byte(3))
+d
+e=text(2.7)
+e
+f=text("2")
+f
+g=text(1,2)
+g
+h=text(2,foo=1)
+h
+i=text(4294967297)
+i
+j=cat(text(2),"a",axis=y)
+j
+if (j[,3] != "a") exit(1);
+exit(0);

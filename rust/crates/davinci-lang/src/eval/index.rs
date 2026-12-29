@@ -2,16 +2,19 @@
 //! takes the base and the ranges; `pp_mk_range`, `pp_mk_rstep` and `pp_add_range` build each range,
 //! and `extract_array` in `c/array.c` copies the elements (see `davinci_core::extract`).
 //!
-//! Numeric cubes are ported, and writes into strings and text (`text_index`). Reading text, strings
-//! and structures by index is not. C's order of evaluation and of
+//! Numeric cubes, strings and text are ported (`text_index`). Reading structures by index is not.
+//! C's order of evaluation and of
 //! messages is kept: the base, then each range from left to right, then the subset. A range that
 //! fails (a bound of the wrong format) reports its message and gives NULL; a failed range makes the
 //! whole index NULL without another message, as C does.
 
+use davinci_core::array::storage_order;
 use davinci_core::{Array, AxisRange, Format, Replace, Shape, TextArray, Var, extract};
 
 use super::member::member_path;
-use super::text_index::{Refusal, Source, set_string, set_text};
+use super::text_index::{
+    Refusal, Source, set_string, set_text, string_subset, text_subset, where_text,
+};
 use super::{Eval, Interp, Quit, Value};
 use crate::ast::{BinOp, Expr, Subscript};
 use crate::scope::RESERVED;
@@ -44,8 +47,12 @@ impl Interp<'_> {
         }
         // The variable is borrowed: a slice must not copy the whole array, which may be gigabytes.
         let subset = match self.borrow(&base) {
-            Some(Var::Array(array)) => extract(array, &spans),
-            Some(_) => return Ok(self.not_ported("indexing text, strings and structures")),
+            Some(Var::Array(array)) => extract(array, &spans)
+                .map(Var::Array)
+                .ok_or(Refusal::Message("Illegal range value.")),
+            Some(Var::Str(bytes)) => string_subset(bytes, &spans).map(Var::Str),
+            Some(Var::Text(text)) => text_subset(text.rows(), &spans),
+            Some(Var::Struct(_)) => return Ok(self.not_ported("indexing structures")),
             None => {
                 return Ok(match self.resolve(base) {
                     Value::Name(name) => self.fail(format!("error: Symbol not found: {name}")),
@@ -54,8 +61,9 @@ impl Interp<'_> {
             }
         };
         Ok(match subset {
-            Some(subset) => Value::Set(Var::Array(subset)),
-            None => self.fail("Illegal range value."),
+            Ok(subset) => Value::Set(subset),
+            Err(Refusal::Message(message)) => self.fail(message),
+            Err(Refusal::Unported) => self.not_ported("this index of a string or text"),
         })
     }
 
@@ -198,11 +206,8 @@ impl Interp<'_> {
         let Some((name, path)) = target else {
             return Ok(Value::Failed);
         };
-        // Reading text, strings and structures by index is not ported, and `index` has said so.
-        if matches!(
-            self.lookup_path(name, &path),
-            Some(Var::Str(_) | Var::Text(_) | Var::Struct(_))
-        ) {
+        // Reading structures by index is not ported, and `index` has said so.
+        if matches!(self.lookup_path(name, &path), Some(Var::Struct(_))) {
             return Ok(Value::Failed);
         }
         let result = self.math(op, current, value);
@@ -322,6 +327,7 @@ impl Interp<'_> {
         let source = match &value {
             Value::Set(Var::Str(bytes)) => Source::Str(bytes),
             Value::Set(Var::Text(text)) => Source::Text(text.rows()),
+            Value::Set(_) => Source::NotText,
             _ => Source::Other,
         };
         let written = match self.lookup_path(name, path) {
@@ -392,13 +398,52 @@ impl Interp<'_> {
             .map_or(Value::Failed, |array| subset_value(array, spans))
     }
 
+    /// `text[where(mask)] = string` (C `where_text`): writes the rows and yields the string.
+    fn store_where_text(
+        &mut self,
+        name: &str,
+        path: &[&str],
+        text: &TextArray,
+        mask: &Array,
+        from: Vec<u8>,
+    ) -> Value {
+        // C reads `V_SIZE(where)[1]`, and element `i` of the mask's data as an `int`.
+        let mask_rows = storage_order(mask.org(), mask.shape())[1].1;
+        let data = mask.data();
+        let chosen = |i| {
+            data.int_at(i)
+                .map(|v| v as i32)
+                .or_else(|| data.value_at(i).map(|v| v as i32))
+                .is_some_and(|v| v != 0)
+        };
+        let rows = match where_text(text.rows(), mask_rows, chosen, &from) {
+            Ok(rows) => rows,
+            Err(Refusal::Message(message)) => return self.fail(message),
+            Err(Refusal::Unported) => return self.not_ported("this assignment under a mask"),
+        };
+        if path.is_empty() && RESERVED.contains(&name) {
+            return self.not_ported(&format!("assigning {name}"));
+        }
+        let written = Var::Text(TextArray::new(rows));
+        match self.lookup_path_mut(name, path) {
+            Some(target) if !path.is_empty() => *target = written,
+            _ => self.write(name, written),
+        }
+        Value::Set(Var::Str(from))
+    }
+
     /// `name[where(cond)] = value` (C `ID_SET` of `ID_WHERE`, `pp_set_where`, `c/pp.c`). The condition
     /// runs, then the value, then the checks in C's order. The value is the whole array after the write.
     pub(super) fn assign_where(&mut self, base: &Expr, cond: &Expr, value: &Expr) -> Eval {
         let Some((name, path)) = self.index_target(base)? else {
             self.eval(cond)?;
-            self.eval(value)?;
-            return Ok(Value::Failed);
+            let value = self.eval(value)?;
+            // C `pp_set_where` checks the value and then finds no target.
+            return Ok(match self.resolve(value) {
+                Value::Failed => Value::Failed,
+                Value::Name(_) => self.fail("rhs is NULL.\n"),
+                Value::Set(_) => self.fail("lhs does not exist\n"),
+            });
         };
         let cond = self.eval(cond)?;
         let value = self.eval(value)?;
@@ -406,28 +451,31 @@ impl Interp<'_> {
         if value == Value::Failed {
             return Ok(Value::Failed);
         }
-        let src = match self.resolve(value) {
-            Value::Set(Var::Array(src)) => src,
-            Value::Name(_) => return Ok(self.fail("rhs is NULL.\n")),
-            Value::Set(_) | Value::Failed => {
-                return Ok(self.not_ported("assignment of text or a string into an array"));
-            }
-        };
+        let value = self.resolve(value);
+        if matches!(value, Value::Name(_)) {
+            return Ok(self.fail("rhs is NULL.\n"));
+        }
         let current = match self.lookup_path(name, &path) {
             Some(var) => Value::Set(var.clone()),
             None => self.resolve(Value::Name(name.to_string())),
         };
-        let array = match current {
-            Value::Set(Var::Array(array)) => array,
-            Value::Set(_) => {
-                return Ok(self.not_ported("assignment to an index of a structure"));
-            }
-            Value::Name(_) | Value::Failed => return Ok(self.fail("lhs does not exist\n")),
-        };
+        if !matches!(current, Value::Set(_)) {
+            return Ok(self.fail("lhs does not exist\n"));
+        }
         let mask = match self.resolve(cond) {
             Value::Set(Var::Array(mask)) => mask,
             Value::Set(_) => return Ok(self.not_ported("a mask that is not a numeric cube")),
             Value::Name(_) | Value::Failed => return Ok(self.fail("'where' does not exist\n")),
+        };
+        let (array, src) = match (current, value) {
+            (Value::Set(Var::Array(array)), Value::Set(Var::Array(src))) => (array, src),
+            (Value::Set(Var::Text(text)), Value::Set(Var::Str(from))) => {
+                return Ok(self.store_where_text(name, &path, &text, &mask, from));
+            }
+            (Value::Set(Var::Array(_)), _) => {
+                return Ok(self.not_ported("assignment of text or a string into an array"));
+            }
+            _ => return Ok(self.not_ported("this assignment under a mask")),
         };
         if src.shape().element_count().is_ok_and(|n| n != 1) {
             for _ in 0..sizes_disagree(array.shape(), mask.shape(), src.shape()) {

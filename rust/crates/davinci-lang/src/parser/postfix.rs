@@ -11,9 +11,11 @@ impl<'a> Parser<'a> {
     /// Calls, subscripts and members, applied left to right: `f(1)[2]`, `x[1][2]`, `s.a.b`. A call on a
     /// member and help are not ported.
     pub(super) fn postfix(&mut self) -> Result<Expr> {
-        // C's `rhs_postfix_expr` takes `{ args }` as a whole, so a member cannot follow it directly.
+        // C's `rhs_postfix_expr` takes `{ args }` and a literal as a whole, so neither a member nor a
+        // subscript can follow one directly.
         let brace_first = *self.peek() == Tok::Punct(b'{');
         let parenthesized = *self.peek() == Tok::Punct(b'(');
+        let whole = brace_first || matches!(self.peek(), Tok::Int(_) | Tok::Real(_) | Tok::Str(_));
         let mut expr = self.primary()?;
         // `$name` and `$name[expr]` are whole too: nothing can follow them, not even a subscript.
         if matches!(expr, Expr::Argument { .. }) && !parenthesized {
@@ -40,7 +42,7 @@ impl<'a> Parser<'a> {
                         _ => return Err(self.syntax()),
                     }
                 }
-                (Tok::Punct(b'['), base) => {
+                (Tok::Punct(b'['), base) if !whole => {
                     self.bump();
                     if *self.peek() == Tok::Keyword("where") {
                         // C `postfix_expr '[' WHERE expr ']' '=' expr`: only an assignment, so nothing
