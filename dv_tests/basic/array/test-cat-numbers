@@ -1,0 +1,47 @@
+# cat() and // on numeric cubes, for each organization and format (C do_cat, c/ff.c).
+a=create(2,2,2)
+b=create(2,2,2,start=100)
+a//b
+cat(a,b,x)
+cat(a,b,y)
+cat(a,b,z)
+a=create(2,2,2,bil)
+b=create(2,2,2,bil,start=100)
+a//b
+cat(a,b,x)
+cat(a,b,y)
+cat(a,b,z)
+a=create(2,2,2,bip)
+b=create(2,2,2,bip,start=100)
+a//b
+cat(a,b,x)
+cat(a,b,y)
+cat(a,b,z)
+a=create(2,3,1,bip)
+b=create(2,1,1,bip)
+cat(a,b,axis=y)
+cat(a,b,axis=x)
+a//b
+cat(a,create(2,3,1,bsq),axis=x)
+cat(a,create(2,3,1,bip,byte),axis=x)
+# Formats are checked before organizations.
+create(1,1,1,bip,byte)//create(1,1,1,bsq,int)
+create(1,1,1,bip)//create(1,1,1,bsq)
+1//2//3
+(1//2)//(3//4)
+byte(1)//byte(2)//byte(3)
+1.5//2.5//3.5
+short(1)//short(2)
+long(1)//long(2)//long(3)
+double(1)//double(2)//double(3)
+create(0,0,0)//1
+1//create(0,0,0)
+cat(1,2,3,4,axis=y)
+cat(1,2,axis=z)
+cat(create(2,1,1),create(3,1,1),create(1,1,1),x)
+cat(create(2,1,1),create(3,1,1),y)
+q=(1//2)//(3//4)
+if (sum(q) != 10 || length(q) != 4) exit(1)
+r=cat(create(2,2,1,bil),create(2,2,1,bil,start=4),axis=z)
+if (sum(r[,,2]) != 22) exit(1)
+exit(0)
