@@ -1,0 +1,10 @@
+# text(count) with a negative count is refused and gives nothing, so the name keeps its value.
+# It used to make a text with a negative number of rows (ff_create_text).
+a = 5
+a = text(-1)
+if (format(a) != "int") exit(1);
+a = text(count=-3)
+if (format(a) != "int") exit(1);
+b = text(0)
+if (length(b) != 0) exit(1);
+exit(0);
