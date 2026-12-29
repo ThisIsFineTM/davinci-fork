@@ -40,6 +40,7 @@ struct tag_Scope {
 	Darray *tmp;		/* tmp memory list */
 	Stack *stack;		/* local stack */
 	UFUNC *ufunc;		/* function pointer */
+	Darray *held;		/* removed struct members still bound here */
 
 	Var *rval;			/* value returned */
 	int broken;			/* loop counter flag */
@@ -71,5 +72,7 @@ Scope *parent_scope(void);
 void clean_scope(Scope *);
 void cleanup(Scope *);
 int dd_argc(Scope *);
+int var_is_bound(Var *);
+void free_member(Var *);
 
 #endif /* SCOPE_H */

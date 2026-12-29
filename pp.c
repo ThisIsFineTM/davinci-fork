@@ -283,7 +283,9 @@ pp_set_var(Var *id, Var *range, Var *exp)
         /**
          ** The user has requested an array replacement.
          **/
-        v = id;
+        /* The target can be missing, e.g. s.z[1] with no member z: the
+           lookup has already reported it. */
+        if ((v = id) == NULL) return(NULL);
         if ((e = eval(v)) != NULL) v = e;
         if ((e = eval(exp)) != NULL) exp = e;
 
@@ -562,6 +564,24 @@ pp_set_struct(Var *a, Var *b, Var *exp)
          **/
         exp = V_DUP(exp);
         mem_claim(exp);
+    }
+
+    /*
+    ** A function argument may be bound to the member being replaced. Keep the
+    ** member's Var and swap the new value into it, so the argument follows.
+    */
+    v = NULL;
+    if (find_struct(a, V_NAME(b), &v) != -1 && var_is_bound(v)) {
+        Var tmp = *v;
+        *v = *exp;
+        *exp = tmp;
+
+        tmp.name = v->name;
+        v->name = exp->name;
+        exp->name = tmp.name;
+
+        free_var(exp);
+        return(v);
     }
 
     add_struct(a, V_NAME(b), exp);
