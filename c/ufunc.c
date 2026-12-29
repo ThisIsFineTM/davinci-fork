@@ -572,12 +572,18 @@ dispatch_ufunc(UFUNC *f, Var *arg)
      **/
     if ((v = scope->rval) != NULL) {
 		/**
-		*** DANGER!
-		***
 		*** If v is an element from a structure, then this test will fail.
 		*** v can neither be memclaimed, nor is it in the local symtab.
+		*** Such a v lives inside the structure that clean_scope() frees, so
+		*** hand back a copy of it instead (return(s.a) use-after-free).
 		**/
         if (mem_claim(v) != NULL || rm_symtab(v) != NULL) {
+            insert = 1;
+        } else {
+            /* V_DUP() registers the copy with this scope; claim it so that
+               clean_scope() below leaves it alone. */
+            v = V_DUP(v);
+            mem_claim(v);
             insert = 1;
         }
     }

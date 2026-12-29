@@ -1,0 +1,10 @@
+# return(s.b) of a structure that is local to the function returned memory
+# that clean_scope() had already freed. The returned value must be a copy.
+define f(x){ s={a=5,b="str"}; return(s.b); }
+define g(x){ s={a=create(2,2,1)}; return(s.a); }
+a=f(x=5)
+if (a != "str") exit(1);
+c=g(x=5)
+if (sum(c) != 6) exit(1);
+
+exit(0);
