@@ -9,8 +9,8 @@ use crate::lexer::Tok;
 /// The left side of `=`, once it is known to be assignable.
 enum Target {
     Name(String),
-    Index(String, Vec<Subscript>),
-    Where(String, Box<Expr>),
+    Index(Box<Expr>, Vec<Subscript>),
+    Where(Box<Expr>, Box<Expr>),
     Member(Box<Expr>, String),
 }
 
@@ -27,8 +27,8 @@ impl<'a> Parser<'a> {
                 // The target is checked before the `=` is consumed, so a bad target is reported at the `=`.
                 let target = match lhs {
                     Expr::Name(name) => Target::Name(name),
-                    Expr::Index { base, ranges } => Target::Index(self.index_base(*base)?, ranges),
-                    Expr::WhereIndex { base, cond } => Target::Where(self.index_base(*base)?, cond),
+                    Expr::Index { base, ranges } => Target::Index(self.index_base(base)?, ranges),
+                    Expr::WhereIndex { base, cond } => Target::Where(self.index_base(base)?, cond),
                     Expr::Member { base, name } => Target::Member(base, name),
                     _ => return Err(self.syntax()),
                 };
@@ -36,12 +36,12 @@ impl<'a> Parser<'a> {
                 let value = Box::new(self.expr()?);
                 Ok(match target {
                     Target::Name(name) => Expr::Assign { name, value },
-                    Target::Index(name, ranges) => Expr::AssignIndex {
-                        name,
+                    Target::Index(base, ranges) => Expr::AssignIndex {
+                        base,
                         ranges,
                         value,
                     },
-                    Target::Where(name, cond) => Expr::AssignWhere { name, cond, value },
+                    Target::Where(base, cond) => Expr::AssignWhere { base, cond, value },
                     Target::Member(base, name) => Expr::AssignMember { base, name, value },
                 })
             }
@@ -94,11 +94,16 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The name that an index is taken from. An index of an index (`x[1][2] = 5`) is refused: C
-    /// assigns to a copy there and leaves the variable as it was.
-    fn index_base(&self, base: Expr) -> Result<String> {
-        match base {
-            Expr::Name(name) => Ok(name),
+    /// The variable or member that an index is taken from. An index of an index (`x[1][2] = 5`) is
+    /// refused: C assigns to a copy there and leaves the variable as it was. So is an index of a member
+    /// of anything but a variable.
+    fn index_base(&self, base: Box<Expr>) -> Result<Box<Expr>> {
+        let mut root = base.as_ref();
+        while let Expr::Member { base, .. } = root {
+            root = base;
+        }
+        match root {
+            Expr::Name(_) => Ok(base),
             _ => Err(ParseError::NotPorted("assignment to an index".into())),
         }
     }

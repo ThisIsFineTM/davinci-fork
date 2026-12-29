@@ -11,7 +11,7 @@
 //! that parameter dangling, which crashes. Here the second parameter is read by name, so it reads
 //! what is there now, or nothing.
 
-use davinci_core::{Structure, Var};
+use davinci_core::Var;
 
 use super::{Interp, Value};
 use crate::ast::Expr;
@@ -108,6 +108,15 @@ impl Interp<'_> {
             return None;
         };
         element_mut(var, &path)
+    }
+
+    /// The value of the element at `path` below the variable `name`; the variable for an empty path.
+    pub(super) fn lookup_path(&self, name: &str, path: &[&str]) -> Option<&Var> {
+        element(self.lookup(name)?, path)
+    }
+
+    pub(super) fn lookup_path_mut(&mut self, name: &str, path: &[&str]) -> Option<&mut Var> {
+        element_mut(self.lookup_mut(name)?, path)
     }
 
     /// The variable `resolve` would read, without copying it. `None` where the value is unset or NULL.
@@ -219,23 +228,22 @@ fn own_name(name: &str, slot: &Slot) -> Option<String> {
 }
 
 /// The value at `path` below `var`: each name is an element of the structure before it.
-fn element<'a>(mut var: &'a Var, path: &[String]) -> Option<&'a Var> {
+fn element<'a, S: AsRef<str>>(mut var: &'a Var, path: &[S]) -> Option<&'a Var> {
     for name in path {
         let Var::Struct(structure) = var else {
             return None;
         };
-        var = structure.get(name.as_bytes())?;
+        var = structure.get(name.as_ref().as_bytes())?;
     }
     Some(var)
 }
 
-fn element_mut<'a>(mut var: &'a mut Var, path: &[String]) -> Option<&'a mut Var> {
+fn element_mut<'a, S: AsRef<str>>(mut var: &'a mut Var, path: &[S]) -> Option<&'a mut Var> {
     for name in path {
-        let Var::Struct(structure): &mut Var = var else {
+        let Var::Struct(structure) = var else {
             return None;
         };
-        let structure: &mut Structure = structure;
-        var = structure.get_mut(name.as_bytes())?;
+        var = structure.get_mut(name.as_ref().as_bytes())?;
     }
     Some(var)
 }

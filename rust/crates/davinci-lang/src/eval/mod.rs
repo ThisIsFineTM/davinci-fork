@@ -169,11 +169,11 @@ impl<'w> Interp<'w> {
                 value,
             } => return self.update_member(base, name, *op, value),
             Expr::AssignIndex {
-                name,
+                base,
                 ranges,
                 value,
-            } => return self.assign_index(name, ranges, value),
-            Expr::AssignWhere { name, cond, value } => return self.assign_where(name, cond, value),
+            } => return self.assign_index(base, ranges, value),
+            Expr::AssignWhere { base, cond, value } => return self.assign_where(base, cond, value),
             Expr::WhereIndex { .. } => {
                 return Ok(self.not_ported("assignment to an index"));
             }

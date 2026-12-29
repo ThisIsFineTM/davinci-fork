@@ -103,7 +103,7 @@ impl Interp<'_> {
 /// The variable and the element names that `base` is written through: `name` is the variable, and
 /// `name.a.b` is the element `b` of the element `a` of the variable. `None` for any other base, which C
 /// writes to a copy.
-fn member_path(base: &Expr) -> Option<(&str, Vec<&str>)> {
+pub(super) fn member_path(base: &Expr) -> Option<(&str, Vec<&str>)> {
     match base {
         Expr::Name(root) => Some((root, Vec::new())),
         Expr::Member { base, name } => {
