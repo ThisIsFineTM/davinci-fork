@@ -392,6 +392,8 @@ extern Var *VZERO;
 extern char *ORG2STR[];
 extern char *FORMAT2STR[];
 extern int Argc;
+/* Address of a local in main(); ufunc recursion is limited by the stack used since then. */
+extern char *dv_stack_base;
 extern char **Argv;
 extern int VERBOSE;
 extern int DEPTH;
