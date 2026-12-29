@@ -96,8 +96,8 @@ pub enum Expr {
     /// `{ args }`: a struct constructor (C `ID_CONSTRUCT`, `create_struct`). Each argument is a field in
     /// order, unnamed or `name=value`. `{ }` has no arguments.
     Construct(Vec<CallArg>),
-    /// `base[ranges]` (C `ID_ARRAY`): a subset of a numeric cube. Only reading is ported; assigning to
-    /// an index is refused by the parser.
+    /// `base[ranges]` (C `ID_ARRAY`): a subset of a numeric cube, string, text or structure. Assigning to
+    /// an index is [`Expr::AssignIndex`].
     Index {
         base: Box<Expr>,
         ranges: Vec<Subscript>,

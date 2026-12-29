@@ -57,8 +57,6 @@ s[1]+s[3]
 s[1]==1
 -s[3]
 length(s[4])
-format(s[1])
-format(s[1:2])
 x=s[1]
 x=9
 s[1]

@@ -2,14 +2,16 @@
 //! takes the base and the ranges; `pp_mk_range`, `pp_mk_rstep` and `pp_add_range` build each range,
 //! and `extract_array` in `c/array.c` copies the elements (see `davinci_core::extract`).
 //!
-//! Numeric cubes, strings and text are ported (`text_index`). Reading structures by index is not.
-//! C's order of evaluation and of
+//! Numeric cubes, strings (`text_index`), text and structures are read. A structure is indexed by
+//! position: `varray_subset` in `c/ff_struct.c` (see `davinci_core::Structure::subset`). One picked
+//! element is the element itself in C, so a write through it changes the structure; such writes are
+//! not ported and are refused. C's order of evaluation and of
 //! messages is kept: the base, then each range from left to right, then the subset. A range that
 //! fails (a bound of the wrong format) reports its message and gives NULL; a failed range makes the
 //! whole index NULL without another message, as C does.
 
 use davinci_core::array::storage_order;
-use davinci_core::{Array, AxisRange, Format, Replace, Shape, TextArray, Var, extract};
+use davinci_core::{Array, AxisRange, Format, Picked, Replace, Shape, TextArray, Var, extract};
 
 use super::member::member_path;
 use super::text_index::{
@@ -45,6 +47,12 @@ impl Interp<'_> {
         {
             return Ok(self.fail(format!("Illegal type: {unset}")));
         }
+        // A structure has one axis (C `fixup_ranges`).
+        if spans.len() != 1 && matches!(self.borrow(&base), Some(Var::Struct(_))) {
+            self.message("Too many range values specified.");
+            return Ok(self.fail("Illegal range value."));
+        }
+        let mut element = false;
         // The variable is borrowed: a slice must not copy the whole array, which may be gigabytes.
         let subset = match self.borrow(&base) {
             Some(Var::Array(array)) => extract(array, &spans)
@@ -52,7 +60,17 @@ impl Interp<'_> {
                 .ok_or(Refusal::Message("Illegal range value.")),
             Some(Var::Str(bytes)) => string_subset(bytes, &spans).map(Var::Str),
             Some(Var::Text(text)) => text_subset(text.rows(), &spans),
-            Some(Var::Struct(_)) => return Ok(self.not_ported("indexing structures")),
+            Some(Var::Struct(structure)) => spans
+                .first()
+                .and_then(|&range| structure.subset(range))
+                .map(|picked| match picked {
+                    Picked::Element(var) => {
+                        element = true;
+                        var
+                    }
+                    Picked::Slice(slice) => Var::Struct(slice),
+                })
+                .ok_or(Refusal::Message("Illegal range value.")),
             None => {
                 return Ok(match self.resolve(base) {
                     Value::Name(name) => self.fail(format!("error: Symbol not found: {name}")),
@@ -60,6 +78,7 @@ impl Interp<'_> {
                 });
             }
         };
+        self.element_read = element;
         Ok(match subset {
             Ok(subset) => Value::Set(subset),
             Err(Refusal::Message(message)) => self.fail(message),
@@ -206,9 +225,9 @@ impl Interp<'_> {
         let Some((name, path)) = target else {
             return Ok(Value::Failed);
         };
-        // Reading structures by index is not ported, and `index` has said so.
+        // C stores the result as an element of the structure (`set_varray`), which is not ported.
         if matches!(self.lookup_path(name, &path), Some(Var::Struct(_))) {
-            return Ok(Value::Failed);
+            return Ok(self.not_ported("assignment to an index of a structure"));
         }
         let result = self.math(op, current, value);
         self.store_index(name, &path, spans, result)
