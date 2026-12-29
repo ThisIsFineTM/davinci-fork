@@ -54,6 +54,14 @@ impl Scope {
         self.vars.get(name)
     }
 
+    /// The names bound to a caller's value, and where each value is.
+    pub fn refs(&self) -> impl Iterator<Item = (&str, &Place)> {
+        self.vars.iter().filter_map(|(name, slot)| match slot {
+            Slot::Ref(place) => Some((name.as_str(), place)),
+            Slot::Own { .. } => None,
+        })
+    }
+
     /// The value this scope owns under `name`. A reference gives `None`.
     pub fn get(&self, name: &str) -> Option<&Value> {
         match self.vars.get(name)? {
