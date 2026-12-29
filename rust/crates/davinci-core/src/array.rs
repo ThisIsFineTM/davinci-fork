@@ -6,6 +6,8 @@
 //! The layouts and promotion rules here were probed on the C binary; the
 //! evidence is in `docs/porting/value-type.md`.
 
+use std::rc::Rc;
+
 use crate::error::CoreError;
 
 /// Data organization: the order of the three axes in memory.
@@ -474,6 +476,7 @@ impl Array {
         let sizes = physical_sizes(self.org, self.shape);
         let [c0, c1, c2] = sub.count;
         let [s0, s1, _] = sizes;
+        let data = Rc::make_mut(&mut self.data);
         for a2 in 0..c2 {
             let plane = (sub.lo[2] + a2 * sub.step[2]) * s0 * s1;
             for a1 in 0..c1 {
@@ -482,8 +485,7 @@ impl Array {
                     let pos = row + sub.lo[0] + a0 * sub.step[0];
                     let coords = [a0, a1, a2];
                     let from = (0..3).map(|p| contribution[order[p].0][coords[p]]).sum();
-                    self.data
-                        .store_from(pos, &src.data, from, Store::Saturate)?;
+                    data.store_from(pos, &src.data, from, Store::Saturate)?;
                 }
             }
         }
@@ -520,7 +522,7 @@ impl Array {
                     z % ss.bands(),
                 )
                 .ok()?;
-                self.data.store_from(n, &src.data, s, Store::Cast)?;
+                Rc::make_mut(&mut self.data).store_from(n, &src.data, s, Store::Cast)?;
             }
         }
         Some(())
@@ -749,11 +751,15 @@ impl ArrayData {
 
 /// A cube. Its fields are private, so a value exists only if its data length equals
 /// its shape's element count.
+///
+/// The elements are shared until one copy writes to them. A clone is a reference count, so `y = x`
+/// and the copy an assignment yields cost no element copies. A write copies the elements only when
+/// another clone still shares them (`Rc::make_mut`), so a clone never sees a later write.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Array {
     org: Org,
     shape: Shape,
-    data: ArrayData,
+    data: Rc<ArrayData>,
 }
 
 impl Array {
@@ -765,7 +771,11 @@ impl Array {
         if actual != expected {
             return Err(CoreError::DataLength { expected, actual });
         }
-        Ok(Self { org, shape, data })
+        Ok(Self {
+            org,
+            shape,
+            data: Rc::new(data),
+        })
     }
 
     /// A zero-filled array of the given format.
@@ -782,11 +792,11 @@ impl Array {
         self.shape
     }
 
-    pub const fn format(&self) -> Format {
+    pub fn format(&self) -> Format {
         self.data.format()
     }
 
-    pub const fn data(&self) -> &ArrayData {
+    pub fn data(&self) -> &ArrayData {
         &self.data
     }
 
