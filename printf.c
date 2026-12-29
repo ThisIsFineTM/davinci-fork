@@ -363,11 +363,13 @@ fail:
 static char *
 mklong(char *str, int ch)
 {
-  static char copy[1024];
+  static char *copy = NULL;
   int len;
 
 
   len = strlen(str) + 2;
+  /* str holds the literal text before the conversion, of any length. */
+  copy = (char *)realloc(copy, len);
   memmove(copy, str, len - 3);
   copy[len - 3] = 'l';
   copy[len - 2] = ch;
@@ -587,78 +589,18 @@ unsigned long strtoul ();
 static int
 dv_int_vasprintf (char **result, char *format, va_list args)
 {
-  char *p = format;
-  /* Add one to make sure that it is never zero, which might cause malloc
-     to return NULL.  */
-  int total_width = strlen (format) + 1;
   va_list ap;
+  int len;
 
+  /* Ask for the length: a guess per conversion was too small for %f of a
+     large number. */
   va_copy(ap, args);
+  len = vsnprintf(NULL, 0, format, ap);
+  va_end(ap);
 
-  while (*p != '\0')
-  {
-    if (*p++ == '%')
-    {
-      while (strchr ("-+ #0", *p))
-        ++p;
-      if (*p == '*')
-      {
-        ++p;
-        total_width += abs (va_arg (args, int));
-      }
-      else
-        total_width += strtoul (p, &p, 10);
-      if (*p == '.')
-      {
-        ++p;
-        if (*p == '*')
-        {
-          ++p;
-          total_width += abs (va_arg (args, int));
-        }
-        else
-          total_width += strtoul (p, &p, 10);
-      }
-      while (strchr ("hlL", *p))
-        ++p;
-      /* Should be big enough for any format specifier except %s.  */
-      total_width += 30;
-      switch (*p)
-      {
-        case 'd':
-        case 'i':
-          (void) va_arg (args, int);
-          break;
-        case 'o':
-        case 'u':
-        case 'x':
-        case 'X':
-          (void) va_arg (args, unsigned int);
-          break;
-        case 'c':
-          (void) va_arg (args, int);
-          break;
-        case 'f':
-        case 'e':
-        case 'E':
-        case 'g':
-        case 'G':
-          (void) va_arg (args, double);
-          break;
-        case 's':
-          total_width += strlen (va_arg (args, char *));
-          break;
-        case 'p':
-        case 'n':
-          (void) va_arg (args, char *);
-          break;
-      }
-    }
-  }
-
-  *result = (char *)malloc (total_width);
+  *result = (len < 0) ? NULL : (char *)malloc (len + 1);
   if (*result != NULL)
-    return vsprintf (*result, format, ap);
+    return vsprintf (*result, format, args);
   else
     return 0;
 }
