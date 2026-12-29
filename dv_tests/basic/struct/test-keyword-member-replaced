@@ -1,0 +1,61 @@
+# Parameters bound inside a member that is then replaced keep the value it had (C `free_member`,
+# c/scope.c), and share it: a write through one is seen by the others.
+define show(a, b) {
+	b = 7
+	return(a)
+}
+define parent(x, y) {
+	x = 5
+	return(show(a=y, b=y) * 10 + y)
+}
+t={c={d=1}}
+if (parent(x=t.c, y=t.c.d) != 77) exit(1);
+if (t.c != 5) exit(1);
+
+define keep(x, y) {
+	x.d = 9
+	return(y)
+}
+t={c={d={e=3}}}
+if (keep(x=t.c, y=t.c.d.e) != 3) exit(1);
+
+define shared(x, p, q) {
+	x.c = 9
+	p.e = 4
+	return(q * 10 + p.e)
+}
+t={c={d={e=3}}}
+if (shared(x=t, p=t.c.d, q=t.c.d.e) != 44) exit(1);
+
+# Held values seen from functions further down, and by a parameter bound to the parent later.
+define deeper(y) {
+	y.e = 8
+}
+define further(x, y) {
+	x.c = 9
+	deeper(y=y)
+	return(y.e)
+}
+t={c={d={e=3}}}
+if (further(x=t, y=t.c.d) != 8) exit(1);
+
+define below(x, y) {
+	x.c = 9
+	return(y.e)
+}
+define above(t, y) {
+	return(below(x=t, y=y))
+}
+t={c={d={e=3}}}
+if (above(t=t, y=t.c.d) != 3) exit(1);
+
+# The whole variable is replaced through a parameter.
+define whole(x, y) {
+	x = 1
+	return(y + 1)
+}
+s={a=1}
+if (whole(x=s, y=s.a) != 2) exit(1);
+if (s != 1) exit(1);
+
+exit(0);
