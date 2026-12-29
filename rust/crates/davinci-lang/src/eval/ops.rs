@@ -15,6 +15,13 @@ use super::{Eval, Interp, Value, int_scalar, int_var, numeric_scalar};
 use crate::ast::{BinOp, Expr};
 use crate::print::shortest_g7;
 
+/// What `pp_math` finds for an operand.
+enum Operand {
+    Var(Var),
+    /// The unset name a parameter was bound to, which has no type.
+    Unset(String),
+}
+
 impl Interp<'_> {
     /// Unary minus, C `ID_UMINUS`: `pp_math(NULL, ID_SUB, p1)`. The left operand is the byte zero,
     /// so the result is `0 - operand` in the promoted format. A byte result saturates at 0, as C's
@@ -22,12 +29,7 @@ impl Interp<'_> {
     /// fails silently (C returns NULL for it).
     pub(super) fn negate(&mut self, operand: &Expr) -> Eval {
         let value = self.eval(operand)?;
-        let var = match self.operand(value) {
-            Ok(var) => var,
-            Err(failed) => return Ok(failed),
-        };
-        let zero = int_var(Format::Byte, 0);
-        Ok(self.apply(BinOp::Sub, &zero, &var))
+        Ok(self.math(BinOp::Sub, Value::Set(int_var(Format::Byte, 0)), value))
     }
 
     /// `evaluate` on a binary node, then `pp_math`. Both operands run before the operation, so an
@@ -50,20 +52,38 @@ impl Interp<'_> {
             return Value::Failed;
         }
         let a = match self.operand(a) {
-            Ok(var) => var,
+            Ok(operand) => operand,
             Err(failed) => return failed,
         };
         let b = match self.operand(b) {
-            Ok(var) => var,
+            Ok(operand) => operand,
             Err(failed) => return failed,
         };
-        self.apply(op, &a, &b)
+        match (a, b) {
+            (Operand::Var(a), Operand::Var(b)) => self.apply(op, &a, &b),
+            // C `pp_math` goes by the other operand's type: strings look the unset value up again.
+            (Operand::Unset(name), Operand::Var(Var::Str(_) | Var::Text(_)))
+            | (Operand::Var(Var::Str(_) | Var::Text(_)), Operand::Unset(name)) => {
+                self.fail(format!("error: Variable not found: {name}"))
+            }
+            (Operand::Unset(_), Operand::Var(Var::Struct(_)))
+            | (Operand::Var(Var::Struct(_)), Operand::Unset(_)) => {
+                self.fail("Can only add structs to structs")
+            }
+            _ => self.fail("math operation illegal on non-values"),
+        }
     }
 
     /// An operand of `pp_math`, read now. An unset name reports itself and the operation fails.
-    fn operand(&mut self, value: Value) -> Result<Var, Value> {
+    /// A parameter bound to an unset name is not looked up again.
+    fn operand(&mut self, value: Value) -> Result<Operand, Value> {
+        if let Value::Name(name) = &value
+            && let Some(unset) = self.placeholder(name)
+        {
+            return Ok(Operand::Unset(unset));
+        }
         match self.resolve(value) {
-            Value::Set(var) => Ok(var),
+            Value::Set(var) => Ok(Operand::Var(var)),
             Value::Name(name) => Err(self.fail(format!("error: Variable not found: {name}"))),
             Value::Failed => Err(Value::Failed),
         }
