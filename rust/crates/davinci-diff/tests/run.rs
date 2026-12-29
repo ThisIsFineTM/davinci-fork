@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use davinci_diff::{Status, run};
@@ -19,9 +19,24 @@ fn scratch(name: &str) -> PathBuf {
 /// Write an executable shell script that ignores its arguments, prints `stdout` and `stderr`,
 /// and exits with `code`. `body` replaces the default body when given.
 fn fake_binary(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    // A child writes the file. Had this process held it open for writing, a test forking on
+    // another thread would inherit that handle, and running the file would fail with "Text file
+    // busy" until that fork reached its exec.
+    let mut writer = Command::new("sh")
+        .args(["-c", "cat > \"$1\"", "sh"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = writer.stdin.take().unwrap();
+    stdin
+        .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+        .unwrap();
+    drop(stdin);
+    assert!(writer.wait().unwrap().success());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
