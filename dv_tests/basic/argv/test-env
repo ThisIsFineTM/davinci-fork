@@ -1,0 +1,41 @@
+# $NAME, the value of an environment variable as a string (C pp_argv, get_env_var, c/pp.c).
+putenv("DV_PIN","hello w")
+$DV_PIN
+$ DV_PIN
+x=$DV_PIN
+x
+$DV_PIN+"x"
+$DV_PIN+1
+"a"//$DV_PIN
+length($DV_PIN)
+{a=$DV_PIN,$argc}
+putenv("DV_PIN","")
+$DV_PIN
+$DV_OS
+# The name is case-sensitive, and a name that is not set is an error.
+$dv_pin
+$DV_PIN_NOT_SET
+y=$DV_PIN_NOT_SET
+y
+HasValue($DV_PIN)
+HasValue($DV_PIN_NOT_SET)
+# Only $argv takes a subscript, and nothing else may follow.
+$DV_PIN[1]
+$DV_PIN[1][1]
+$DV_PIN=3
+$DV_PIN++
+$DV_PIN.x
+$where
+$if
+$-1
+$(1)
+$"a"
+$$
+# Every run has a temporary directory of its own.
+fprintf($TMPDIR+"/pin","%s\n","in it")
+t=read_lines($TMPDIR+"/pin")
+if (t != "in it") exit(1)
+if (system("test -d $TMPDIR") != 0) exit(1)
+putenv("DV_PIN","again")
+if ($DV_PIN != "again") exit(1)
+exit(0)
