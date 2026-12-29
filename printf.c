@@ -52,12 +52,12 @@
 
 #define PF(out, f, func) {                                      \
     char *b = NULL;                                             \
-    if (fieldwidth)                                             \
-      if (precision)                                            \
+    if (width_star)                                             \
+      if (prec_star)                                            \
         (void)dv_asprintf(&b, f, fieldwidth, precision, func);  \
       else                                                      \
         (void)dv_asprintf(&b, f, fieldwidth, func);             \
-    else if (precision)                                         \
+    else if (prec_star)                                         \
       (void)dv_asprintf(&b, f, precision, func);                \
     else                                                        \
       (void)dv_asprintf(&b, f, func);                           \
@@ -192,6 +192,7 @@ do_sprintf(int ac, Var **av)
   static char *skip1, *skip2;
   int end, fieldwidth, precision;
   char convch, nextch, *format, *fmt, *start;
+  int width_star, prec_star;
   Var *v, *e;
   char *out;
   int gv;
@@ -219,7 +220,9 @@ do_sprintf(int ac, Var **av)
   }
 
   out = (char *)calloc(1,1);
-  escape(fmt = format = V_STRING(v));		/* backslash interpretation */
+  /* The format is edited as it is scanned: work on a copy, not the variable. */
+  format = strdup(V_STRING(v));
+  escape(fmt = format);		/* backslash interpretation */
   gv = 2;
 
   for (;;) {
@@ -231,13 +234,13 @@ do_sprintf(int ac, Var **av)
         /* avoid infinite loop */
         if (end == 1) {
           fprintf(stderr,"missing format character");
-          free(out);
-          return (NULL);
+          goto fail;
         }
         end = 1;
         if (fmt > start)
           out = str_append(out, start);
         if (gv == ac) {
+          free(format);
           return(out);
         }
         fmt = format;
@@ -247,47 +250,48 @@ do_sprintf(int ac, Var **av)
       if (*fmt == '%') {
         if (*++fmt != '%')
           break;
-        *fmt++ = '\0';
+        *fmt = '\0';
         out = str_append(out, start);
+        *fmt++ = '%';
         goto next;
       }
     }
 
     /* skip to field width */
-    for (; strchr(skip1, *fmt); ++fmt);
+    width_star = prec_star = 0;
+    for (; *fmt && strchr(skip1, *fmt); ++fmt);
     if (*fmt == '*') {
+      width_star = 1;
       if (getint(av[gv++], &fieldwidth)) {
-        free(out);
-        return (NULL);
+        goto fail;
       }
       ++fmt;
     } else {
       fieldwidth = 0;
 
       /* skip to possible '.', get following precision */
-      for (; strchr(skip2, *fmt); ++fmt);
+      for (; *fmt && strchr(skip2, *fmt); ++fmt);
     }
     if (*fmt == '.') {
       /* precision present? */
       ++fmt;
       if (*fmt == '*') {
+        prec_star = 1;
         if (getint(av[gv++], &precision)) {
-          free(out);
-          return (NULL);
+          goto fail;
         }
         ++fmt;
       } else {
         precision = 0;
 
         /* skip to conversion char */
-        for (; strchr(skip2, *fmt); ++fmt);
+        for (; *fmt && strchr(skip2, *fmt); ++fmt);
       }
     } else
       precision = 0;
     if (!*fmt) {
       fprintf(stderr,"missing format character");
-      free(out);
-      return (NULL);
+      goto fail;
     }
 
     convch = *fmt;
@@ -298,8 +302,7 @@ do_sprintf(int ac, Var **av)
         char p;
 
         if (getchr(av[gv++], &p)) {
-          free(out);
-          return(NULL);
+          goto fail;
         }
 
         PF(out, start, p);
@@ -309,8 +312,7 @@ do_sprintf(int ac, Var **av)
         char *p;
 
         if (getstr(av[gv++], &p)) {
-          free(out);
-          return(NULL);
+          goto fail;
         }
         PF(out, start, p);
         break;
@@ -320,8 +322,7 @@ do_sprintf(int ac, Var **av)
         char *f;
 
         if ((f = mklong(start, convch)) == NULL || getint(av[gv++], &p)) {
-          free(out);
-          return (NULL);
+          goto fail;
         }
         PF(out, f, (long)p);
         break;
@@ -331,8 +332,7 @@ do_sprintf(int ac, Var **av)
         char *f;
 
         if ((f = mklong(start, convch)) == NULL || getlong(av[gv++], &p)) {
-          free(out);
-          return (NULL);
+          goto fail;
         }
         PF(out, f, (long int)p);
         break;
@@ -341,20 +341,22 @@ do_sprintf(int ac, Var **av)
         double p;
 
         if (getdouble(av[gv++], &p)) {
-          free(out);
-          return(NULL);
+          goto fail;
         }
         PF(out, start, p);
         break;
       }
       default:
         fprintf(stderr,"illegal format character %c",  convch);
-        free(out);
-        return (NULL);
+        goto fail;
     }
     *fmt = nextch;
   }
   /* NOTREACHED */
+fail:
+  free(out);
+  free(format);
+  return (NULL);
 }
 
 
@@ -524,7 +526,7 @@ getdouble(Var *v, double *ip)
 {
   Var *e;
 
-  if (v == NULL) return(0);
+  if (v == NULL) return(1);
   if ((e = eval(v)) == NULL) {
     sprintf(error_buf, "Variable not found: %s", V_NAME(v));
     parse_error(NULL);
