@@ -78,12 +78,14 @@ ff_avg2(vfuncptr func, Var * arg)
 		v = newVal(V_ORG(obj), out[0], out[1], out[2], DOUBLE, NULL);
 	}
 
-	if (!strncmp(func->name, "avg", 3) || both)  {
+	/* sum() ignores both=: with it, avg and stddev would share the sum buffer
+	   and the sum result would be freed twice. */
+	if (!strncmp(func->name, "avg", 3) || (both && !f_sum))  {
 		f_avg = 1;
 		v = avg = newVal(V_ORG(obj), out[0], out[1], out[2], DOUBLE, NULL);
 	}
 
-	if (!strcmp(func->name, "stddev") || both)  {
+	if (!strcmp(func->name, "stddev") || (both && !f_sum))  {
 		f_stddev = 1;
 		v = stddev = newVal(V_ORG(obj), out[0], out[1], out[2], DOUBLE, NULL);
 	}

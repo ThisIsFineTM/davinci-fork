@@ -1,0 +1,9 @@
+# A define that recurses about 3000 deep segfaulted: each call uses a few KB of
+# C stack. Calls that would run past the stack are now refused with
+# "recursion too deep", and the script carries on.
+define f(n){ if (n==0) return(0); return(1+f(n=n-1)); }
+a=f(n=100)
+if (a != 100) exit(1);
+b=f(n=3000)
+
+exit(0);

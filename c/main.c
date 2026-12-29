@@ -189,6 +189,7 @@ main(int ac, char **av)
 	pid_t pid;
 #endif
 
+	dv_stack_base = (char *) &s;
 	s = new_scope();
 
   signal(SIGINT, dv_sighandler);

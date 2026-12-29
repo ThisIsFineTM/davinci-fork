@@ -1,0 +1,9 @@
+# sort() of a 3-D object returned all zeros. reorgByIndex() had a branch for
+# index axes that are deeper than 1, but none for the case where all three
+# axes are deeper than 1, so the output buffer was never written.
+a=create(2,3,4)
+b=sort(23-a)
+if (dim(b)[1] != 2 || dim(b)[2] != 3 || dim(b)[3] != 4) exit(1);
+if (sum(b == a) != 24) exit(1);
+
+exit(0);

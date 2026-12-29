@@ -50,6 +50,14 @@ int cmp_double(const void *a, const void *b)
 }
 
 
+int cmp_long(const void *a, const void *b)
+{
+  if (*(long *) a > *(long *) b) return (1);
+  if (*(long *) a < *(long *) b) return (-1);
+  return (0);
+}
+
+
 
 
 // Move data [from] object, [to] data, using size to expand the offset as needed
@@ -163,7 +171,18 @@ static void *reorgByIndex(Var *object, Var *index, size_t *sortList)
 				
 				reorg(to, data, from, V_DATA(object), NBYTES(format));
       }
-	
+  // sort(object, index=[ , , ]): no axis is contiguous, so every axis of
+  // index has the same depth as object. sortList is then a flat list of
+  // positions in object, and the data is copied one element at a time.
+  else {
+    for(cntr = 0; cntr < sortListNum; cntr++) {
+      to = cntr;
+      from = sortList[cntr];
+
+      reorg(to, data, from, V_DATA(object), NBYTES(format));
+    }
+  }
+
   return data;
 }
 
@@ -319,6 +338,7 @@ Var *ff_sort(vfuncptr func, Var * arg)
     case INT:		cmp = cmp_int;		break;
     case FLOAT:		cmp = cmp_float;	break;
     case DOUBLE:	cmp = cmp_double;	break;
+    case LONG:		cmp = cmp_long;		break;
     }
 
     if (V_ORG(sortVar) != BSQ) {

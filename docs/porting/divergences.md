@@ -16,6 +16,16 @@ C bugs found during the port, and deliberate differences from C behavior.
 | `i=0` / `while(i<3);` segfaulted (exit 139) with no output. `ID_WHILE` tested `V_TYPE(right)` for the FOR special case before checking `right`, so an empty body dereferenced NULL. Now the empty body is an empty statement and the condition is tested each pass, so `while((i+=1)<3);` ends with `i=3`. Test `basic/control-flow/test-while-empty-body`. `if`, `else` and `for` with an empty body never crashed. Rust now runs it the same way. | [#61](https://github.com/ThisIsFineTM/davinci-fork/pull/61) (`main`), `c/p.c` in [#62](https://github.com/ThisIsFineTM/davinci-fork/pull/62) (`davinci-rs`). |
 | `fprintf()` with no arguments, or with a file name that is not a string, printed a garbage name in place of `fprintf:` in its error (verbose output only). `printf.c` passed no argument for the `%s`. Now the error names the function. Tests `basic/misc-func/test-fprintf-no-format-string` and `test-fprintf-filename-not-string`. | [#59](https://github.com/ThisIsFineTM/davinci-fork/pull/59) (`main`), `c/` in [#60](https://github.com/ThisIsFineTM/davinci-fork/pull/60) (`davinci-rs`). |
 | Printf-style calls with a missing or wrong-typed argument (68 sites, `gcc -Wformat`): `dvio_isis.c` passed no argument for a `%d`; `ff_fncc.c` passed size_t to a `%s` in calloc errors; `ff_unpack.c` `print_data()` (debug only) copied 8 bytes into an `int`. Other sites printed the wrong width for values past `INT_MAX`. Now each argument matches its conversion; the output is unchanged for in-range values. Only the two `printf.c` sites above have tests. The others have none; the PR body gives the reason for each. | [#59](https://github.com/ThisIsFineTM/davinci-fork/pull/59) (`main`), `c/` in [#60](https://github.com/ThisIsFineTM/davinci-fork/pull/60) (`davinci-rs`). |
+| A `define` recursing about 2800 deep segfaulted. Now `f(): recursion too deep` once the C stack is nearly used up (check off on Windows and with an unlimited stack). Test `basic/test-ufunc/test-recursion-depth`. | [#80](https://github.com/ThisIsFineTM/davinci-fork/pull/80) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| `return(s.b)` of a structure local to a `define` used freed memory (exit 139). Now the element is copied out. Test `basic/test-ufunc/test-return-struct-element`. | [#81](https://github.com/ThisIsFineTM/davinci-fork/pull/81) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| `clone("abc",-1,2)` segfaulted. Now `Bad dimension value` for a negative x or y <= 0 on strings and text. Test `basic/string-op/test-clone-negative-count`. | [#82](https://github.com/ThisIsFineTM/davinci-fork/pull/82) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| `sum(x, both=1)` aborted on a double free. Now `sum()` ignores `both=`. Test `basic/math-func/test-sum-both`. | [#83](https://github.com/ThisIsFineTM/davinci-fork/pull/83) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| `sort()` of a long array segfaulted (no comparator). Test `sort/test-sort-long-asc`. | [#84](https://github.com/ThisIsFineTM/davinci-fork/pull/84) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| `sort()` of an object deeper than 1 on all three axes returned zeros. Test `sort/test-sort-3d`. | [#85](https://github.com/ThisIsFineTM/davinci-fork/pull/85) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| `delim("a,b",count=1)` with no `delim=` segfaulted. Now `delim(), no delimiter specified`. Test `basic/string-op/test-delim-no-delimiter`. | [#86](https://github.com/ThisIsFineTM/davinci-fork/pull/86) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| A struct literal such as `{b=create(0,0,0), c=1}` segfaulted on the failed element. Test `basic/misc-func/test-struct-null-element`. | [#87](https://github.com/ThisIsFineTM/davinci-fork/pull/87) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+
+Rust does not yet match C on the tests of #80 to #87: it refuses them (exit 125), and stops `define` recursion at 1000 deep where C now goes to about 2800.
 
 ## Float files written before the fix
 
@@ -336,8 +346,8 @@ These may be intended. Each is listed for the owner to rule on; none is a bug en
      computes `1`.
    - Cause not traced.
 
-## B3 (port-b3): C bug found, not fixed here
+## B3 (port-b3): C bug found, since fixed in [#86](https://github.com/ThisIsFineTM/davinci-fork/pull/86)
 
 - `delim("a,b",count=1)` (no `delim=`) segfaults in C (`c/ff_text.c` `ff_delim`: `strtok` on a NULL delimiter, rc 139).
-  Rust refuses it (`not ported: delim without a delimiter (C crashes)`). The fix goes to `main` as its own PR.
+  Rust refuses it (`not ported: delim without a delimiter (C crashes)`). The C fix reports `delim(), no delimiter specified`.
   Reproducer: `A=delim("a,b",count=1);` run with `davinci -q -f FILE`.

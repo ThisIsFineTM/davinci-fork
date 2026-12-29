@@ -1,4 +1,8 @@
 #include <string.h>
+#include <stddef.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <sys/resource.h>
+#endif
 #include "parser.h"
 #include "func.h"
 
@@ -425,6 +429,36 @@ load_function(char *filename)
  ** Scope should include a symtab pointer to hold memory allocated
  ** while in this scope.  To be deallocated on exit.
  **/
+
+char *dv_stack_base = NULL;
+
+/**
+ ** Each ufunc call recurses on the C stack, so deep recursion used to end in
+ ** SIGSEGV. Report a call as an error when the stack used since main() started
+ ** is within DV_STACK_MARGIN of the soft RLIMIT_STACK. Where the limit is
+ ** unknown or unlimited, the check is off.
+ **/
+#define DV_STACK_MARGIN (256 * 1024)
+
+static int
+stack_nearly_exhausted(void)
+{
+#if defined(__linux__) || defined(__APPLE__)
+    struct rlimit rl;
+    char here;
+    ptrdiff_t used;
+
+    if (dv_stack_base == NULL) return 0;
+    if (getrlimit(RLIMIT_STACK, &rl) != 0) return 0;
+    if (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur <= DV_STACK_MARGIN) return 0;
+
+    used = dv_stack_base - &here;
+    return used > 0 && (size_t) used > (size_t) rl.rlim_cur - DV_STACK_MARGIN;
+#else
+    return 0;
+#endif
+}
+
 Var *
 dispatch_ufunc(UFUNC *f, Var *arg)
 {
@@ -433,6 +467,12 @@ dispatch_ufunc(UFUNC *f, Var *arg)
     Var *v, *p, *e;
     int insert = 0;
 	int ac = 0;
+
+    if (stack_nearly_exhausted()) {
+        free_scope(scope);
+        parse_error("%s(): recursion too deep", f->name);
+        return(NULL);
+    }
 
     /**
      ** Create identifiers for all the named arguments.  These don't
@@ -532,12 +572,18 @@ dispatch_ufunc(UFUNC *f, Var *arg)
      **/
     if ((v = scope->rval) != NULL) {
 		/**
-		*** DANGER!
-		***
 		*** If v is an element from a structure, then this test will fail.
 		*** v can neither be memclaimed, nor is it in the local symtab.
+		*** Such a v lives inside the structure that clean_scope() frees, so
+		*** hand back a copy of it instead (return(s.a) use-after-free).
 		**/
         if (mem_claim(v) != NULL || rm_symtab(v) != NULL) {
+            insert = 1;
+        } else {
+            /* V_DUP() registers the copy with this scope; claim it so that
+               clean_scope() below leaves it alone. */
+            v = V_DUP(v);
+            mem_claim(v);
             insert = 1;
         }
     }

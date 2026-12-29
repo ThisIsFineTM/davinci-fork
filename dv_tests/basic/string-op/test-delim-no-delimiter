@@ -1,0 +1,7 @@
+# delim() without a delim= argument segfaulted: strtok() was given a NULL
+# delimiter. The call now reports an error. The call with delim= still works.
+d=delim("a,b", count=1)
+e=delim("a,b", delim=",", count=1)
+if (e != "a") exit(1);
+
+exit(0);
