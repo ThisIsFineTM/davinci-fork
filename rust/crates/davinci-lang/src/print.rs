@@ -40,6 +40,20 @@ pub fn format_g7(value: f64) -> String {
     }
 }
 
+/// C's `%.7g`: `format_g7` without the trailing zeros of its fraction, and without a bare `.`.
+pub fn shortest_g7(value: f64) -> String {
+    let full = format_g7(value);
+    let (mantissa, exponent) = match full.find('e') {
+        Some(at) => full.split_at(at),
+        None => (full.as_str(), ""),
+    };
+    if !mantissa.contains('.') {
+        return full;
+    }
+    let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+    format!("{mantissa}{exponent}")
+}
+
 /// The most elements whose values print. C: `dump_var(v, 0, 100)` in `pp_print_var`.
 const PRINT_LIMIT: usize = 100;
 
@@ -244,6 +258,24 @@ mod tests {
         assert_eq!(format_g7(f64::NEG_INFINITY), "-inf");
         assert_eq!(format_g7(f64::NAN), "nan");
         assert_eq!(format_g7(-f64::NAN), "-nan");
+    }
+
+    /// Observed on the C binary as the text that `"" + x` gives (`basic/string-op/test-add-values`).
+    #[test]
+    fn shortest_g7_drops_trailing_zeros_as_c_does() {
+        for (value, text) in [
+            (0.0, "0"),
+            (1.5, "1.5"),
+            (1e30, "1e+30"),
+            (100_000.0, "100000"),
+            (1e7, "1e+07"),
+            (12_345_678.0, "1.234568e+07"),
+            (-1.0 / 3.0, "-0.3333333"),
+            (f64::NEG_INFINITY, "-inf"),
+            (f64::NAN, "nan"),
+        ] {
+            assert_eq!(shortest_g7(value), text);
+        }
     }
 
     fn print(array: Array) -> String {
