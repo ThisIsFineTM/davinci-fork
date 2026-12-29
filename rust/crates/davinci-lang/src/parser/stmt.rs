@@ -48,8 +48,9 @@ impl<'a> Parser<'a> {
     /// Whether the `{` at the current token starts a compound statement rather than a constructor
     /// `{ args }` (`c/parser.y`). The two share a prefix, so the constructor is committed to by a `,`
     /// or by `name =`. Until then a line end or `;` after the first expression means a compound
-    /// statement, and the parser starts it over from the `{`. A keyword cannot start an argument, so
-    /// a keyword there (`{ if (...) ...`) means one too. The position is left at the `{`.
+    /// statement, and the parser starts it over from the `{`. So does an assignment operator there,
+    /// which no argument takes (`{ i += 1; }`, `{ s.a = 1; }`). A keyword cannot start an argument,
+    /// so a keyword there (`{ if (...) ...`) means one too. The position is left at the `{`.
     fn brace_is_compound(&mut self) -> Result<bool> {
         let start = self.pos;
         let mut committed = false;
@@ -62,7 +63,10 @@ impl<'a> Parser<'a> {
                 if !committed
                     && matches!(
                         self.toks[at].tok,
-                        Tok::Newline | Tok::Punct(b';') | Tok::Keyword(_)
+                        Tok::Newline
+                            | Tok::Punct(b';' | b'=')
+                            | Tok::Op("+=" | "-=" | "*=" | "/=" | "++" | "--")
+                            | Tok::Keyword(_)
                     ) =>
             {
                 self.pos = start;
@@ -392,6 +396,22 @@ mod tests {
             panic!("not an if");
         };
         assert!(matches!(*then, Stmt::Expr(Expr::Construct(ref args)) if args.is_empty()));
+    }
+
+    #[test]
+    fn an_assignment_operator_after_a_brace_starts_a_block() {
+        for src in [
+            "{ i += 1; }\n",
+            "{ i++; }\n",
+            "{ s.a = 1; }\n",
+            "{ x[1] = 1; }\n",
+        ] {
+            let toks = lex(src.as_bytes());
+            assert!(
+                matches!(Parser::new(&toks).statement(), Ok(Stmt::Block(_))),
+                "{src}"
+            );
+        }
     }
 
     #[test]

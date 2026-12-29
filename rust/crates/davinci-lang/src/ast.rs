@@ -105,16 +105,16 @@ pub enum Expr {
         op: BinOp,
         value: Box<Expr>,
     },
-    /// `name[ranges] = value` (C `ID_SET` of `ID_ARRAY`). The base is a plain name: an index of an
-    /// index is refused by the parser.
+    /// `base[ranges] = value` (C `ID_SET` of `ID_ARRAY`). The base is a name or a member of one
+    /// (`s.m[1] = v`), which C writes in place. An index of an index is refused by the parser.
     AssignIndex {
-        name: String,
+        base: Box<Expr>,
         ranges: Vec<Subscript>,
         value: Box<Expr>,
     },
-    /// `name[where(cond)] = value` (C `ID_SET` of `ID_WHERE`). The base is a plain name.
+    /// `base[where(cond)] = value` (C `ID_SET` of `ID_WHERE`). The base is as for `AssignIndex`.
     AssignWhere {
-        name: String,
+        base: Box<Expr>,
         cond: Box<Expr>,
         value: Box<Expr>,
     },

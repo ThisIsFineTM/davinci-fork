@@ -1,0 +1,28 @@
+# An index inside a member assignment writes the element in place (C ID_SET of ID_ARRAY of ID_DEREF).
+s = {m=create(3,2,1), a=5}
+s.m[2,1,1] = 9
+s.m[,2] = 1
+n = {c={m=create(2,1,1)}}
+n.c.m[1] = 40
+(n.c.m)[2] = 50
+w = {m=create(3,1,1)}
+w.m[where(w.m > 0)] = 7
+define put(x) { x.m[1] = 8 }
+p = {m=create(3,1,1)}
+put(x=p)
+r = s.m[1,1,1] = 3
+# a range that C reads as no range stores nothing into an element
+s.m[1.5] = 100
+
+ok = 0
+if (s.m[2,1,1] == 9) ok += 1
+if (s.m[1,2,1] == 1 && s.m[3,2,1] == 1) ok += 1
+if (s.m[1,1,1] == 3 && r == 3) ok += 1
+if (n.c.m[1] == 40 && n.c.m[2] == 50) ok += 1
+if (w.m[1] == 0 && w.m[2] == 7 && w.m[3] == 7) ok += 1
+if (p.m[1] == 8) ok += 1
+if (s.a == 5) ok += 1
+
+if (ok == 7) exit(0)
+ok
+exit(1)

@@ -6,7 +6,7 @@
 
 use davinci_core::Var;
 
-use super::{Interp, Quit, Value, int_scalar, real};
+use super::{Interp, Quit, Value};
 use crate::ast::{Expr, Stmt};
 
 impl Interp<'_> {
@@ -93,15 +93,7 @@ impl Interp<'_> {
                 otherwise,
             } => {
                 let take_then = match self.eval_now(cond)? {
-                    // C's `is_zero` is false for a struct whatever it holds, so the then-branch runs.
-                    Value::Set(Var::Struct(_)) => true,
-                    Value::Set(var) => match int_scalar(&var) {
-                        Some((_, value)) => value != 0,
-                        None => {
-                            self.not_ported("if on a non-integer value");
-                            return Ok(None);
-                        }
-                    },
+                    Value::Set(var) => truth(&var),
                     // C's `is_zero` on an unset name is false, so the then-branch runs. No message
                     // is printed for it.
                     Value::Name(_) => true,
@@ -132,7 +124,7 @@ impl Interp<'_> {
 
     fn while_passes(&mut self, cond: &Expr, body: &Stmt) -> Result<(), Quit> {
         loop {
-            if self.cond_holds(cond, "while")? != Some(true) {
+            if !self.cond_holds(cond)? {
                 return Ok(());
             }
             self.broken = 0;
@@ -174,7 +166,7 @@ impl Interp<'_> {
     ) -> Result<(), Quit> {
         loop {
             if let Some(cond) = cond
-                && self.cond_holds(cond, "for")? != Some(true)
+                && !self.cond_holds(cond)?
             {
                 return Ok(());
             }
@@ -193,35 +185,26 @@ impl Interp<'_> {
         }
     }
 
-    /// Tests a loop condition as C's `is_zero` does, and returns whether the body runs. `None` after a
-    /// refusal, for a value C tests element by element (an array), which ends the loop.
-    fn cond_holds(&mut self, cond: &Expr, keyword: &str) -> Result<Option<bool>, Quit> {
+    /// Tests a loop condition as C's `is_zero` does, and returns whether the body runs.
+    fn cond_holds(&mut self, cond: &Expr) -> Result<bool, Quit> {
         Ok(match self.eval_now(cond)? {
-            Value::Set(var) => match truth(&var) {
-                Some(truth) => Some(truth),
-                None => {
-                    self.not_ported(&format!("{keyword} on a non-scalar value"));
-                    None
-                }
-            },
+            Value::Set(var) => truth(&var),
             // C's `is_zero` on an unset name is false, so the body runs. No message is printed.
-            Value::Name(_) => Some(true),
+            Value::Name(_) => true,
             // C's `is_zero(NULL)` is true: a failed condition ends the loop.
-            Value::Failed => Some(false),
+            Value::Failed => false,
         })
     }
 }
 
-/// C `is_zero` for a condition, negated: whether the loop body runs. `None` for a value C tests
-/// element by element (arrays), which is not ported. A string or a struct is never zero.
-fn truth(var: &Var) -> Option<bool> {
-    if matches!(var, Var::Str(_) | Var::Struct(_)) {
-        return Some(true);
-    }
-    match int_scalar(var) {
-        Some((_, value)) => Some(value != 0),
-        None => real::real_scalar(var).map(|(_, value)| value != 0.0),
-    }
+/// C `is_zero` (`c/p.c`) for a condition, negated: whether the body runs. A numeric cube holds when
+/// no element is zero. A string, a text or a struct is never zero.
+fn truth(var: &Var) -> bool {
+    let Var::Array(array) = var else {
+        return true;
+    };
+    let data = array.data();
+    (0..data.len()).all(|i| data.value_at(i) != Some(0.0))
 }
 
 #[cfg(test)]

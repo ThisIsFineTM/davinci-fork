@@ -1,0 +1,15 @@
+# A `{` followed by an expression and an assignment operator opens a block, not a constructor.
+i = 0
+while(i<3) { i+=1; }
+j = 0
+{ j+=1; j++; j*=3; j-=1; j/=1; }
+s = {a=1}
+{ s.a = 7; }
+k = 0
+{ (k) = 4; }
+for(n=0;n<2;n++) { i+=1; }
+
+if (i == 5 && j == 5 && s.a == 7 && k == 4) exit(0)
+i
+j
+exit(1)

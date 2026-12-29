@@ -9,6 +9,7 @@
 
 use davinci_core::{Array, AxisRange, Format, Replace, Shape, Var, extract};
 
+use super::member::member_path;
 use super::{Eval, Interp, Quit, Value};
 use crate::ast::{Expr, Subscript};
 use crate::scope::RESERVED;
@@ -157,9 +158,15 @@ fn as_int(bound: Bound) -> i64 {
 }
 
 impl Interp<'_> {
-    /// `name[ranges] = value` (C `ID_SET` of `ID_ARRAY`, `pp_set_var` with a range, `c/pp.c`). The ranges
+    /// `base[ranges] = value` (C `ID_SET` of `ID_ARRAY`, `pp_set_var` with a range, `c/pp.c`). The ranges
     /// run first, then the value, then the write. The value is the subset as it is after the write.
-    pub(super) fn assign_index(&mut self, name: &str, ranges: &[Subscript], value: &Expr) -> Eval {
+    pub(super) fn assign_index(&mut self, base: &Expr, ranges: &[Subscript], value: &Expr) -> Eval {
+        let Some((name, path)) = self.index_target(base)? else {
+            // C evaluates the range and the value, and then crashes on the missing element.
+            self.spans(ranges)?;
+            self.eval(value)?;
+            return Ok(Value::Failed);
+        };
         let spans = self.spans(ranges)?;
         let value = self.eval(value)?;
         // C `pp_set_var`: a NULL value returns before the range is looked at.
@@ -169,14 +176,23 @@ impl Interp<'_> {
         // C takes a NULL range as no range and replaces the whole variable (`a[1.5] = 1` makes `a` 1).
         // That is not ported.
         let Some(spans) = spans else {
+            // An element has no name, so C's store does nothing and the value is the statement's.
+            if !path.is_empty() {
+                return Ok(self.resolve(value));
+            }
             return Ok(
                 self.not_ported("assignment to an index with a range C reads as the whole name")
             );
         };
         // A name bound to an array is written in place, so the array is not copied. A name bound to
         // another name is written through a copy, which is stored back on success.
-        let copied = match self.scope.get(name) {
-            Some(Value::Set(Var::Array(_))) => None,
+        let copied = match self.lookup_path(name, &path) {
+            Some(Var::Array(_)) => None,
+            Some(_) if !path.is_empty() => {
+                return Ok(
+                    self.not_ported("assignment to an index of text, strings and structures")
+                );
+            }
             _ => match self.resolve(Value::Name(name.to_string())) {
                 Value::Set(Var::Array(array)) => Some(array),
                 Value::Set(_) => {
@@ -189,7 +205,7 @@ impl Interp<'_> {
             },
         };
         let Some(shape) = self
-            .target(name, &copied)
+            .target(name, &path, &copied)
             .and_then(|array| davinci_core::array::subset_shape(array, &spans))
         else {
             return Ok(self.fail("Illegal range value."));
@@ -199,7 +215,7 @@ impl Interp<'_> {
             // An unset value has no size, so C's size check fails on it. Nothing is written, and the
             // subset is still given.
             Value::Name(_) => {
-                let subset = self.target_subset(name, &copied, &spans);
+                let subset = self.target_subset(name, &path, &copied, &spans);
                 self.message("Array sizes don't match");
                 return Ok(subset);
             }
@@ -212,11 +228,11 @@ impl Interp<'_> {
         let src_shape = src.shape();
         let src_size = [src_shape.samples(), src_shape.lines(), src_shape.bands()];
         if (0..3).any(|axis| src_size[axis] != 1 && count[axis] != src_size[axis]) {
-            let subset = self.target_subset(name, &copied, &spans);
+            let subset = self.target_subset(name, &path, &copied, &spans);
             self.message("Array sizes don't match");
             return Ok(subset);
         }
-        if RESERVED.contains(&name) {
+        if path.is_empty() && RESERVED.contains(&name) {
             return Ok(self.not_ported(&format!("assigning {name}")));
         }
         let outcome = match copied {
@@ -224,18 +240,18 @@ impl Interp<'_> {
                 let outcome = array.replace_subset(&spans, &src);
                 if outcome == Some(Replace::Written) {
                     let subset = subset_value(&array, &spans);
-                    self.scope.put(name, Value::Set(Var::Array(array)));
+                    self.write(name, Var::Array(array));
                     return Ok(subset);
                 }
                 outcome
             }
-            None => match self.scope.get_mut(name) {
-                Some(Value::Set(Var::Array(array))) => array.replace_subset(&spans, &src),
+            None => match self.lookup_path_mut(name, &path) {
+                Some(Var::Array(array)) => array.replace_subset(&spans, &src),
                 _ => None,
             },
         };
         match outcome {
-            Some(Replace::Written) => Ok(self.target_subset(name, &None, &spans)),
+            Some(Replace::Written) => Ok(self.target_subset(name, &path, &None, &spans)),
             // The checks above cover every other outcome of the write, so these are not reached.
             Some(Replace::Illegal | Replace::SizeMismatch) | None => {
                 Ok(self.not_ported("assignment to an index: no element index can be formed"))
@@ -243,26 +259,58 @@ impl Interp<'_> {
         }
     }
 
+    /// The variable and element names that an indexed assignment writes. A base that is a member
+    /// which is not there is read, to report it as C does, and gives `None`.
+    fn index_target<'a>(
+        &mut self,
+        base: &'a Expr,
+    ) -> Result<Option<(&'a str, Vec<&'a str>)>, Quit> {
+        let Some((name, path)) = member_path(base) else {
+            return Ok(None);
+        };
+        if !path.is_empty() && self.lookup_path(name, &path).is_none() {
+            self.eval(base)?;
+            return Ok(None);
+        }
+        Ok(Some((name, path)))
+    }
+
     /// The array `name` writes to: the copy it was read as, or the array bound to it.
-    fn target<'a>(&'a self, name: &str, copied: &'a Option<Array>) -> Option<&'a Array> {
+    fn target<'a>(
+        &'a self,
+        name: &str,
+        path: &[&str],
+        copied: &'a Option<Array>,
+    ) -> Option<&'a Array> {
         match copied {
             Some(array) => Some(array),
-            None => match self.scope.get(name) {
-                Some(Value::Set(Var::Array(array))) => Some(array),
+            None => match self.lookup_path(name, path) {
+                Some(Var::Array(array)) => Some(array),
                 _ => None,
             },
         }
     }
 
     /// The subset `spans` of the target of an assignment, as it is now.
-    fn target_subset(&self, name: &str, copied: &Option<Array>, spans: &[AxisRange]) -> Value {
-        self.target(name, copied)
+    fn target_subset(
+        &self,
+        name: &str,
+        path: &[&str],
+        copied: &Option<Array>,
+        spans: &[AxisRange],
+    ) -> Value {
+        self.target(name, path, copied)
             .map_or(Value::Failed, |array| subset_value(array, spans))
     }
 
     /// `name[where(cond)] = value` (C `ID_SET` of `ID_WHERE`, `pp_set_where`, `c/pp.c`). The condition
     /// runs, then the value, then the checks in C's order. The value is the whole array after the write.
-    pub(super) fn assign_where(&mut self, name: &str, cond: &Expr, value: &Expr) -> Eval {
+    pub(super) fn assign_where(&mut self, base: &Expr, cond: &Expr, value: &Expr) -> Eval {
+        let Some((name, path)) = self.index_target(base)? else {
+            self.eval(cond)?;
+            self.eval(value)?;
+            return Ok(Value::Failed);
+        };
         let cond = self.eval(cond)?;
         let value = self.eval(value)?;
         // C `pp_set_where`: a NULL value returns before anything else.
@@ -276,7 +324,11 @@ impl Interp<'_> {
                 return Ok(self.not_ported("assignment of text or a string into an index"));
             }
         };
-        let array = match self.resolve(Value::Name(name.to_string())) {
+        let current = match self.lookup_path(name, &path) {
+            Some(var) => Value::Set(var.clone()),
+            None => self.resolve(Value::Name(name.to_string())),
+        };
+        let array = match current {
             Value::Set(Var::Array(array)) => array,
             Value::Set(_) => {
                 return Ok(
@@ -299,11 +351,13 @@ impl Interp<'_> {
         if updated.replace_where(&mask, &src).is_none() {
             return Ok(self.not_ported("assignment under a mask of an empty array"));
         }
-        if RESERVED.contains(&name) {
+        if path.is_empty() && RESERVED.contains(&name) {
             return Ok(self.not_ported(&format!("assigning {name}")));
         }
-        self.scope
-            .put(name, Value::Set(Var::Array(updated.clone())));
+        match self.lookup_path_mut(name, &path) {
+            Some(target) if !path.is_empty() => *target = Var::Array(updated.clone()),
+            _ => self.write(name, Var::Array(updated.clone())),
+        }
         Ok(Value::Set(Var::Array(updated)))
     }
 }
