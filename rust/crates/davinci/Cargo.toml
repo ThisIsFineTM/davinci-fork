@@ -10,6 +10,8 @@ davinci-core.workspace = true
 davinci-funcs.workspace = true
 davinci-io.workspace = true
 davinci-lang.workspace = true
+# A large stack on the main thread: see `main`.
+stacker = "0.1.23"
 
 [lints]
 workspace = true

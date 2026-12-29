@@ -8,9 +8,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufWriter, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStringExt;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
 
 use davinci_lang::{Environment, Setup};
 
@@ -67,25 +67,35 @@ fn main() -> ExitCode {
         env,
     };
 
-    // Evaluation recurses along operator chains and nesting, so it runs on a thread with a stack
-    // sized for the largest input the parser accepts (`davinci_lang::MAX_OPERATORS`). If that thread
-    // cannot be made, the script runs on this one.
-    let setup = Mutex::new(Some(setup));
-    let run = || {
-        let setup = setup.lock().ok().and_then(|mut setup| setup.take());
-        run_script(&source, setup.unwrap_or_default())
+    // Evaluation recurses along operator chains and nesting, so it runs on a stack sized for the
+    // largest input the parser accepts (`davinci_lang::MAX_OPERATORS`). The stack is switched, not
+    // taken by a second thread: once a process has one, glibc's malloc locks, and scripts that
+    // allocate much run almost twice as slow. If the stack cannot be made, the script runs on this
+    // one.
+    let mut setup = Some(setup);
+    let mut started = false;
+    let mut run = || run_script(&source, setup.take().unwrap_or_default());
+    // `stacker` panics when the stack is refused. That panic is not reported; the script's are.
+    let mut hook = Some(panic::take_hook());
+    panic::set_hook(Box::new(|_| {}));
+    let status = panic::catch_unwind(AssertUnwindSafe(|| {
+        stacker::grow(INTERPRETER_STACK_BYTES, || {
+            started = true;
+            if let Some(hook) = hook.take() {
+                panic::set_hook(hook);
+            }
+            run()
+        })
+    }));
+    if let Some(hook) = hook {
+        panic::set_hook(hook);
+    }
+    let status = match status {
+        Ok(status) => status,
+        // The stack was refused before the script ran.
+        Err(_) if !started => run(),
+        Err(_) => Err(io::Error::other("the interpreter panicked")),
     };
-    let status = std::thread::scope(|scope| {
-        let worker = std::thread::Builder::new()
-            .stack_size(INTERPRETER_STACK_BYTES)
-            .spawn_scoped(scope, run);
-        match worker {
-            Ok(handle) => handle
-                .join()
-                .unwrap_or_else(|_| Err(io::Error::other("the interpreter thread panicked"))),
-            Err(_) => run(),
-        }
-    });
     drop(temporary);
     match status {
         // The OS keeps the low 8 bits of an exit status, as C's `exit` does.
@@ -172,5 +182,5 @@ fn run_script(source: &[u8], setup: Setup) -> io::Result<i32> {
     out.flush().and(status)
 }
 
-/// Stack for the interpreter thread. Address space is reserved, not committed, so this costs little.
+/// Stack for the interpreter. Address space is reserved, not committed, so this costs little.
 const INTERPRETER_STACK_BYTES: usize = 256 << 20;
