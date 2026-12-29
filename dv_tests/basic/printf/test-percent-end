@@ -1,0 +1,10 @@
+# A format ending inside a conversion ("%", "%5", "abc %") was read and written
+# past its end. It must fail and leave the script running. Run under valgrind
+# to see the over-read; davinci prints nothing a script can test.
+a=sprintf("%")
+b=sprintf("%5")
+c=sprintf("abc %")
+d=sprintf("%.")
+e=sprintf("%-")
+
+exit(0);
