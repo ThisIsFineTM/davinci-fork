@@ -1,0 +1,11 @@
+# A leading comma in a constructor: the empty first element is dropped, so { ,a=1 } is { a=1 }
+# and { ,1,2 } has two unnamed elements (C args in c/parser.y, ID_CONSTRUCT). A comma after
+# the first element, or two commas in a row, is a parse error. Printing pins the layout.
+x = {,a=1}
+x
+y = {,1,2}
+y
+{,3}
+if (length(x) != 1) exit(1);
+if (length(y) != 2) exit(1);
+exit(0);

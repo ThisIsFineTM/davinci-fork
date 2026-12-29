@@ -1,0 +1,6 @@
+# A leading comma in a call's argument list drops the empty first argument, as C does:
+# length(,"abc") is length("abc"), and length(,1,2) passes two arguments, which is too many.
+x = length(,"abc")
+y = length(,create(3,1,1,format=int,org=bsq,start=0,step=1))
+if (x == 3 && y == 3) exit(0);
+exit(1);

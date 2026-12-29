@@ -1,0 +1,15 @@
+# A struct is true in "if" and "while" whatever it holds, as C's is_zero reads it: an empty struct,
+# and one whose fields are all zero, both run the then-branch and the loop body.
+q = {}
+if (q) r=1; else r=2;
+if (r != 1) exit(1);
+z = {a=0, b=0}
+if (z) s=1; else s=2;
+if (s != 1) exit(1);
+n = 0;
+while ({a=0}) {
+	n = n + 1
+	if (n > 3) break
+}
+if (n != 4) exit(1);
+exit(0);

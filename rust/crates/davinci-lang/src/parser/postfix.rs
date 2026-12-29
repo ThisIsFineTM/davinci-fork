@@ -116,6 +116,7 @@ impl<'a> Parser<'a> {
             self.bump();
             return Ok(args);
         }
+        self.skip_leading_comma();
         loop {
             let keyword = match (self.peek(), self.peek_second()) {
                 (Tok::Ident(name), Tok::Punct(b'=')) => Some(name.clone()),
@@ -144,6 +145,18 @@ impl<'a> Parser<'a> {
                 }
                 _ => return Err(self.syntax()),
             }
+        }
+    }
+
+    /// C accepts one comma before the first argument or element: `length(,1)` and `{,a=1}` are the
+    /// same as without it. The empty argument the comma stands for is dropped, so only the comma is
+    /// skipped. Returns whether there was one. A second comma in a row is a syntax error at it.
+    fn skip_leading_comma(&mut self) -> bool {
+        if *self.peek() == Tok::Punct(b',') {
+            self.bump();
+            true
+        } else {
+            false
         }
     }
 
@@ -194,6 +207,9 @@ impl<'a> Parser<'a> {
         if *self.peek() == Tok::Punct(b'}') {
             self.bump();
             return Ok(args);
+        }
+        if self.skip_leading_comma() {
+            *committed = true;
         }
         loop {
             let keyword = match (self.peek(), self.peek_second()) {
