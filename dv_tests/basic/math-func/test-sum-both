@@ -1,0 +1,8 @@
+# sum(x, both=1) freed the sum buffer twice: ff_avg2() gave avg and stddev the
+# same buffer as sum. sum() ignores both=, so the result is the plain sum,
+# 0+1+...+5 = 15.
+x=create(2,3,1)
+s=sum(x, both=1)
+if (sum(s == 15) != 1) exit(1);
+
+exit(0);
