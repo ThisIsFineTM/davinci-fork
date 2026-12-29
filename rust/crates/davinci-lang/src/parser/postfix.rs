@@ -8,9 +8,11 @@ use crate::ast::{CallArg, Expr, Subscript};
 use crate::lexer::Tok;
 
 impl<'a> Parser<'a> {
-    /// Calls on a name and subscripts, applied left to right: `f(1)[2]`, `x[1][2]`. Members and help
-    /// are not ported.
+    /// Calls, subscripts and members, applied left to right: `f(1)[2]`, `x[1][2]`, `s.a.b`. A call on a
+    /// member and help are not ported.
     pub(super) fn postfix(&mut self) -> Result<Expr> {
+        // C's `rhs_postfix_expr` takes `{ args }` as a whole, so a member cannot follow it directly.
+        let brace_first = *self.peek() == Tok::Punct(b'{');
         let mut expr = self.primary()?;
         loop {
             match (self.peek().clone(), expr) {
@@ -18,6 +20,20 @@ impl<'a> Parser<'a> {
                     self.bump();
                     let args = self.args()?;
                     expr = Expr::Call { name, args };
+                }
+                (Tok::Punct(b'.'), base) if !brace_first => {
+                    self.bump();
+                    match self.peek().clone() {
+                        Tok::Ident(name) => {
+                            self.bump();
+                            expr = Expr::Member {
+                                base: Box::new(base),
+                                name,
+                            };
+                        }
+                        Tok::Keyword("help") => return Err(ParseError::NotPorted("help".into())),
+                        _ => return Err(self.syntax()),
+                    }
                 }
                 (Tok::Punct(b'['), base) => {
                     self.bump();
@@ -41,7 +57,7 @@ impl<'a> Parser<'a> {
                         ranges,
                     };
                 }
-                (Tok::Punct(b'(' | b'.' | b'@'), _) => {
+                (Tok::Punct(b'(' | b'@'), _) => {
                     return Err(ParseError::NotPorted(self.peek_text()));
                 }
                 (_, expr) => return Ok(expr),
@@ -241,5 +257,41 @@ impl<'a> Parser<'a> {
                 _ => return Err(self.syntax()),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ast::Expr;
+    use crate::lexer::lex;
+    use crate::parser::{ParseError, Parser};
+
+    #[test]
+    fn a_member_is_read_left_to_right_and_nests() {
+        // C `postfix_expr '.' id`: `s.a.b` is `(s.a).b`.
+        let toks = lex(b"s.a.b;");
+        let Ok(crate::ast::Stmt::Expr(Expr::Member { base, name })) =
+            Parser::new(&toks).statement()
+        else {
+            panic!("a member expression");
+        };
+        assert_eq!(name, "b");
+        assert!(matches!(*base, Expr::Member { ref name, .. } if name == "a"));
+    }
+
+    #[test]
+    fn a_member_cannot_follow_a_constructor_or_be_assigned() {
+        // C `rhs_postfix_expr` takes `{ args }` whole, so `{a=1}.a` is a syntax error at the `.`.
+        let toks = lex(b"{a=1}.a;");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Err(ParseError::Syntax { .. })
+        ));
+        // Member assignment is C's `ID_DEREF` target: not ported, so refused by name.
+        let toks = lex(b"s.a=1;");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Err(ParseError::NotPorted(what)) if what == "assignment to a member"
+        ));
     }
 }

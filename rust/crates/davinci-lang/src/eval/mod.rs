@@ -13,6 +13,7 @@
 mod call;
 mod concat;
 mod index;
+mod member;
 mod ops;
 mod real;
 mod stmt;
@@ -154,6 +155,7 @@ impl<'w> Interp<'w> {
             Expr::Call { name, args } => return self.call(name, args),
             Expr::Construct(args) => return self.construct(args),
             Expr::Index { base, ranges } => return self.index(base, ranges),
+            Expr::Member { base, name } => return self.member(base, name),
             Expr::AssignIndex {
                 name,
                 ranges,

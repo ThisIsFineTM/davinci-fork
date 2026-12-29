@@ -523,10 +523,12 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 
 #### W17 — member access `x.name`
 
-- [ ] Depends: W19. Files: `parser/postfix.rs`, `eval/mod.rs`.
-- [ ] Change: `x.name` reads and assigns a struct member.
-- [ ] Acceptance: `basic/test-ufunc/test-call-by-ref` (after B7). `basic/misc-func/test-mempack` also needs B15.
-- [ ] Unit / Live / Perf: the common boxes.
+- [x] Depends: W19. Files: `parser/postfix.rs`, `parser/expr.rs`, `ast.rs`, `eval/member.rs` (new), `eval/mod.rs`. Branch `port-member1`, PR pending.
+- [x] Change (read): `x.name` reads a struct element, nested and on a parenthesised base, with C's messages: `NAME: Not a struct`, `element is not a struct`, `structure does not contain member: NAME`, `dereference with null value`. A `.` after `{ args }` is a parse error, as in C. Not ported (refused by name): `x.name = v`, `x.name += v`, `x.name++`, a call on a member `x.f(1)` (C prints `Function dereference allowed for module variables only.`), and `x.help`.
+- [x] Pin: `basic/misc-func/test-struct-null-element` and `basic/test-ufunc/test-return-struct-element` (RED on the base: C rc 0, Rust rc 125 `not ported: .`; GREEN: both rc 0, same output as C), `basic/struct/test-member-access` (new, RED on the base rc 125, GREEN rc 0, same output as C). Unit: `eval::member` and `parser::postfix` tests.
+- [ ] Change (assign): `x.name = v` and its compound forms, not ported. Needed by `basic/test-ufunc/test-call-by-ref`.
+- [ ] Acceptance: `basic/test-ufunc/test-call-by-ref` (after B7 and member assignment). `basic/misc-func/test-mempack` also needs B15.
+- [ ] Unit / Live / Perf: the common boxes. Known divergence: a parameter bound to a literal (`k(x=7)`, then `x.a`) is named `x:` where C says `element is not a struct`, and a parameter bound to a variable reports the caller's name only when it is unset (`call.rs` `dispatch` resolves arguments before binding, so the name is lost).
 
 #### W18 — indexing `x[i]`, `x[,i]`, slices (R1 ruled: match C exactly)
 
