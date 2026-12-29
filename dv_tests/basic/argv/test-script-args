@@ -1,0 +1,13 @@
+# The words after the options of the command line are the arguments of the top level (C main, c/main.c).
+# This runs `davinci`, so the binary under test must be first on PATH.
+fprintf("$TMPDIR/args.dv","%s","printf(\"%d|%s|%s|\",$argc,$1,$argv[2])\n$argv\n$3\nif ($argc == 2) exit(3)\n")
+system("davinci -q -f $TMPDIR/args.dv one 'two words'")/256
+system("davinci -qf $TMPDIR/args.dv one --two")/256
+system("davinci -q -f $TMPDIR/args.dv one -q")/256
+system("davinci -q -f $TMPDIR/args.dv -- one two")/256
+system("davinci -q -f $TMPDIR/args.dv -- -q -x")/256
+system("davinci -q -f $TMPDIR/args.dv one")/256
+system("davinci -q -f $TMPDIR/args.dv --option")/256
+system("davinci -q -f $TMPDIR/args.dv one ''")/256
+if (system("davinci -q -f $TMPDIR/args.dv a b") != 768) exit(1)
+exit(0)

@@ -11,6 +11,7 @@ pub mod linalg;
 pub mod math;
 pub mod modules;
 pub mod plot;
+pub mod printf;
 pub mod registry;
 pub mod signal;
 pub mod stats;

@@ -6,6 +6,7 @@
 
 use davinci_core::Var;
 
+use super::argument::NAMELESS;
 use super::{Interp, Quit, Value};
 use crate::ast::{Expr, Stmt};
 
@@ -14,6 +15,8 @@ impl Interp<'_> {
     pub fn stmt(&mut self, stmt: &Stmt) -> Result<Option<Var>, Quit> {
         Ok(match self.stmt_value(stmt)? {
             Some(Value::Set(var)) => Some(var),
+            // C prints nothing for a value that has lost its name.
+            Some(Value::Name(name)) if name == NAMELESS => None,
             Some(Value::Name(name)) => {
                 self.message(format!("Unable to find variable: {name}"));
                 None

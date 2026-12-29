@@ -502,15 +502,17 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 #### W16a — environment variables `$NAME`
 
 - [ ] Depends: W2. Files: `parser/postfix.rs` (the `$` token), `eval/mod.rs`.
-- [ ] Change: `$NAME` is the environment variable's value as a string, as C reads it. Unset names: probe.
-- [ ] Acceptance: pin with a new script, then the io tests that set `$TMPDIR` after IO0.
+- [x] Change: `$NAME` is the environment variable's value as a string, as C reads it (branch `port-next2`, PR pending).
+  Each run also makes its own `$TMPDIR/dv_PID` and sets `DV_OS` and `DV_EXEPATH`, as C does.
+- [x] Acceptance: pin `basic/argv/test-env`. The io tests that use `$TMPDIR` still wait for IO0.
 - [ ] Unit / Live / Perf: the common boxes.
 
 #### W16b — ufunc arguments `$n`, `$argc`, `$ARGV`
 
 - [ ] Depends: W15, B1 (`basic/test-cmd-line-args` runs a child `davinci`). Files: `eval/call.rs`, `scope.rs`.
-- [ ] Change: the arguments of a ufunc, and the command-line arguments.
-- [ ] Acceptance: `basic/test-cmd-line-args`.
+- [x] Change: the arguments of a ufunc, and the command-line arguments (branch `port-next2`, PR pending). They live in the
+  scope as `$1`, `$2` ..., so `scope.rs` did not change. Pins `basic/argv/test-args`, `basic/argv/test-script-args`.
+- [ ] Acceptance: `basic/test-cmd-line-args`. It still needs `-e CMD` and text indexing.
 - [ ] Unit / Live / Perf: the common boxes.
 
 #### W19 — struct constructor `{ name=value, ... }`
@@ -662,7 +664,9 @@ Each builtin PR also adds its own pin script (pin first). Its unit tests call th
 #### B8 — text: `printf sprintf strstr grep translate`
 
 - [ ] Depends: W20, R5 (grep). Files: `davinci-funcs/src/strings.rs`, `davinci-lang/src/print.rs`.
-- [ ] Acceptance: `basic/printf/test-int`, `basic/array/text/test-strstr`, `basic/array/text/test-grep` (after R5).
+- [x] `printf`, `sprintf`, `fprintf` and `echo` (branch `port-next2`, PR pending). Pins `basic/printf/test-formats`,
+  `test-errors` and `test-fprintf`. `strstr`, `grep` and `translate` are left.
+- [ ] Acceptance: `basic/printf/test-int` (done), `basic/array/text/test-strstr`, `basic/array/text/test-grep` (after R5).
 - [ ] Unit / Live / Perf: the common boxes.
 
 #### B9 — linear algebra: `minvert covar eigen`

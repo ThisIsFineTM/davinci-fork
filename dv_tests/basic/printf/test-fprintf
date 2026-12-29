@@ -1,0 +1,11 @@
+# fprintf appends to a file (C ff_fprintf, c/printf.c). The name may hold an environment variable.
+system("rm -f $TMPDIR/dv_fprintf.txt")
+fprintf("$TMPDIR/dv_fprintf.txt","%d %s\n",1,"one")
+fprintf("$TMPDIR/dv_fprintf.txt","%.2f|",2.5,3.5)
+fprintf("$TMPDIR/dv_fprintf.txt","\n")
+# A format that fails writes nothing.
+fprintf("$TMPDIR/dv_fprintf.txt","%q",1)
+t=syscall("cat $TMPDIR/dv_fprintf.txt")
+t
+if (sum(t == cat("1 one","2.50|3.50|",y)) != 2) exit(1)
+exit(0)

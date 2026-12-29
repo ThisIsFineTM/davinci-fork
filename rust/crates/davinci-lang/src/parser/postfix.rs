@@ -1,10 +1,10 @@
 //! Operands: calls on names, primaries, constructors `{ args }`, and parentheses. Unary minus is in
 //! `expr.rs`, above this level.
 //!
-//! To port from: `c/parser.y` (`postfix`, `primary`, `ID_CONSTRUCT`, `args`).
+//! To port from: `c/parser.y` (`postfix`, `primary`, `ID_CONSTRUCT`, `ID_ARGV`, `args`).
 
 use super::{ParseError, Parser, Result};
-use crate::ast::{CallArg, Expr, Subscript};
+use crate::ast::{Argument, CallArg, Expr, Subscript};
 use crate::lexer::Tok;
 
 impl<'a> Parser<'a> {
@@ -13,7 +13,12 @@ impl<'a> Parser<'a> {
     pub(super) fn postfix(&mut self) -> Result<Expr> {
         // C's `rhs_postfix_expr` takes `{ args }` as a whole, so a member cannot follow it directly.
         let brace_first = *self.peek() == Tok::Punct(b'{');
+        let parenthesized = *self.peek() == Tok::Punct(b'(');
         let mut expr = self.primary()?;
+        // `$name` and `$name[expr]` are whole too: nothing can follow them, not even a subscript.
+        if matches!(expr, Expr::Argument { .. }) && !parenthesized {
+            return Ok(expr);
+        }
         loop {
             match (self.peek().clone(), expr) {
                 (Tok::Punct(b'('), Expr::Name(name)) => {
@@ -208,9 +213,37 @@ impl<'a> Parser<'a> {
                 Ok(inner)
             }
             Tok::Punct(b'{') => Ok(Expr::Construct(self.constructor(&mut false)?)),
-            Tok::Punct(b'$' | b'@') => Err(ParseError::NotPorted(self.peek_text())),
+            Tok::Punct(b'$') => self.argument(),
+            Tok::Punct(b'@') => Err(ParseError::NotPorted(self.peek_text())),
             _ => Err(self.syntax()),
         }
+    }
+
+    /// `'$' id`, `'$' ival`, and either with one `'[' expr ']'` (C `rhs_postfix_expr`).
+    fn argument(&mut self) -> Result<Expr> {
+        self.bump();
+        let argument =
+            match self.peek().clone() {
+                Tok::Ident(name) => Argument::Name(name),
+                // C reads the low four bytes of an integer that needs a `long`.
+                Tok::Int(text) => Argument::Number(text.parse::<i64>().map_err(|_| {
+                    ParseError::NotPorted("integer literal outside LONG range".into())
+                })? as i32),
+                _ => return Err(self.syntax()),
+            };
+        self.bump();
+        let subscript = if *self.peek() == Tok::Punct(b'[') {
+            self.bump();
+            let subscript = self.expr()?;
+            self.expect(b']')?;
+            Some(Box::new(subscript))
+        } else {
+            None
+        };
+        Ok(Expr::Argument {
+            argument,
+            subscript,
+        })
     }
 
     /// `{ args }`, a constructor (C `ID_CONSTRUCT`), from its `{` through its `}`. Its arguments are

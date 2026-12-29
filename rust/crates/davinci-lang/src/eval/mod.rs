@@ -10,12 +10,14 @@
 //! The evaluator is split by family: `ops` (binary operators), `real` (float and double scalars),
 //! `call` (functions) and `stmt` (statements).
 
+mod argument;
 mod call;
 mod concat;
 mod index;
 mod member;
 mod ops;
 mod place;
+mod printf;
 mod real;
 mod stmt;
 mod text_index;
@@ -26,8 +28,10 @@ use davinci_core::{Array, ArrayData, Format, Org, Shape, Structure, Var};
 use davinci_funcs::system::Environment;
 
 use crate::ast::{BinOp, CallArg, Expr};
+use crate::print;
 use crate::scope::{RESERVED, Scope};
 use crate::ufunc::Ufuncs;
+use argument::NAMELESS;
 
 /// What an expression produced.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,8 +60,8 @@ pub struct Interp<'w> {
     outer: Vec<Scope>,
     /// Where messages go as they occur, as C prints them. `None` keeps them in `messages` instead.
     stderr: Option<&'w mut dyn Write>,
-    /// The first write to `stderr` that failed. Once set, nothing more is written and the loops
-    /// stop; the run returns this error ([`Interp::check_io`]).
+    /// The first write to `stdout` or `stderr` that failed. Once set, nothing more is written and the
+    /// loops stop; the run returns this error ([`Interp::check_io`]).
     io_error: Option<io::Error>,
     /// Messages kept when there is no `stderr`, in order, without newlines.
     pub messages: Vec<String>,
@@ -81,9 +85,10 @@ pub struct Interp<'w> {
     pub returned: bool,
     /// User functions running, outermost first. C segfaults at about 3000 (see `call.rs`).
     pub call_depth: usize,
-    /// Messages C prints to stdout: the parse errors in a function body, printed when it is stored.
-    /// The driver writes them out after each statement.
-    pub stdout: Vec<String>,
+    /// Where printed output goes as it occurs, as C prints it. `None` keeps it in `printed` instead.
+    stdout: Option<&'w mut dyn Write>,
+    /// Output kept when there is no `stdout`.
+    pub printed: Vec<u8>,
     /// The generator state of `random`, `rand` and `rnoise`: glibc's `random` and `drand48` streams,
     /// which C seeds from the clock when it starts.
     pub rng: davinci_funcs::generate::Rng,
@@ -95,9 +100,11 @@ impl<'w> Interp<'w> {
         Self::default()
     }
 
-    /// An interpreter that writes each message to `stderr` as it occurs.
-    pub fn streaming(stderr: &'w mut dyn Write) -> Self {
+    /// An interpreter that writes what is printed to `stdout` and each message to `stderr`, as they
+    /// occur.
+    pub fn streaming(stdout: &'w mut dyn Write, stderr: &'w mut dyn Write) -> Self {
         Self {
+            stdout: Some(stdout),
             stderr: Some(stderr),
             ..Self::default()
         }
@@ -108,15 +115,53 @@ impl<'w> Interp<'w> {
     /// [`Interp::check_io`], and later messages are dropped.
     pub fn message(&mut self, text: impl Into<String>) {
         let text = text.into();
-        match &mut self.stderr {
-            Some(stderr) => {
+        if self.stderr.is_some() {
+            self.write_stderr(format!("{text}\n").as_bytes());
+        } else {
+            self.messages.push(text);
+        }
+    }
+
+    /// Reports a message that C writes with no newline after it.
+    fn message_unterminated(&mut self, text: &[u8]) {
+        if self.stderr.is_some() {
+            self.write_stderr(text);
+        } else {
+            self.messages
+                .push(String::from_utf8_lossy(text).into_owned());
+        }
+    }
+
+    fn write_stderr(&mut self, bytes: &[u8]) {
+        if self.io_error.is_none()
+            && let Some(stderr) = &mut self.stderr
+            && let Err(error) = stderr.write_all(bytes)
+        {
+            self.io_error = Some(error);
+        }
+    }
+
+    /// Prints bytes to standard output, now. A failed write is kept for [`Interp::check_io`].
+    pub fn print(&mut self, bytes: &[u8]) {
+        match &mut self.stdout {
+            Some(stdout) => {
                 if self.io_error.is_none()
-                    && let Err(error) = stderr.write_all(format!("{text}\n").as_bytes())
+                    && let Err(error) = stdout.write_all(bytes)
                 {
                     self.io_error = Some(error);
                 }
             }
-            None => self.messages.push(text),
+            None => self.printed.extend_from_slice(bytes),
+        }
+    }
+
+    /// Prints a value as a statement does (C `pp_print`).
+    pub fn print_value(&mut self, value: &Var) {
+        match print::format_value(value) {
+            Some(bytes) => self.print(&bytes),
+            None => {
+                self.not_ported("printing structs");
+            }
         }
     }
 
@@ -153,6 +198,10 @@ impl<'w> Interp<'w> {
             Expr::Name(name) => Value::Name(name.clone()),
             Expr::Assign { name, value } => return self.assign(name, value),
             Expr::Update { name, op, value } => return self.update(name, *op, value),
+            Expr::Argument {
+                argument,
+                subscript,
+            } => return self.argument(argument, subscript.as_deref()),
             Expr::Neg(operand) => return self.negate(operand),
             Expr::Binary { op, lhs, rhs } => return self.binary(*op, lhs, rhs),
             Expr::Concat { lhs, rhs } => return self.concat(lhs, rhs),
@@ -213,6 +262,8 @@ impl<'w> Interp<'w> {
                 self.write(name, var.clone());
                 Value::Set(var)
             }
+            // C stores an argument that has no value without a word, and the name stays unset.
+            Value::Name(source) if source == NAMELESS => Value::Failed,
             Value::Name(source) => self.fail(format!("Variable not found: {source}")),
             Value::Failed => Value::Failed,
         })
@@ -236,6 +287,9 @@ impl<'w> Interp<'w> {
         for (name, value) in values {
             let var = match self.resolve(value) {
                 Value::Set(var) => var,
+                Value::Name(unset) if unset == NAMELESS => {
+                    return Ok(self.not_ported("a structure with an element that has no value"));
+                }
                 Value::Name(unset) => {
                     return Ok(self.fail(format!("Unable to find variable: {unset}")));
                 }

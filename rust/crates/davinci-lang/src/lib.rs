@@ -7,6 +7,8 @@
 use std::borrow::Cow;
 use std::io::{self, Write};
 
+pub use davinci_funcs::system::Environment;
+
 use crate::eval::{Interp, Quit};
 use crate::lexer::Token;
 use crate::lexer::lex;
@@ -44,34 +46,50 @@ fn with_final_newline(source: &[u8]) -> Cow<'_, [u8]> {
 /// occurs. Returns the exit status: 0, or the argument of the first `exit(n)` that runs. A failed
 /// write to either stream ends the run with that error.
 pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Result<i32> {
+    run_with(source, Setup::default(), out, err)
+}
+
+/// What a script finds when it starts, besides its text.
+#[derive(Debug, Default)]
+pub struct Setup {
+    /// The words of the command line after its options: `$1`, `$2` and so on at the top level.
+    pub arguments: Vec<Vec<u8>>,
+    /// Environment variables set on top of those of the process.
+    pub env: Environment,
+}
+
+/// [`run`], for a script started with `setup`.
+pub fn run_with(
+    source: &[u8],
+    setup: Setup,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> io::Result<i32> {
     let source = with_final_newline(source);
     let toks = lex(&source);
     let mut parser = Parser::new(&toks);
-    let mut interp = Interp::streaming(err);
+    let mut interp = Interp::streaming(out, err);
+    interp.env = setup.env;
+    interp.set_arguments(setup.arguments);
     loop {
         match parser.statement() {
             Ok(stmt) => {
                 let result = interp.stmt(&stmt);
-                for line in std::mem::take(&mut interp.stdout) {
-                    writeln!(out, "{line}")?;
-                }
                 interp.check_io()?;
                 match result {
-                    Ok(Some(value)) => match print::format_value(&value) {
-                        Some(bytes) => out.write_all(&bytes)?,
-                        None => {
-                            interp.refused = true;
-                            interp.message("not ported: printing structs");
-                            interp.check_io()?;
-                        }
-                    },
+                    Ok(Some(value)) => {
+                        interp.print_value(&value);
+                        interp.check_io()?;
+                    }
                     Ok(None) => {}
                     Err(Quit(status)) => return Ok(finish(&interp, status)),
                 }
             }
             Err(ParseError::End) => return Ok(finish(&interp, 0)),
             Err(ParseError::Syntax { at }) => {
-                writeln!(out, "{}", syntax_message(&toks, parser.column_start(), at))?;
+                let message = syntax_message(&toks, parser.column_start(), at);
+                interp.print(format!("{message}\n").as_bytes());
+                interp.check_io()?;
                 parser.recover(false);
             }
             Err(ParseError::NotPorted(what)) => {
