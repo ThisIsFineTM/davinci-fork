@@ -1,0 +1,29 @@
+# A structure element is changed as name.member OP= value, name.member++ and name.member-- (c/p.c ID_INC,
+# ID_DEC, ID_MULSET, ID_DIVSET of ID_DEREF). The element is read, the operation is done as pp_math does it,
+# and the result is stored. A member that is missing reads as zero, with C's message, and is then added.
+# A right side that is unset leaves the element as it was. An element that is an array takes the operation
+# element by element.
+s = { a=1, b="x", c=create(2,1,1,format=int,start=1,step=1) }
+s.a += 4
+s.a -= 1
+s.a *= 3
+s.a /= 5
+if (s.a != 2) exit(1);
+s.a++
+s.a--
+s.a--
+if (s.a != 1) exit(1);
+s.b += 1
+if (s.b != "x1") exit(1);
+s.q++
+if (s.q != 1) exit(1);
+s.r--
+if (s.r != -1) exit(1);
+s.r *= 3
+if (s.r != -3) exit(1);
+s.a += missing
+if (s.a != 1) exit(1);
+s.c += 1
+if (s.c[1] != 2 || s.c[2] != 3) exit(1);
+s
+exit(0);
