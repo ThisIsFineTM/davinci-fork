@@ -1,11 +1,9 @@
 //! Concatenation `//` (C `ID_CAT`): `do_cat` and `cat_string_text` in `c/ff.c`, reached from the
 //! `ID_CAT` case of `evaluate` in `c/p.c`.
 //!
-//! Two strings join. A number on one side is refused with C's message. Two one-element numbers of one
-//! format make a two-element array, as C's `do_cat` does along the samples axis. Longer operands are
-//! not ported. Text is not ported.
+//! The join itself is `cat_pair` in `davinci_funcs::strings`, which the `cat` function also uses.
 
-use davinci_core::{Array, ArrayData, Shape, Var};
+use davinci_funcs::strings;
 
 use super::{Eval, Interp, Value};
 use crate::ast::Expr;
@@ -27,59 +25,18 @@ impl Interp<'_> {
         let (Value::Set(a), Value::Set(b)) = (a, b) else {
             return Ok(self.fail("cat(), improper object specified"));
         };
-        Ok(self.join(&a, &b))
+        // `//` is `do_cat` along x.
+        Ok(match strings::cat_pair(&a, &b, 0) {
+            Ok(var) => Value::Set(var),
+            Err(message) => self.fail(message),
+        })
     }
-
-    /// The `do_cat` checks after the NULL tests, in C's order: a structure or an unset name is
-    /// improper, a number meets only a number, and then the two strings join.
-    fn join(&mut self, a: &Var, b: &Var) -> Value {
-        if matches!(a, Var::Struct(_)) || matches!(b, Var::Struct(_)) {
-            return self.fail("cat(), improper object specified");
-        }
-        match (a, b) {
-            (Var::Str(x), Var::Str(y)) => {
-                Value::Set(Var::Str([x.as_slice(), y.as_slice()].concat()))
-            }
-            (Var::Array(x), Var::Array(y)) => {
-                if x.format() != y.format() {
-                    return self.fail("cat(), Data formats must match.");
-                }
-                match join_scalars(x, y) {
-                    Some(array) => Value::Set(Var::Array(array)),
-                    None => self.not_ported("concatenating numbers"),
-                }
-            }
-            (Var::Array(_), _) | (_, Var::Array(_)) => {
-                self.fail("cat(), Can't mix numbers with non-numbers!")
-            }
-            _ => self.not_ported("concatenating text"),
-        }
-    }
-}
-
-/// Two 1x1x1 numbers of one format and organization, joined in order into a 2x1x1 array (C `do_cat`
-/// along the samples axis). `None` for any other shape.
-fn join_scalars(a: &Array, b: &Array) -> Option<Array> {
-    let one = Shape::new(1, 1, 1);
-    if a.shape() != one || b.shape() != one || a.org() != b.org() {
-        return None;
-    }
-    let data = match (a.data(), b.data()) {
-        (ArrayData::Byte(x), ArrayData::Byte(y)) => ArrayData::Byte([x.as_slice(), y].concat()),
-        (ArrayData::Short(x), ArrayData::Short(y)) => ArrayData::Short([x.as_slice(), y].concat()),
-        (ArrayData::Int(x), ArrayData::Int(y)) => ArrayData::Int([x.as_slice(), y].concat()),
-        (ArrayData::Long(x), ArrayData::Long(y)) => ArrayData::Long([x.as_slice(), y].concat()),
-        (ArrayData::Float(x), ArrayData::Float(y)) => ArrayData::Float([x.as_slice(), y].concat()),
-        (ArrayData::Double(x), ArrayData::Double(y)) => {
-            ArrayData::Double([x.as_slice(), y].concat())
-        }
-        _ => return None,
-    };
-    Array::new(a.org(), Shape::new(2, 1, 1), data).ok()
 }
 
 #[cfg(test)]
 mod tests {
+    use davinci_core::{ArrayData, Shape, Var};
+
     use super::*;
     use crate::lexer::lex;
     use crate::parser::Parser;

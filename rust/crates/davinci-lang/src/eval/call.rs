@@ -252,8 +252,7 @@ impl Interp<'_> {
     }
 
     /// C `ff_cat` (`c/ff.c`): the objects joined along an axis, which is the last argument or the
-    /// `axis=` keyword. C reads the axis before the objects. Strings and texts join; numeric cubes
-    /// are not ported.
+    /// `axis=` keyword. C reads the axis before the objects.
     fn cat_call(&mut self, args: &[CallArg]) -> Eval {
         // C's `make_args` counts the function name too, so fewer than three arguments are too few.
         if args.len() < 3 {
@@ -330,8 +329,7 @@ impl Interp<'_> {
         };
         match strings::cat_pair(&a, &b, axis) {
             Ok(var) => Ok(Value::Set(var)),
-            Err(strings::CatError::Message(message)) => Ok(self.fail(message)),
-            Err(strings::CatError::NotPorted) => Ok(self.not_ported("cat of numeric cubes")),
+            Err(message) => Ok(self.fail(message)),
         }
     }
 
