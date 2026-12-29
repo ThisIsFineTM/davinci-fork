@@ -406,9 +406,11 @@ create_struct(Var *v)
             name = V_NAME(p);
             p = V_KEYVAL(p);
         }
-        r = eval(p);
+        /* For name=expr, p can be NULL here (seen with name=create(0,0,0)).
+           There is then no expression to name in the error. */
+        r = (p != NULL) ? eval(p) : NULL;
         if (r == NULL) {
-            parse_error("Unable to find variable: %s", V_NAME(p));
+            if (p != NULL) parse_error("Unable to find variable: %s", V_NAME(p));
 			/* DON'T FREE HERE!  The scope will get this */
             /* free_var(s); */
             return(NULL);
