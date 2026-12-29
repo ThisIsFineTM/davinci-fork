@@ -13,6 +13,6 @@ pub use array::{
     element_index, extract, subset_positions,
 };
 pub use error::CoreError;
-pub use structure::Structure;
+pub use structure::{Picked, Structure};
 pub use text::TextArray;
 pub use var::Var;

@@ -43,8 +43,22 @@ impl Interp<'_> {
     /// `pp_set_struct` stores it.
     pub(super) fn assign_member(&mut self, base: &Expr, name: &str, value: &Expr) -> Eval {
         let target = self.eval(base)?;
+        let element = self.element_reference(base);
         let value = self.eval(value)?;
-        Ok(self.store_member(base, target, name, value))
+        Ok(self.store_member(base, target, element, name, value))
+    }
+
+    /// Whether `expr`, just evaluated, is an element of a structure reached by an index, or a member
+    /// of one. C then works on the element itself, so a write through it changes the structure.
+    pub(super) fn element_reference(&self, expr: &Expr) -> bool {
+        fn through_index(expr: &Expr) -> bool {
+            match expr {
+                Expr::Index { .. } => true,
+                Expr::Member { base, .. } => through_index(base),
+                _ => false,
+            }
+        }
+        self.element_read && through_index(expr)
     }
 
     /// `base.name OP= value` (C `ID_INC`, `ID_DEC`, `ID_MULSET`, `ID_DIVSET` of `ID_DEREF`). C evaluates the
@@ -58,17 +72,26 @@ impl Interp<'_> {
         value: &Expr,
     ) -> Eval {
         let target = self.eval(base)?;
+        let element = self.element_reference(base);
         let value = self.eval(value)?;
         let current = self.member(base, name)?;
         let result = self.math(op, current, value);
-        Ok(self.store_member(base, target, name, result))
+        Ok(self.store_member(base, target, element, name, result))
     }
 
     /// C `pp_set_struct(base, name, value)`. A NULL base or value ends it silently. A base that is not a
     /// structure is reported by name. An unset name given as the value is reported after that check. A
     /// stored value is a copy. The element is written in place when the base is a name or a member of one;
-    /// any other base is a copy that is dropped. The statement gives the value stored.
-    fn store_member(&mut self, base: &Expr, target: Value, name: &str, value: Value) -> Value {
+    /// any other base is a copy that is dropped. The statement gives the value stored. Where `element`
+    /// is set the base was reached by an index and C writes into the structure; that is refused.
+    fn store_member(
+        &mut self,
+        base: &Expr,
+        target: Value,
+        element: bool,
+        name: &str,
+        value: Value,
+    ) -> Value {
         if matches!(target, Value::Failed) || matches!(value, Value::Failed) {
             return Value::Failed;
         }
@@ -83,6 +106,9 @@ impl Interp<'_> {
             Value::Name(unset) => return self.fail(format!("Variable not found: {unset}")),
             Value::Failed => return Value::Failed,
         };
+        if element {
+            return self.not_ported("assignment to a member of a structure element read by index");
+        }
         if let Some((root, path)) = member_path(base) {
             self.write_element(root, &path, name, var.clone());
         }
@@ -153,6 +179,22 @@ mod tests {
             Some(int_var(Format::Int, 3))
         );
         assert!(i.messages.is_empty());
+    }
+
+    #[test]
+    fn a_write_through_a_structure_element_read_by_index_is_refused() {
+        // C writes into the structure in each of these. A slice is a copy, which Rust also drops.
+        for line in ["s[1].z=7;", "s[1].z++;", "s[1]++;", "s[1]=2;"] {
+            let mut i = Interp::new();
+            run_line(&mut i, "s={d={z=5}, e=1};");
+            run_line(&mut i, line);
+            assert!(i.refused, "{line}");
+        }
+        let mut i = Interp::new();
+        run_line(&mut i, "s={a=1, b=2};");
+        assert!(run_line(&mut i, "s[1:2].a=8;").is_some());
+        assert_eq!(run_line(&mut i, "s.a;"), Some(int_var(Format::Int, 1)));
+        assert!(!i.refused);
     }
 
     #[test]

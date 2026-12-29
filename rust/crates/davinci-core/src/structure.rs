@@ -3,7 +3,36 @@
 //! To port from: `c/ff_struct.c` (`new_struct`, `add_struct` at line 117, `free_struct`),
 //! and `c/darray.h` (`Narray`: an ordered array plus an AVL tree keyed by name).
 
+use crate::array::AxisRange;
 use crate::var::Var;
+
+/// What a range picks from a structure (C `varray_subset`, `c/ff_struct.c`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Picked {
+    /// The range holds one position: the element itself. C hands out the element, not a copy, so a
+    /// write through it changes the structure.
+    Element(Var),
+    /// The range holds several positions: a new structure of copies, with their names.
+    Slice(Structure),
+}
+
+/// The zero-based first position, step and count that `range` takes from `len` elements. `None` where
+/// C refuses it. C: `fixup` (`c/array.c`): a low bound or step of 0 is 1, a high bound of 0 is `len`.
+fn element_range(len: usize, range: AxisRange) -> Option<(usize, usize, usize)> {
+    let len = i64::try_from(len).ok()?;
+    let lo = if range.lo == 0 { 1 } else { range.lo };
+    let hi = if range.hi == 0 { len } else { range.hi };
+    let step = if range.step == 0 { 1 } else { range.step };
+    if lo < 0 || hi < 0 || step < 0 || lo > hi || hi > len {
+        return None;
+    }
+    let count = (hi - lo) / step + 1;
+    Some((
+        usize::try_from(lo - 1).ok()?,
+        usize::try_from(step).ok()?,
+        usize::try_from(count).ok()?,
+    ))
+}
 
 /// One element of a structure. A name is optional, as in C, where `create_struct` can
 /// leave a field without a key (`c/ff_struct.c:402`).
@@ -34,6 +63,19 @@ impl Structure {
 
     pub fn fields(&self) -> &[Field] {
         &self.fields
+    }
+
+    /// The elements that `range` picks by position, or `None` where C refuses the range.
+    pub fn subset(&self, range: AxisRange) -> Option<Picked> {
+        let (first, step, count) = element_range(self.fields.len(), range)?;
+        let mut picked = self.fields.get(first..)?.iter().step_by(step);
+        Some(if count == 1 {
+            Picked::Element(picked.next()?.value.clone())
+        } else {
+            Picked::Slice(Self {
+                fields: picked.take(count).cloned().collect(),
+            })
+        })
     }
 
     /// The value of the named field.
@@ -121,6 +163,31 @@ mod tests {
         assert_eq!(s.get(b"a"), Some(&int(9)));
         assert_eq!(s.fields()[0].name.as_deref(), Some(&b"a"[..]));
         assert_eq!(s.get_mut(b"z"), None);
+    }
+
+    #[test]
+    fn a_range_of_one_position_gives_the_element_and_a_wider_one_a_structure() {
+        let mut s = Structure::new();
+        s.set(b"a", int(1));
+        s.push_unnamed(int(2));
+        s.set(b"c", int(3));
+        let range = |lo, hi, step| AxisRange { lo, hi, step };
+        assert_eq!(s.subset(range(2, 2, 0)), Some(Picked::Element(int(2))));
+        // A step past the high bound leaves one position.
+        assert_eq!(s.subset(range(1, 2, 5)), Some(Picked::Element(int(1))));
+        let Some(Picked::Slice(two)) = s.subset(range(0, 0, 2)) else {
+            panic!("a slice");
+        };
+        assert_eq!(two.fields(), [s.fields[0].clone(), s.fields[2].clone()]);
+        for bad in [
+            range(4, 4, 0),
+            range(-1, 0, 0),
+            range(2, 1, 0),
+            range(1, 2, -1),
+        ] {
+            assert_eq!(s.subset(bad), None, "{bad:?}");
+        }
+        assert_eq!(Structure::new().subset(range(0, 0, 0)), None);
     }
 
     #[test]

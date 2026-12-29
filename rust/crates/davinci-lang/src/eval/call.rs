@@ -124,11 +124,12 @@ impl Interp<'_> {
     fn dispatch(&mut self, define: &Define, args: &[CallArg]) -> Eval {
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
-            values.push((arg, self.eval(&arg.value)?));
+            let value = self.eval(&arg.value)?;
+            values.push((arg, value, self.element_reference(&arg.value)));
         }
         let mut scope = Scope::new();
         let mut positional = Vec::new();
-        for (arg, value) in values {
+        for (arg, value, element) in values {
             match arg.name.as_deref() {
                 Some(key) => {
                     if !define.params.iter().any(|param| param == key) {
@@ -136,6 +137,12 @@ impl Interp<'_> {
                             "error: Unknown keyword to ufunc: {}(... {key}= ...)",
                             define.name
                         )));
+                    }
+                    // C binds the parameter to the element itself, so a write reaches the structure.
+                    if element {
+                        return Ok(self.not_ported(
+                            "a structure element read by index passed to a function by keyword",
+                        ));
                     }
                     match self.slot_for(&arg.value, value) {
                         Some(slot) => scope.bind(key, slot),

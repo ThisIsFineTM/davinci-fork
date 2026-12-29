@@ -67,6 +67,9 @@ pub struct Interp<'w> {
     pub messages: Vec<String>,
     /// Set once anything is refused as not ported. The run then ends with `NOT_PORTED_STATUS`.
     pub refused: bool,
+    /// Whether the index read last gave an element of a structure, which in C is the element itself
+    /// (see `element_reference`).
+    element_read: bool,
     /// Variables set by `putenv`, passed to the child processes that `system` and `syscall` start.
     pub env: Environment,
     /// Loops being run, outermost first (C `scope->loop`). Zero outside any `while`.
