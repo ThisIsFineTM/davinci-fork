@@ -1,0 +1,43 @@
+# A keyword argument bound to a struct member was left dangling when the
+# function replaced that member, or the struct that holds it, and then used
+# the argument.
+
+# The member is rewritten: the argument names the member, so it reads the
+# new value.
+define rewrite(x, y) {
+	x.d = 40
+	return(y + 1)
+}
+t={c={d=1}}
+if (rewrite(x=t.c, y=t.c.d) != 41) exit(1);
+if (t.c.d != 40) exit(1);
+
+define rewrite_op(x, y) {
+	x.d += 40
+	return(y + 1)
+}
+t={c={d=1}}
+if (rewrite_op(x=t.c, y=t.c.d) != 42) exit(1);
+
+# Seen from a function further down the stack.
+define inner(x) {
+	x.d = 40
+}
+define nested(x, y) {
+	inner(x=x)
+	return(y + 1)
+}
+t={c={d=1}}
+if (nested(x=t.c, y=t.c.d) != 41) exit(1);
+
+# The struct holding the member is replaced: the member is gone, so the
+# argument keeps the value it had.
+define replace(x, y) {
+	x = 5
+	return(y + 1)
+}
+t={c={d=1}}
+if (replace(x=t.c, y=t.c.d) != 2) exit(1);
+if (t.c != 5) exit(1);
+
+exit(0);

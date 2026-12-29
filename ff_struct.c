@@ -130,7 +130,7 @@ add_struct(Var *s, const char *name, Var *exp)
                 ** Gotta claim the memory before we free it
                 */
                 mem_claim(old);
-                free_var(old);
+                free_member(old);
             }
         }
     }
@@ -359,7 +359,7 @@ set_varray(Var *v, Range *r, Var *e)
         data = V_DUP(e);
         mem_claim(data);
         Narray_replace(V_STRUCT(v), i, data, (void **)&old);
-        if (old) free_var(old);
+        if (old) free_member(old);
     } else {
         if (V_TYPE(e) == ID_STRUCT) {
             if (size != get_struct_count(e)) {
@@ -377,7 +377,7 @@ set_varray(Var *v, Range *r, Var *e)
             }
             mem_claim(data);
             Narray_replace(V_STRUCT(v), i, data, (void **)&old);
-            if (old) free_var(old);
+            if (old) free_member(old);
         }
     }
 
@@ -452,7 +452,7 @@ find_struct(Var *a, const char *b, Var **data)
 void
 free_struct(Var *v)
 {
-    Narray_free(V_STRUCT(v), (Narray_FuncPtr)free_var);
+    Narray_free(V_STRUCT(v), (Narray_FuncPtr)free_member);
 }
 
 
@@ -614,7 +614,7 @@ ff_remove_struct(vfuncptr func, Var * arg)
 			// TODO could it be fixed by doing a mem_claim(s) instead of V_DUP
 			/* I don't understand why we have to DUP and free this */
 			v = V_DUP(s);
-			free_var(s);
+			free_member(s);
 		}
 	} else if (pos != 0) {
 		if (pos > Narray_count(V_STRUCT(a))) {
@@ -624,7 +624,7 @@ ff_remove_struct(vfuncptr func, Var * arg)
 			s = Narray_remove(V_STRUCT(a), pos-1);
 			/* I don't understand why we have to DUP and free this */
 			v = V_DUP(s);
-			free_var(s);
+			free_member(s);
 		}
 	}
     return(v);
