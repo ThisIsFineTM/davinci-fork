@@ -2,14 +2,16 @@
 //! takes the base and the ranges; `pp_mk_range`, `pp_mk_rstep` and `pp_add_range` build each range,
 //! and `extract_array` in `c/array.c` copies the elements (see `davinci_core::extract`).
 //!
-//! Numeric cubes are ported. Text, strings and structures are not. C's order of evaluation and of
+//! Numeric cubes are ported, and writes into strings and text (`text_index`). Reading text, strings
+//! and structures by index is not. C's order of evaluation and of
 //! messages is kept: the base, then each range from left to right, then the subset. A range that
 //! fails (a bound of the wrong format) reports its message and gives NULL; a failed range makes the
 //! whole index NULL without another message, as C does.
 
-use davinci_core::{Array, AxisRange, Format, Replace, Shape, Var, extract};
+use davinci_core::{Array, AxisRange, Format, Replace, Shape, TextArray, Var, extract};
 
 use super::member::member_path;
+use super::text_index::{Refusal, Source, set_string, set_text};
 use super::{Eval, Interp, Quit, Value};
 use crate::ast::{BinOp, Expr, Subscript};
 use crate::scope::RESERVED;
@@ -230,21 +232,23 @@ impl Interp<'_> {
                 self.not_ported("assignment to an index with a range C reads as the whole name")
             );
         };
+        if matches!(
+            self.lookup_path(name, path),
+            Some(Var::Str(_) | Var::Text(_))
+        ) {
+            return Ok(self.store_text(name, path, &spans, value));
+        }
         // A name bound to an array is written in place, so the array is not copied. A name bound to
         // another name is written through a copy, which is stored back on success.
         let copied = match self.lookup_path(name, path) {
             Some(Var::Array(_)) => None,
             Some(_) if !path.is_empty() => {
-                return Ok(
-                    self.not_ported("assignment to an index of text, strings and structures")
-                );
+                return Ok(self.not_ported("assignment to an index of a structure"));
             }
             _ => match self.resolve(Value::Name(name.to_string())) {
                 Value::Set(Var::Array(array)) => Some(array),
                 Value::Set(_) => {
-                    return Ok(
-                        self.not_ported("assignment to an index of text, strings and structures")
-                    );
+                    return Ok(self.not_ported("assignment to an index of a structure"));
                 }
                 // An unset name has no size, so the range check fails on it.
                 Value::Name(_) | Value::Failed => return Ok(self.fail("Illegal range value.")),
@@ -266,7 +270,7 @@ impl Interp<'_> {
                 return Ok(subset);
             }
             Value::Set(_) | Value::Failed => {
-                return Ok(self.not_ported("assignment of text or a string into an index"));
+                return Ok(self.not_ported("assignment of text or a string into an array"));
             }
         };
         // C's size check: nothing is written when it fails, so it is made before the write.
@@ -301,6 +305,45 @@ impl Interp<'_> {
             // The checks above cover every other outcome of the write, so these are not reached.
             Some(Replace::Illegal | Replace::SizeMismatch) | None => {
                 Ok(self.not_ported("assignment to an index: no element index can be formed"))
+            }
+        }
+    }
+
+    /// C `set_string` and `set_text`, which `pp_set_var` calls before it looks at the range. The
+    /// value of the statement is the source.
+    fn store_text(
+        &mut self,
+        name: &str,
+        path: &[&str],
+        spans: &[AxisRange],
+        value: Value,
+    ) -> Value {
+        let value = self.resolve(value);
+        let source = match &value {
+            Value::Set(Var::Str(bytes)) => Source::Str(bytes),
+            Value::Set(Var::Text(text)) => Source::Text(text.rows()),
+            _ => Source::Other,
+        };
+        let written = match self.lookup_path(name, path) {
+            Some(Var::Str(to)) => set_string(to, spans, &source).map(Var::Str),
+            Some(Var::Text(to)) => {
+                set_text(to.rows(), spans, &source).map(|rows| Var::Text(TextArray::new(rows)))
+            }
+            _ => Err(Refusal::Unported),
+        };
+        match written {
+            Ok(written) => {
+                if path.is_empty() && RESERVED.contains(&name) {
+                    return self.not_ported(&format!("assigning {name}"));
+                }
+                if let Some(target) = self.lookup_path_mut(name, path) {
+                    *target = written;
+                }
+                value
+            }
+            Err(Refusal::Message(message)) => self.fail(message),
+            Err(Refusal::Unported) => {
+                self.not_ported("this assignment of a value into a string or text")
             }
         }
     }
@@ -367,7 +410,7 @@ impl Interp<'_> {
             Value::Set(Var::Array(src)) => src,
             Value::Name(_) => return Ok(self.fail("rhs is NULL.\n")),
             Value::Set(_) | Value::Failed => {
-                return Ok(self.not_ported("assignment of text or a string into an index"));
+                return Ok(self.not_ported("assignment of text or a string into an array"));
             }
         };
         let current = match self.lookup_path(name, &path) {
@@ -377,9 +420,7 @@ impl Interp<'_> {
         let array = match current {
             Value::Set(Var::Array(array)) => array,
             Value::Set(_) => {
-                return Ok(
-                    self.not_ported("assignment to an index of text, strings and structures")
-                );
+                return Ok(self.not_ported("assignment to an index of a structure"));
             }
             Value::Name(_) | Value::Failed => return Ok(self.fail("lhs does not exist\n")),
         };

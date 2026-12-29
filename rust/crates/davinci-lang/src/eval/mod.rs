@@ -18,6 +18,7 @@ mod ops;
 mod place;
 mod real;
 mod stmt;
+mod text_index;
 
 use std::io::{self, Write};
 
