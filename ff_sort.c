@@ -163,7 +163,18 @@ static void *reorgByIndex(Var *object, Var *index, size_t *sortList)
 				
 				reorg(to, data, from, V_DATA(object), NBYTES(format));
       }
-	
+  // sort(object, index=[ , , ]): no axis is contiguous, so every axis of
+  // index has the same depth as object. sortList is then a flat list of
+  // positions in object, and the data is copied one element at a time.
+  else {
+    for(cntr = 0; cntr < sortListNum; cntr++) {
+      to = cntr;
+      from = sortList[cntr];
+
+      reorg(to, data, from, V_DATA(object), NBYTES(format));
+    }
+  }
+
   return data;
 }
 
