@@ -32,7 +32,7 @@ C bugs found during the port, and deliberate differences from C behavior.
 | `%f` of a large double and a `%d` after more than 1024 characters of literal text overflowed `sprintf()`'s buffers (segfault). Now sized from the output. Test `basic/printf/test-long-output`. | branch `fix-c-misc` (`main`, https://github.com/ThisIsFineTM/davinci-fork/pull/100), `c/` in the `davinci-rs` cherry-pick. |
 | `$argv[-1]`, `$argv["a"]`, `$argv[unset]` and `$1[2]` segfaulted. Now an error is reported; the index is read as a number of any type. Test `basic/test-ufunc/test-argv-bad-index`. | branch `fix-c-misc` (`main`, https://github.com/ThisIsFineTM/davinci-fork/pull/100), `c/` in the `davinci-rs` cherry-pick. |
 | `cat()` of a text and a string along x allocated one byte too few per row (`free(): invalid size`). Test `basic/string-op/test-cat-mixed-text`. | branch `fix-c-misc` (`main`, https://github.com/ThisIsFineTM/davinci-fork/pull/100), `c/` in the `davinci-rs` cherry-pick. |
-| `x=text(-1)` reported the error and then made a text of -1 rows (`ff_create_text`). It now gives nothing, so the name keeps its value. Test `basic/string-op/test-text-negative-count`. | [#104](https://github.com/ThisIsFineTM/davinci-fork/pull/104) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| `x=text(-1)` reported the error and then made a text of -1 rows (`ff_create_text`). It now gives nothing, so the name keeps its value. Test `basic/string-op/test-text-negative-count` (calls `format()`, not ported, so it stops on Rust; the behavior was compared without it). | [#104](https://github.com/ThisIsFineTM/davinci-fork/pull/104) (`main`), `c/` in the `davinci-rs` cherry-pick. |
 
 ## Found, not fixed in C
 
