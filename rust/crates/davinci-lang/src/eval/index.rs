@@ -175,8 +175,8 @@ impl Interp<'_> {
         };
         // A name bound to an array is written in place, so the array is not copied. A name bound to
         // another name is written through a copy, which is stored back on success.
-        let copied = match self.scope.get(name) {
-            Some(Value::Set(Var::Array(_))) => None,
+        let copied = match self.lookup(name) {
+            Some(Var::Array(_)) => None,
             _ => match self.resolve(Value::Name(name.to_string())) {
                 Value::Set(Var::Array(array)) => Some(array),
                 Value::Set(_) => {
@@ -224,13 +224,13 @@ impl Interp<'_> {
                 let outcome = array.replace_subset(&spans, &src);
                 if outcome == Some(Replace::Written) {
                     let subset = subset_value(&array, &spans);
-                    self.scope.put(name, Value::Set(Var::Array(array)));
+                    self.write(name, Var::Array(array));
                     return Ok(subset);
                 }
                 outcome
             }
-            None => match self.scope.get_mut(name) {
-                Some(Value::Set(Var::Array(array))) => array.replace_subset(&spans, &src),
+            None => match self.lookup_mut(name) {
+                Some(Var::Array(array)) => array.replace_subset(&spans, &src),
                 _ => None,
             },
         };
@@ -247,8 +247,8 @@ impl Interp<'_> {
     fn target<'a>(&'a self, name: &str, copied: &'a Option<Array>) -> Option<&'a Array> {
         match copied {
             Some(array) => Some(array),
-            None => match self.scope.get(name) {
-                Some(Value::Set(Var::Array(array))) => Some(array),
+            None => match self.lookup(name) {
+                Some(Var::Array(array)) => Some(array),
                 _ => None,
             },
         }
@@ -302,8 +302,7 @@ impl Interp<'_> {
         if RESERVED.contains(&name) {
             return Ok(self.not_ported(&format!("assigning {name}")));
         }
-        self.scope
-            .put(name, Value::Set(Var::Array(updated.clone())));
+        self.write(name, Var::Array(updated.clone()));
         Ok(Value::Set(Var::Array(updated)))
     }
 }

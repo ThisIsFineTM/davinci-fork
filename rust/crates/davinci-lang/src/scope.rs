@@ -6,23 +6,43 @@
 //! running (`get_sym` looks at `scope_tos`), so a call does not see its caller's names. A parameter
 //! that no keyword set is unset, as C's `NULL` entry is, so it is not stored here.
 //!
+//! C binds a keyword argument to the caller's own value (`dispatch_ufunc`, `c/ufunc.c`), so a write
+//! through the parameter reaches the caller. Such a parameter is stored as a [`Place`] in a calling
+//! scope; `eval/place.rs` follows it.
+//!
 //! C's reserved names (`verbose`, `SCALE`, `debug`, `DEPTH`) change interpreter state when assigned,
 //! so they are refused until that is ported.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::eval::Value;
 
 /// Names whose assignment changes interpreter state in C (`c/pp.c`, `pp_set_var`).
 pub const RESERVED: [&str; 4] = ["verbose", "SCALE", "debug", "DEPTH"];
 
+/// A value that a calling scope owns: the variable `root` of the scope at `depth` (0 is the top
+/// level), or the element of it that `path` leads to. The variable is never itself a reference.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub depth: usize,
+    pub root: String,
+    pub path: Vec<String>,
+}
+
+/// What one name is bound to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slot {
+    /// A value this scope owns. C's `V_NAME` of a keyword argument made by an operation, a literal or
+    /// a call is NULL, and stays so when the parameter is assigned; `nameless` marks that.
+    Own { value: Value, nameless: bool },
+    /// The caller's value.
+    Ref(Place),
+}
+
 /// The names of one scope.
 #[derive(Debug, Default)]
 pub struct Scope {
-    vars: BTreeMap<String, Value>,
-    /// Names bound by a keyword argument. C binds the caller's own value to such a name, so a write
-    /// through it reaches the caller. The port binds a copy until that is ported.
-    keyword_args: BTreeSet<String>,
+    vars: BTreeMap<String, Slot>,
 }
 
 impl Scope {
@@ -30,29 +50,43 @@ impl Scope {
         Self::default()
     }
 
-    pub fn get(&self, name: &str) -> Option<&Value> {
+    pub fn slot(&self, name: &str) -> Option<&Slot> {
         self.vars.get(name)
     }
 
-    /// The value bound to `name`, to change in place. A write through it copies nothing.
+    /// The value this scope owns under `name`. A reference gives `None`.
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        match self.vars.get(name)? {
+            Slot::Own { value, .. } => Some(value),
+            Slot::Ref(_) => None,
+        }
+    }
+
+    /// The value this scope owns under `name`, to change in place. A write through it copies nothing.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
-        self.vars.get_mut(name)
+        match self.vars.get_mut(name)? {
+            Slot::Own { value, .. } => Some(value),
+            Slot::Ref(_) => None,
+        }
     }
 
-    /// Binds `name` to `value`, replacing any earlier value.
+    /// Sets the value `name` owns. A value that was nameless stays nameless.
     pub fn put(&mut self, name: &str, value: Value) {
-        self.vars.insert(name.to_owned(), value);
+        match self.vars.get_mut(name) {
+            Some(Slot::Own { value: old, .. }) => *old = value,
+            _ => self.bind(
+                name,
+                Slot::Own {
+                    value,
+                    nameless: false,
+                },
+            ),
+        }
     }
 
-    /// Binds the parameter `name` to a keyword argument's value (C `dd_put` of the caller's value).
-    pub fn put_keyword(&mut self, name: &str, value: Value) {
-        self.put(name, value);
-        self.keyword_args.insert(name.to_owned());
-    }
-
-    /// Whether `name` was bound by a keyword argument, so a write through it would reach the caller in C.
-    pub fn is_keyword_arg(&self, name: &str) -> bool {
-        self.keyword_args.contains(name)
+    /// Binds `name` to `slot`, replacing any earlier binding.
+    pub fn bind(&mut self, name: &str, slot: Slot) {
+        self.vars.insert(name.to_owned(), slot);
     }
 
     /// Unbinds `name`: a keyword whose value failed leaves its parameter unset (C `dd_put` of `NULL`).

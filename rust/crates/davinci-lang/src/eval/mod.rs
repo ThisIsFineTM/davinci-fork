@@ -15,6 +15,7 @@ mod concat;
 mod index;
 mod member;
 mod ops;
+mod place;
 mod real;
 mod stmt;
 
@@ -50,6 +51,8 @@ type Eval = Result<Value, Quit>;
 #[derive(Default)]
 pub struct Interp<'w> {
     pub scope: Scope,
+    /// The scopes of the callers, the top level first (C `scope_stack` below the running one).
+    outer: Vec<Scope>,
     /// Where messages go as they occur, as C prints them. `None` keeps them in `messages` instead.
     stderr: Option<&'w mut dyn Write>,
     /// The first write to `stderr` that failed. Once set, nothing more is written and the loops
@@ -200,7 +203,7 @@ impl<'w> Interp<'w> {
                 if RESERVED.contains(&name) {
                     return Ok(self.not_ported(&format!("assigning {name}")));
                 }
-                self.scope.put(name, Value::Set(var.clone()));
+                self.write(name, var.clone());
                 Value::Set(var)
             }
             Value::Name(source) => self.fail(format!("Variable not found: {source}")),
@@ -246,45 +249,6 @@ impl<'w> Interp<'w> {
     fn eval_now(&mut self, expr: &Expr) -> Eval {
         let value = self.eval(expr)?;
         Ok(self.resolve(value))
-    }
-
-    /// The variable `resolve` would read, without copying it. `None` where the value is unset or NULL.
-    fn borrow<'a>(&'a self, value: &'a Value) -> Option<&'a Var> {
-        let name = match value {
-            Value::Set(var) => return Some(var),
-            Value::Name(name) => name,
-            Value::Failed => return None,
-        };
-        match self.scope.get(name)? {
-            Value::Set(var) => Some(var),
-            // See `resolve`: a parameter bound to a name is looked up once more.
-            Value::Name(next) => match self.scope.get(next)? {
-                Value::Set(var) => Some(var),
-                _ => None,
-            },
-            Value::Failed => None,
-        }
-    }
-
-    /// C's `eval` on a pushed value: a name that is set becomes its value. An unset name stays a
-    /// name, and the caller decides what that means.
-    fn resolve(&self, value: Value) -> Value {
-        match value {
-            Value::Name(name) => {
-                let next = match self.scope.get(&name) {
-                    Some(Value::Set(var)) => return Value::Set(var.clone()),
-                    Some(Value::Name(next)) => next.clone(),
-                    _ => return Value::Name(name),
-                };
-                // A parameter bound to a name that was unset where the call was made. C keeps the
-                // name and reads it in the scope of the call, so it is looked up here, once.
-                match self.scope.get(&next) {
-                    Some(Value::Set(var)) => Value::Set(var.clone()),
-                    _ => Value::Name(next),
-                }
-            }
-            other => other,
-        }
     }
 }
 

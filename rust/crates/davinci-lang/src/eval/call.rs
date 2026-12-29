@@ -21,7 +21,7 @@ use std::rc::Rc;
 use super::real;
 use super::{Eval, Interp, Quit, Value, int_scalar, int_var};
 use crate::ast::{CallArg, Expr};
-use crate::scope::Scope;
+use crate::scope::{Scope, Slot};
 use crate::ufunc::{Define, is_builtin};
 
 /// Deepest nesting of user function calls. C stops a call when the stack it has used passes the
@@ -33,7 +33,6 @@ pub const MAX_CALL_DEPTH: usize = 2800;
 
 /// The state of the calling function, kept while a user function runs (C `scope_push`, `scope_pop`).
 struct Frame {
-    scope: Scope,
     broken: usize,
     loop_depth: usize,
     rval: Option<Value>,
@@ -104,18 +103,18 @@ impl Interp<'_> {
 
     /// C `dispatch_ufunc`. Every argument is evaluated first, in order. Then each one is bound in
     /// the new scope: a keyword sets the parameter it names (a value with no value unsets it), and a
-    /// positional argument counts toward the limits and binds nothing. The body then runs in that
-    /// scope and the value of `return` is the call's value.
+    /// positional argument counts toward the limits and binds nothing. A keyword is bound to the
+    /// caller's own variable or element where there is one, and to a value of its own otherwise. The
+    /// body then runs in that scope and the value of `return` is the call's value.
     fn dispatch(&mut self, define: &Define, args: &[CallArg]) -> Eval {
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
-            values.push((arg.name.as_deref(), self.eval(&arg.value)?));
+            values.push((arg, self.eval(&arg.value)?));
         }
         let mut scope = Scope::new();
         let mut argc: i64 = 0;
-        for (keyword, value) in values {
-            let value = self.resolve(value);
-            match keyword {
+        for (arg, value) in values {
+            match arg.name.as_deref() {
                 Some(key) => {
                     if !define.params.iter().any(|param| param == key) {
                         return Ok(self.fail(format!(
@@ -123,14 +122,19 @@ impl Interp<'_> {
                             define.name
                         )));
                     }
-                    match value {
-                        Value::Failed => scope.remove(key),
-                        value => scope.put_keyword(key, value),
+                    match (self.place_of(&arg.value), value) {
+                        (_, Value::Failed) => scope.remove(key),
+                        (Some(place), _) => scope.bind(key, Slot::Ref(place)),
+                        (None, value) => {
+                            let value = self.resolve(value);
+                            let nameless = !matches!(value, Value::Name(_));
+                            scope.bind(key, Slot::Own { value, nameless });
+                        }
                     }
                 }
                 None => {
                     // C leaves a positional argument with no value out of the count.
-                    if value == Value::Failed {
+                    if self.resolve(value) == Value::Failed {
                         continue;
                     }
                     argc += 1;
@@ -154,25 +158,25 @@ impl Interp<'_> {
             return Ok(self.fail(format!("{}(): recursion too deep", define.name)));
         }
         let outer = Frame {
-            scope: mem::replace(&mut self.scope, scope),
             broken: mem::take(&mut self.broken),
             loop_depth: mem::take(&mut self.loop_depth),
             rval: self.rval.take(),
             returned: mem::take(&mut self.returned),
         };
         self.call_depth += 1;
-        let ran = match (&define.body_refused, &define.body) {
-            (Some(reason), _) => {
-                self.not_ported(reason);
-                Ok(())
+        let ran = self.in_scope(scope, |interp| {
+            match (&define.body_refused, &define.body) {
+                (Some(reason), _) => {
+                    interp.not_ported(reason);
+                    Ok(())
+                }
+                (None, Some(body)) => interp.stmt_value(body).map(|_| ()),
+                // A function with no body gives nothing.
+                (None, None) => Ok(()),
             }
-            (None, Some(body)) => self.stmt_value(body).map(|_| ()),
-            // A function with no body gives nothing.
-            (None, None) => Ok(()),
-        };
+        });
         self.call_depth -= 1;
         let value = self.rval.take();
-        self.scope = outer.scope;
         self.broken = outer.broken;
         self.loop_depth = outer.loop_depth;
         self.rval = outer.rval;

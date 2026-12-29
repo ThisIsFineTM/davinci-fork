@@ -42,9 +42,6 @@ impl Interp<'_> {
     /// `base.name = value` (C `ID_SET` of `ID_DEREF`). C evaluates the base, then the value, and then
     /// `pp_set_struct` stores it.
     pub(super) fn assign_member(&mut self, base: &Expr, name: &str, value: &Expr) -> Eval {
-        if let Some(refused) = self.refuse_argument_member(base) {
-            return Ok(refused);
-        }
         let target = self.eval(base)?;
         let value = self.eval(value)?;
         Ok(self.store_member(base, target, name, value))
@@ -60,24 +57,11 @@ impl Interp<'_> {
         op: BinOp,
         value: &Expr,
     ) -> Eval {
-        if let Some(refused) = self.refuse_argument_member(base) {
-            return Ok(refused);
-        }
         let target = self.eval(base)?;
         let value = self.eval(value)?;
         let current = self.member(base, name)?;
         let result = self.math(op, current, value);
         Ok(self.store_member(base, target, name, result))
-    }
-
-    /// A write through a keyword argument is refused: C writes the caller's structure, and the port has
-    /// only a copy. `None` when the base is not such a name.
-    fn refuse_argument_member(&mut self, base: &Expr) -> Option<Value> {
-        let (root, _) = member_path(base)?;
-        if !self.scope.is_keyword_arg(root) {
-            return None;
-        }
-        Some(self.not_ported("assignment to a member of an argument, which C passes by reference"))
     }
 
     /// C `pp_set_struct(base, name, value)`. A NULL base or value ends it silently. A base that is not a
@@ -105,33 +89,13 @@ impl Interp<'_> {
         Value::Set(var)
     }
 
-    /// Stores `value` as the element `name` of the structure at `root` and then `path`, in the scope that
-    /// runs. A root bound to a name that is set in this scope is written there, as `resolve` reads it.
+    /// Stores `value` as the element `name` of the structure at `root` and then `path`.
     fn write_element(&mut self, root: &str, path: &[&str], name: &str, value: Var) {
-        let key = match self.scope.get(root) {
-            Some(Value::Set(_)) => root.to_owned(),
-            Some(Value::Name(next)) if matches!(self.scope.get(next), Some(Value::Set(_))) => {
-                next.clone()
-            }
-            _ => return,
-        };
-        let Some(Value::Set(Var::Struct(structure))) = self.scope.get_mut(&key) else {
+        let Some(Var::Struct(structure)) = self.lookup_mut(root) else {
             return;
         };
         if let Some(inner) = structure_at(structure, path) {
             inner.set(name.as_bytes(), value);
-        }
-    }
-
-    /// The name C's `V_NAME` gives a base: the name of a variable, or the caller's name when the
-    /// variable is a parameter bound to a name. `None` for any other expression.
-    fn variable_name(&self, base: &Expr) -> Option<String> {
-        let Expr::Name(name) = base else {
-            return None;
-        };
-        match self.scope.get(name) {
-            Some(Value::Name(caller)) => Some(caller.clone()),
-            _ => Some(name.clone()),
         }
     }
 }
@@ -309,20 +273,46 @@ mod tests {
     }
 
     #[test]
-    fn a_member_of_a_keyword_argument_is_refused_because_c_passes_it_by_reference() {
-        // C binds a keyword argument to the caller's variable, so `z.a = 5` reaches the caller. The port
-        // binds a copy, so a write through the argument is refused until by-reference binding is ported.
+    fn a_member_of_a_keyword_argument_is_written_in_the_caller() {
+        // C `dispatch_ufunc` binds the parameter to the caller's variable.
         let mut i = Interp::new();
         run_line(&mut i, "s={a=1};");
         run_line(&mut i, "define g(z){ z.a=5; return(0); }");
         run_line(&mut i, "g(z=s);");
-        assert!(i.refused);
-        assert!(
-            i.messages
-                .last()
-                .is_some_and(|m| m.starts_with("not ported: "))
+        assert!(!i.refused);
+        assert_eq!(run_line(&mut i, "s.a;"), Some(int_var(Format::Int, 5)));
+    }
+
+    #[test]
+    fn an_argument_keeps_the_name_of_the_variable_it_is_bound_to() {
+        // C `V_NAME`: the caller's variable keeps its name through two calls; an element of a
+        // structure and a value made by an expression have none, even after an assignment.
+        let mut i = Interp::new();
+        run_line(&mut i, "define bad(x){ x.a=1; }");
+        run_line(&mut i, "define pass(p){ bad(x=p); }");
+        run_line(&mut i, "define put(x){ x=3; x.a=1; }");
+        run_line(&mut i, "v=5;");
+        run_line(&mut i, "s={e=2};");
+        i.messages.clear();
+        for call in [
+            "pass(p=v);",
+            "bad(x=s.e);",
+            "put(x=1+1);",
+            "put(x=v);",
+            "put();",
+        ] {
+            run_line(&mut i, call);
+        }
+        assert_eq!(
+            i.messages,
+            [
+                "Argument v is not a struct\n",
+                "Argument  is not a struct\n",
+                "Argument  is not a struct\n",
+                "Argument v is not a struct\n",
+                "Argument x is not a struct\n",
+            ]
         );
-        assert_eq!(run_line(&mut i, "s.a;"), Some(int_var(Format::Int, 1)));
     }
 
     #[test]
