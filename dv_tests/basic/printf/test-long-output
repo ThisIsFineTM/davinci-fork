@@ -1,0 +1,13 @@
+# sprintf() overran its buffers: %f of a large double writes hundreds of digits
+# into a buffer sized for 30, and a %d after more than 1024 characters of
+# literal text overflowed a fixed buffer.
+a=sprintf("%f",1e300)
+if (length(a) != 308) exit(1);
+
+f=clone("abcdefghij",200)
+a=sprintf(f+"%d",7)
+if (length(a) != 2001) exit(1);
+a=sprintf(f+"%x",255)
+if (length(a) != 2002) exit(1);
+
+exit(0);
