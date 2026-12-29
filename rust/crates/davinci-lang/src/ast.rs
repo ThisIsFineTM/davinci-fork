@@ -87,9 +87,24 @@ pub enum Expr {
         base: Box<Expr>,
         ranges: Vec<Subscript>,
     },
-    /// `base.name` (C `ID_DEREF`): the element `name` of a structure. Reading is ported; assigning to it
-    /// is refused by the parser.
+    /// `base.name` (C `ID_DEREF`): the element `name` of a structure. Reading is ported; assigning to it is
+    /// [`Expr::AssignMember`] and [`Expr::UpdateMember`].
     Member { base: Box<Expr>, name: String },
+    /// `base.name = value` (C `ID_SET` of `ID_DEREF`). The base is any postfix expression. A base that is
+    /// a name, or a member of one, is written in place; any other base is written to a copy, as C does.
+    AssignMember {
+        base: Box<Expr>,
+        name: String,
+        value: Box<Expr>,
+    },
+    /// `base.name OP= value`, `base.name++` and `base.name--` (C `ID_INC`, `ID_DEC`, `ID_MULSET`,
+    /// `ID_DIVSET` of `ID_DEREF`). It reads the element, does `OP` as `pp_math` does, and stores the result.
+    UpdateMember {
+        base: Box<Expr>,
+        name: String,
+        op: BinOp,
+        value: Box<Expr>,
+    },
     /// `name[ranges] = value` (C `ID_SET` of `ID_ARRAY`). The base is a plain name: an index of an
     /// index is refused by the parser.
     AssignIndex {

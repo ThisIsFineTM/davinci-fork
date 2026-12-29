@@ -13,7 +13,7 @@ s.a++
 s.a--
 s.a--
 if (s.a != 1) exit(1);
-s.b += 1
+s.b += "1"
 if (s.b != "x1") exit(1);
 s.q++
 if (s.q != 1) exit(1);

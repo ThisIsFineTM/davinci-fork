@@ -44,6 +44,15 @@ impl Structure {
             .map(|f| &f.value)
     }
 
+    /// The value of the named field, to change in place. C `find_struct` gives the element pointer, and
+    /// a write through it changes the element.
+    pub fn get_mut(&mut self, name: &[u8]) -> Option<&mut Var> {
+        self.fields
+            .iter_mut()
+            .find(|f| f.name.as_deref() == Some(name))
+            .map(|f| &mut f.value)
+    }
+
     /// Sets a named field. If the name exists, its value is replaced in place, so the
     /// position is kept, and the old value is returned. Otherwise the field is appended.
     /// C: `add_struct` replaces through `Narray_replace` at the same index.
@@ -100,6 +109,18 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s.fields()[0].name.as_deref(), Some(&b"a"[..]));
         assert_eq!(s.get(b"a"), Some(&int(3)));
+    }
+
+    // C `find_struct`: the element is changed through its pointer, and its position is kept.
+    #[test]
+    fn a_field_changed_in_place_keeps_its_position() {
+        let mut s = Structure::new();
+        s.set(b"a", int(5));
+        s.set(b"b", int(6));
+        *s.get_mut(b"a").unwrap() = int(9);
+        assert_eq!(s.get(b"a"), Some(&int(9)));
+        assert_eq!(s.fields()[0].name.as_deref(), Some(&b"a"[..]));
+        assert_eq!(s.get_mut(b"z"), None);
     }
 
     #[test]

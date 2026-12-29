@@ -287,11 +287,16 @@ mod tests {
             Parser::new(&toks).statement(),
             Err(ParseError::Syntax { .. })
         ));
-        // Member assignment is C's `ID_DEREF` target: not ported, so refused by name.
+        // C's `ID_DEREF` target: `s.a = 1` and `s.a += 1` parse as member assignments.
         let toks = lex(b"s.a=1;");
         assert!(matches!(
             Parser::new(&toks).statement(),
-            Err(ParseError::NotPorted(what)) if what == "assignment to a member"
+            Ok(crate::ast::Stmt::Expr(Expr::AssignMember { .. }))
+        ));
+        let toks = lex(b"s.a+=1;");
+        assert!(matches!(
+            Parser::new(&toks).statement(),
+            Ok(crate::ast::Stmt::Expr(Expr::UpdateMember { .. }))
         ));
     }
 }

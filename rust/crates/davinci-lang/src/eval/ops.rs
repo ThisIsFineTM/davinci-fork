@@ -31,25 +31,29 @@ impl Interp<'_> {
     pub(super) fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Eval {
         let a = self.eval(lhs)?;
         let b = self.eval(rhs)?;
-        // C's `pp_math` takes a NULL left operand as the byte zero `VZERO` and goes on.
+        Ok(self.math(op, a, b))
+    }
+
+    /// C `pp_math` on two evaluated operands. A NULL left operand is the byte zero `VZERO` and the
+    /// operation goes on; a NULL right operand ends it before the left one is looked at, so no message
+    /// is printed for an unset left name.
+    pub(super) fn math(&mut self, op: BinOp, a: Value, b: Value) -> Value {
         let a = match a {
             Value::Failed => Value::Set(int_var(Format::Byte, 0)),
             other => other,
         };
-        // A NULL right operand ends the operation before the left one is looked at, so no message
-        // is printed for an unset left name.
         if matches!(b, Value::Failed) {
-            return Ok(Value::Failed);
+            return Value::Failed;
         }
         let a = match self.operand(a) {
             Ok(var) => var,
-            Err(failed) => return Ok(failed),
+            Err(failed) => return failed,
         };
         let b = match self.operand(b) {
             Ok(var) => var,
-            Err(failed) => return Ok(failed),
+            Err(failed) => return failed,
         };
-        Ok(self.apply(op, &a, &b))
+        self.apply(op, &a, &b)
     }
 
     /// An operand of `pp_math`, read now. An unset name reports itself and the operation fails.
