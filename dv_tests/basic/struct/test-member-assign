@@ -1,0 +1,29 @@
+# A structure element is assigned as name.member = value (c/p.c ID_SET of ID_DEREF, c/pp.c pp_set_struct).
+# The element is replaced in place, so its position holds. A name that is missing is appended. The value
+# is a copy, so the source and the element do not share it. A nested member is written in place, and the
+# statement gives the value stored. A base that is not a structure is refused with a message; the test of
+# that message is in the unit tests of rust/crates/davinci-lang/src/eval/member.rs.
+s = { a=1, b=2 }
+s.a = 5
+if (s.a != 5) exit(1);
+if (s.b != 2) exit(1);
+s.z = 3
+if (length(s) != 3) exit(1);
+if (s.z != 3) exit(1);
+x = (s.b = 7)
+if (x != 7 || s.b != 7) exit(1);
+n = { c = { d = 1 } }
+n.c.d = 9
+if (n.c.d != 9) exit(1);
+n.c.e = "t"
+if (length(n.c) != 2) exit(1);
+t = n.c
+t.d = 0
+if (n.c.d != 9) exit(1);
+n.c = t
+if (n.c.d != 0) exit(1);
+(n).c.d = 4
+if (n.c.d != 4) exit(1);
+s
+n
+exit(0);

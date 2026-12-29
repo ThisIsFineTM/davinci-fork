@@ -125,7 +125,7 @@ impl Interp<'_> {
                     }
                     match value {
                         Value::Failed => scope.remove(key),
-                        value => scope.put(key, value),
+                        value => scope.put_keyword(key, value),
                     }
                 }
                 None => {

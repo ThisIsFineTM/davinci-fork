@@ -156,6 +156,15 @@ impl<'w> Interp<'w> {
             Expr::Construct(args) => return self.construct(args),
             Expr::Index { base, ranges } => return self.index(base, ranges),
             Expr::Member { base, name } => return self.member(base, name),
+            Expr::AssignMember { base, name, value } => {
+                return self.assign_member(base, name, value);
+            }
+            Expr::UpdateMember {
+                base,
+                name,
+                op,
+                value,
+            } => return self.update_member(base, name, *op, value),
             Expr::AssignIndex {
                 name,
                 ranges,

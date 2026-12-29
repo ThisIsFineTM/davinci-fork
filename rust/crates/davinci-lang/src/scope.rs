@@ -9,7 +9,7 @@
 //! C's reserved names (`verbose`, `SCALE`, `debug`, `DEPTH`) change interpreter state when assigned,
 //! so they are refused until that is ported.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::eval::Value;
 
@@ -20,6 +20,9 @@ pub const RESERVED: [&str; 4] = ["verbose", "SCALE", "debug", "DEPTH"];
 #[derive(Debug, Default)]
 pub struct Scope {
     vars: BTreeMap<String, Value>,
+    /// Names bound by a keyword argument. C binds the caller's own value to such a name, so a write
+    /// through it reaches the caller. The port binds a copy until that is ported.
+    keyword_args: BTreeSet<String>,
 }
 
 impl Scope {
@@ -39,6 +42,17 @@ impl Scope {
     /// Binds `name` to `value`, replacing any earlier value.
     pub fn put(&mut self, name: &str, value: Value) {
         self.vars.insert(name.to_owned(), value);
+    }
+
+    /// Binds the parameter `name` to a keyword argument's value (C `dd_put` of the caller's value).
+    pub fn put_keyword(&mut self, name: &str, value: Value) {
+        self.put(name, value);
+        self.keyword_args.insert(name.to_owned());
+    }
+
+    /// Whether `name` was bound by a keyword argument, so a write through it would reach the caller in C.
+    pub fn is_keyword_arg(&self, name: &str) -> bool {
+        self.keyword_args.contains(name)
     }
 
     /// Unbinds `name`: a keyword whose value failed leaves its parameter unset (C `dd_put` of `NULL`).
