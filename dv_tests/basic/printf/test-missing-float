@@ -1,0 +1,7 @@
+# sprintf("%f") with no argument for it segfaulted: the value was left
+# uninitialised and the argument list was read past its end.
+a=sprintf("%f")
+b=sprintf("%d %g",1)
+c=sprintf("%e")
+
+exit(0);

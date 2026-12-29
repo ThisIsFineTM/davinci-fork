@@ -1179,7 +1179,7 @@ cat_mixed_text(Var * ob1, Var * ob2, int axis)
       V_TEXT(s).text=(char **)calloc(sizeof(char *),Row);
       for (i=0;i<Row;i++){
         V_TEXT(s).text[i]=(char *)calloc(sizeof(char),
-                                         strlen(text[i])+strlen(string));
+                                         strlen(text[i])+strlen(string)+1);
         strcpy(V_TEXT(s).text[i],text[i]);
         strcat(V_TEXT(s).text[i],string);
       }
@@ -1205,7 +1205,7 @@ cat_mixed_text(Var * ob1, Var * ob2, int axis)
       V_TEXT(s).text=(char **)calloc(sizeof(char *),Row);
       for (i=0;i<Row;i++){
         V_TEXT(s).text[i]=(char *)calloc(sizeof(char),
-                                         strlen(text[i])+strlen(string));
+                                         strlen(text[i])+strlen(string)+1);
         strcpy(V_TEXT(s).text[i],string);
         strcat(V_TEXT(s).text[i],text[i]);
       }

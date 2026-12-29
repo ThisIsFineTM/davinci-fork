@@ -1,0 +1,12 @@
+# cat() of a text and a string along x allocated one byte too few for each row,
+# so the terminator overwrote the next heap block.
+t=clone("abcdefghijkl",y=100)
+u=cat(t,"mnopqrstuvwx",axis=x)
+v=cat("mnopqrstuvwx",t,axis=x)
+for (i=1; i<=100; i+=1) {
+    if (u[,i] != "abcdefghijklmnopqrstuvwx") exit(1);
+    if (v[,i] != "mnopqrstuvwxabcdefghijkl") exit(1);
+}
+w=cat(u,v,axis=y)
+
+exit(0);

@@ -1,0 +1,18 @@
+# set_text() read past its source: a number (t[1]=5), a text with no rows, or a
+# one-row text assigned over several rows, which segfaulted. A number or an empty
+# text now changes nothing; one row is used for every row, as a string is.
+t=cat("ab","cd","ef",axis=y)
+t[1]=5
+if (t[,1] != "ab" || t[,3] != "ef") exit(1);
+
+t[1]=text(0)
+if (t[,1] != "ab" || t[,3] != "ef") exit(1);
+
+u=text(1)
+u[1]="zz"
+t[1]=u
+if (t[,1] != "zzb") exit(1);
+if (t[,2] != "zzd") exit(1);
+if (t[,3] != "zzf") exit(1);
+
+exit(0);
