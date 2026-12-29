@@ -1,0 +1,54 @@
+# Comparing texts and strings, row by row (C pp_math_strings, c/pp.c). A string on the left gives
+# -1 for true, as C does.
+t=cat("abc","def","",y)
+u=cat("abd","abc","",y)
+t==u
+t!=u
+t<u
+t>u
+t<=u
+t>=u
+t-u
+t*u
+t/u
+t%u
+t^u
+t&&u
+t||u
+t=="def"
+t!="def"
+t<"def"
+t>"def"
+t<="def"
+t>="def"
+t-"def"
+"def"==t
+"def"!=t
+"def"<t
+"def">t
+"def"<=t
+"def">=t
+"def"*t
+t&&"a"
+t==1
+1==t
+t<1.5
+t=={a=1}
+{a=1}==t
+{a=1}=="a"
+"a"=={a=1}
+"a"==1
+t==cat("a","b",y)
+t==nosuch
+nosuch==t
+-t
+-"a"
+t&&1
+q=(t==u)
+q
+sum(t=="abc")
+if (t=="abc") 5
+if (sum(t=="def") != 1) exit(1)
+if (sum("def"==t) != -1) exit(1)
+if (sum(t<u) != 1) exit(1)
+exit(0)
