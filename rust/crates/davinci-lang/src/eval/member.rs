@@ -91,6 +91,7 @@ impl Interp<'_> {
 
     /// Stores `value` as the element `name` of the structure at `root` and then `path`.
     fn write_element(&mut self, root: &str, path: &[&str], name: &str, value: Var) {
+        self.detach(root, &[path, &[name]].concat());
         let Some(Var::Struct(structure)) = self.lookup_mut(root) else {
             return;
         };

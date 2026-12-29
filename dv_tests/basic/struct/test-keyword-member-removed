@@ -1,0 +1,32 @@
+# A keyword or positional argument bound to a struct member was left
+# dangling when a builtin or an index assignment took the member out of its
+# struct. The argument keeps the value it had.
+
+# Positional arguments bind the same way.
+define positional() {
+	z = remove_struct($1, name="d")
+	return($2 + 1)
+}
+t={c={d=1, e=2}}
+if (positional(t.c, t.c.d) != 2) exit(1);
+if (length(t.c) != 1) exit(1);
+
+# remove_struct() takes the member out.
+define remove(x, y) {
+	z = remove_struct(x, name="d")
+	return(y + 1)
+}
+t={c={d=1, e=2}}
+if (remove(x=t.c, y=t.c.d) != 2) exit(1);
+if (length(t.c) != 1) exit(1);
+
+# An index assignment replaces the element.
+define set_element(x, y) {
+	x[1] = 40
+	return(y + 1)
+}
+t={c={d=1, e=2}}
+if (set_element(x=t.c, y=t.c.d) != 2) exit(1);
+if (t.c.d != 40) exit(1);
+
+exit(0);

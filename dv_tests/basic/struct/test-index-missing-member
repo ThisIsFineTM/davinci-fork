@@ -1,0 +1,14 @@
+# An index on a member that does not exist crashed after reporting it. The
+# assignment must be reported and dropped, and the script must carry on.
+s={x=1}
+s.z[1] = 3
+s.z[1] += 3
+s.z[1]++
+q.m[1] = 3
+a={b={c=1}}
+a.b.z[1] = 3
+if (s.x != 1) exit(1);
+if (length(s) != 1) exit(1);
+if (a.b.c != 1) exit(1);
+
+exit(0);

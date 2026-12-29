@@ -53,6 +53,60 @@ parent_scope()
 }
 
 
+/*
+** The outermost scope with a function argument bound to v, or NULL.
+** Arguments are not copies: they point at the caller's Var.
+*/
+static Scope *
+binding_scope(Var *v)
+{
+    int i, j;
+
+    if (v == NULL) return(NULL);
+    for (i = 0 ; i < scope_count ; i++) {
+        Scope *s = scope_stack[i];
+
+        /* entry 0 of both dictionaries is the scope's own argument count */
+        for (j = 1 ; s->dd != NULL && j < s->dd->count ; j++) {
+            if (s->dd->value[j] == v) return(s);
+        }
+        for (j = 1 ; s->args != NULL && j < s->args->count ; j++) {
+            if (s->args->value[j] == v) return(s);
+        }
+    }
+    return(NULL);
+}
+
+int
+var_is_bound(Var *v)
+{
+    return(binding_scope(v) != NULL);
+}
+
+/*
+** Release a Var that has left a struct. If a function argument still points
+** at it, it lives on until that function returns.
+*/
+void
+free_member(Var *v)
+{
+    Scope *s = binding_scope(v);
+
+    if (s == NULL) {
+        free_var(v);
+        return;
+    }
+    if (s->held == NULL) s->held = Darray_create(1);
+    Darray_add(s->held, v);
+}
+
+static void
+free_held(Scope *s)
+{
+    if (s->held) Darray_free(s->held, (Darray_FuncPtr)free_var);
+    s->held = NULL;
+}
+
 Var *
 dd_find(Scope *s, char *name)
 {
@@ -239,6 +293,7 @@ free_scope(Scope *s)
        }
     */
 
+    free_held(s);
     if (s->dd->value) free(s->dd->value);
     if (s->dd) free(s->dd);
 
@@ -505,16 +560,20 @@ clean_scope(Scope *scope)
         */
         if (scope->dd->name) free(scope->dd->name);
         free(scope->dd);
+        /* quit() cleans a scope that is still on the stack */
+        scope->dd = NULL;
     }
     if (scope->args) {
         free_var(scope->args->value[0]);
         free(scope->args->value);
         if (scope->args->name) free(scope->args->name);
         free(scope->args);
+        scope->args = NULL;
     }
     clean_stack(scope);
     clean_tmp(scope);
     scope->tmp = NULL;
+    free_held(scope);
 
     /* Clean modules since before cleaning symbol table
        since they have a builtin mechansim of removing

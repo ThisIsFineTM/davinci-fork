@@ -18,6 +18,7 @@ mod ops;
 mod place;
 mod real;
 mod stmt;
+mod text_index;
 
 use std::io::{self, Write};
 
@@ -173,6 +174,12 @@ impl<'w> Interp<'w> {
                 ranges,
                 value,
             } => return self.assign_index(base, ranges, value),
+            Expr::UpdateIndex {
+                base,
+                ranges,
+                op,
+                value,
+            } => return self.update_index(base, ranges, *op, value),
             Expr::AssignWhere { base, cond, value } => return self.assign_where(base, cond, value),
             Expr::WhereIndex { .. } => {
                 return Ok(self.not_ported("assignment to an index"));

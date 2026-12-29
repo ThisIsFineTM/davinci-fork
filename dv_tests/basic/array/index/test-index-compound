@@ -1,0 +1,73 @@
+# `x[r] OP= v`, `x[r]++` and `x[r]--`, as C does them (`ID_INC` and friends of `ID_ARRAY`,
+# c/p.c): the base and the ranges are read twice, the value between, and the result is
+# written as `x[r] = v` writes it.
+x = create(3,1,1,format=int,start=1)
+x[1] += 7
+if (x[1] != 8) exit(1);
+x[2] -= 7
+if (x[2] != -5) exit(1);
+x[3] *= 7
+if (x[3] != 21) exit(1);
+x[2:3] /= 2
+if (x[2] != -2) exit(1);
+if (x[3] != 10) exit(1);
+x[1]++
+x[2]--
+if (x[1] != 9) exit(1);
+if (x[2] != -3) exit(1);
+
+# The value of the statement is the subset after the write.
+y = (x[1] += 4)
+if (y != 13) exit(1);
+z = (x[1]++)
+if (z != 14) exit(1);
+
+# The write saturates in the format of the target.
+b = create(3,1,1,format=byte,start=1)
+b[1] += 300
+if (b[1] != 255) exit(1);
+b[1] -= 1000
+if (b[1] != 0) exit(1);
+
+# The value may read or change the array itself.
+x = create(3,1,1,format=int,start=1)
+x[2] += (x[2] = 50)
+if (x[2] != 100) exit(1);
+
+# A range that is out of bounds reads as nothing, which adds as zero, and the write fails.
+x[9] += 1
+x[1:2] += create(3,1,1,format=int)
+x[1] += unset_name
+if (x[1] != 1) exit(1);
+if (x[3] != 3) exit(1);
+
+# Members.
+s={m=create(3,1,1,format=int,start=1)}
+s.m[1] += 3
+s.m[2]++
+if (s.m[1] != 4) exit(1);
+if (s.m[2] != 3) exit(1);
+s.z[1] += 3
+s.z[1]++
+if (length(s) != 1) exit(1);
+
+# A parameter writes the caller's array.
+define bump(a) {
+	a[1] += 100
+}
+x = create(3,1,1,format=int,start=1)
+bump(a=x)
+if (x[1] != 101) exit(1);
+
+# Loops and one-line blocks.
+x = create(3,1,1,format=int,start=1)
+for (i=1;i<=3;i+=1) x[i] += i
+if (x[3] != 6) exit(1);
+i=0
+while (i<3) {
+	i+=1
+	x[i]--
+}
+if (x[3] != 5) exit(1);
+
+exit(0);

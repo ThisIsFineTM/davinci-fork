@@ -24,6 +24,14 @@ C bugs found during the port, and deliberate differences from C behavior.
 | `sort()` of an object deeper than 1 on all three axes returned zeros. Test `sort/test-sort-3d`. | [#85](https://github.com/ThisIsFineTM/davinci-fork/pull/85) (`main`), `c/` in the `davinci-rs` cherry-pick. |
 | `delim("a,b",count=1)` with no `delim=` segfaulted. Now `delim(), no delimiter specified`. Test `basic/string-op/test-delim-no-delimiter`. | [#86](https://github.com/ThisIsFineTM/davinci-fork/pull/86) (`main`), `c/` in the `davinci-rs` cherry-pick. |
 | A struct literal such as `{b=create(0,0,0), c=1}` segfaulted on the failed element. Test `basic/misc-func/test-struct-null-element`. | [#87](https://github.com/ThisIsFineTM/davinci-fork/pull/87) (`main`), `c/` in the `davinci-rs` cherry-pick. |
+| `s.z[1] = 3` with no member `z` (also `q.m[1] = 3` with `q` unset) reported the member and then segfaulted. Now it reports and carries on; nothing is stored. Test `basic/struct/test-index-missing-member`. | `main` https://github.com/ThisIsFineTM/davinci-fork/pull/98 (branch `fix-c-callcrash`), `c/` in the `davinci-rs` cherry-pick. |
+| A keyword argument bound to a struct member was left dangling when the function replaced that member or the struct holding it (`malloc(): unaligned tcache chunk detected`). Now a rewritten member keeps its `Var`, so the argument reads the new value; a member that goes away is held by the outermost binding scope, so the argument keeps the value it had. Tests `basic/struct/test-keyword-member-rewrite`, `test-keyword-member-removed`, `test-keyword-member-replaced`. Rust matches the first and last; `removed` needs `$1`, `remove_struct` and struct index assignment, which are not ported. | `main` https://github.com/ThisIsFineTM/davinci-fork/pull/98 (branch `fix-c-callcrash`), `c/` in the `davinci-rs` cherry-pick. |
+
+## Found, not fixed in C
+
+- Self-assignment into an index of a string or text, `x[1] = x` or `t[1] = t`: `set_string` (`c/string.c`) and `set_text` (`c/ff_text.c`) read the source after freeing or overwriting it. `x="abc"`, `x[2:2]=x` leaves `aa`; Rust leaves `aabcc`.
+- `set_text` with a source that is not a string or text, or with fewer rows than the range, reads memory it does not own. Rust refuses (`not ported`).
+- `t=clone("", y=3)`, `t[1]=clone("", y=1)` segfaults; `t[1]=5` reads garbage.
 
 Rust matches C on the tests of #80, #82, #83, #84, #85, #86 (port-parity8). #81 and #87 still refuse (exit 125): both read a struct element (`s.b`, `d.e`), and the parser refuses `.` (`not ported: .`, `davinci-lang/src/parser/postfix.rs`). Rust stops `define` recursion at 2800 calls (`MAX_CALL_DEPTH`). C stops by stack bytes: on the build measured for #80 it fails between 2600 and 2625 calls, so the depth band between them differs.
 

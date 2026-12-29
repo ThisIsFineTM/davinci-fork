@@ -1,0 +1,55 @@
+# Writing into an index of a string (C `set_string`, c/string.c): the range is replaced by the
+# source, whatever its length. Only the first range counts.
+x="hello"
+x[1]="J"
+if (x != "Jello") exit(1);
+x[2:3]="abc"
+if (x != "Jabclo") exit(1);
+x[2:]="Z"
+if (x != "JZ") exit(1);
+x[0]="q"
+if (x != "q") exit(1);
+x[9]="Q"
+x[2:100]="yy"
+if (x != "q") exit(1);
+
+x="hello"
+x[3:2]="J"
+x[1]=5
+if (x != "hello") exit(1);
+x[1]=""
+if (x != "ello") exit(1);
+x[1,7,9]="Q"
+if (x != "Qllo") exit(1);
+x[1:2:5]="_"
+if (x != "_lo") exit(1);
+x[-1]="Q"
+if (x != "_lo") exit(1);
+x[1:-1]="Q"
+if (x != "Q") exit(1);
+x=""
+x[1]="a"
+if (x != "") exit(1);
+
+# The value of the statement is the source.
+x="hello"
+y = (x[1]="abc")
+if (y != "abc") exit(1);
+if (x != "abcello") exit(1);
+
+# A member, and a parameter.
+s={n="hello"}
+s.n[1]="J"
+s.n[2:3] = "XY"
+s.n[99]="a"
+if (s.n != "JXYlo") exit(1);
+define first(a) {
+	a[1]="P"
+}
+x="hello"
+first(a=x)
+if (x != "Pello") exit(1);
+first(a=s.n)
+if (s.n != "PXYlo") exit(1);
+
+exit(0);
