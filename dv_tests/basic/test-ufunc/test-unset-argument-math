@@ -1,0 +1,31 @@
+# A parameter bound to a name that was unset where the call was made is not a value: an
+# operator refuses it (C `pp_math` reads it once), even if the function has that name.
+define add(x) {
+	nope = 3
+	y = 100
+	y = x + 1
+	return(y)
+}
+if (add(x=nope) != 100) exit(1);
+
+define each(x) {
+	nope = 3
+	y = 100
+	y = -x
+	y = x * 2
+	y = 1 + x
+	y = x == 1
+	x += 1
+	x -= 1
+	x++
+	return(y)
+}
+if (each(x=nope) != 100) exit(1);
+
+define forwarded(x) {
+	nope = 3
+	return(add(x=x))
+}
+if (forwarded(x=nope) != 100) exit(1);
+
+exit(0);
