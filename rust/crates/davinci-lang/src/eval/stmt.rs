@@ -93,6 +93,8 @@ impl Interp<'_> {
                 otherwise,
             } => {
                 let take_then = match self.eval_now(cond)? {
+                    // C's `is_zero` is false for a struct whatever it holds, so the then-branch runs.
+                    Value::Set(Var::Struct(_)) => true,
                     Value::Set(var) => match int_scalar(&var) {
                         Some((_, value)) => value != 0,
                         None => {
@@ -211,9 +213,9 @@ impl Interp<'_> {
 }
 
 /// C `is_zero` for a condition, negated: whether the loop body runs. `None` for a value C tests
-/// element by element (arrays), which is not ported. A string is never zero.
+/// element by element (arrays), which is not ported. A string or a struct is never zero.
 fn truth(var: &Var) -> Option<bool> {
-    if matches!(var, Var::Str(_)) {
+    if matches!(var, Var::Str(_) | Var::Struct(_)) {
         return Some(true);
     }
     match int_scalar(var) {

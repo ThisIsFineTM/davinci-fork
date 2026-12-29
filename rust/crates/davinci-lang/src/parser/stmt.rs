@@ -366,6 +366,17 @@ mod tests {
     }
 
     #[test]
+    fn a_leading_comma_in_a_constructor_is_dropped() {
+        // C reads `{,a=1}` as `{a=1}`: the comma commits to a constructor and the empty element is gone.
+        let toks = lex(b"{,a=1}\n");
+        let Ok(Stmt::Expr(Expr::Construct(args))) = Parser::new(&toks).statement() else {
+            panic!("not a constructor");
+        };
+        assert_eq!(args.len(), 1);
+        assert_eq!(args[0].name.as_deref(), Some("a"));
+    }
+
+    #[test]
     fn a_constructor_is_an_operand_so_operators_may_follow_it() {
         let toks = lex(b"{a=1}+1\n");
         assert!(matches!(
