@@ -112,6 +112,14 @@ pub enum Expr {
         ranges: Vec<Subscript>,
         value: Box<Expr>,
     },
+    /// `base[ranges] OP= value`, `base[ranges]++` and `base[ranges]--` (C `ID_INC` and friends of
+    /// `ID_ARRAY`). The base is as for `AssignIndex`. C reads the base and the ranges twice.
+    UpdateIndex {
+        base: Box<Expr>,
+        ranges: Vec<Subscript>,
+        op: BinOp,
+        value: Box<Expr>,
+    },
     /// `base[where(cond)] = value` (C `ID_SET` of `ID_WHERE`). The base is as for `AssignIndex`.
     AssignWhere {
         base: Box<Expr>,

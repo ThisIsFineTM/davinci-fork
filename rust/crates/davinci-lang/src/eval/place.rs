@@ -68,6 +68,15 @@ impl Interp<'_> {
         }
     }
 
+    /// The unset name that the parameter `name` was bound to where the call was made. C reads such
+    /// a parameter once and gets that unset value, even where the name is now set.
+    pub(super) fn placeholder(&self, name: &str) -> Option<String> {
+        match self.held(name)? {
+            Held::Name(next) => Some(next.to_owned()),
+            Held::Var(_) => None,
+        }
+    }
+
     /// The value of `name`, without copying it. A parameter bound to a name that was unset where the
     /// call was made keeps that name (C does), and it is looked up here, once.
     pub(super) fn lookup(&self, name: &str) -> Option<&Var> {

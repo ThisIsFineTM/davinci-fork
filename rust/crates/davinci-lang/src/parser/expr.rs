@@ -47,8 +47,12 @@ impl<'a> Parser<'a> {
             }
             Tok::Op(op @ ("+=" | "-=" | "*=" | "/=" | "++" | "--")) => {
                 let op = *op;
-                if !matches!(lhs, Expr::Name(_) | Expr::Member { .. }) {
-                    return Err(self.assigned_to_non_name(&lhs));
+                // C's grammar has no compound form of `x[where(c)] = v`, so that is a syntax error.
+                if !matches!(
+                    lhs,
+                    Expr::Name(_) | Expr::Member { .. } | Expr::Index { .. }
+                ) {
+                    return Err(self.syntax());
                 }
                 self.bump();
                 let (op, value) = match op {
@@ -76,21 +80,16 @@ impl<'a> Parser<'a> {
                         op,
                         value: Box::new(value),
                     },
-                    other => return Err(self.assigned_to_non_name(&other)),
+                    Expr::Index { base, ranges } => Expr::UpdateIndex {
+                        base: self.index_base(base)?,
+                        ranges,
+                        op,
+                        value: Box::new(value),
+                    },
+                    _ => return Err(self.syntax()),
                 })
             }
             _ => Ok(lhs),
-        }
-    }
-
-    /// The error for a compound assignment whose target is neither a name nor a member. An index is valid C
-    /// (`x[1] += 5`) but its compound assignment is not ported; anything else is a syntax error.
-    fn assigned_to_non_name(&self, target: &Expr) -> ParseError {
-        match target {
-            Expr::Index { .. } | Expr::WhereIndex { .. } => {
-                ParseError::NotPorted("assignment to an index".into())
-            }
-            _ => self.syntax(),
         }
     }
 
