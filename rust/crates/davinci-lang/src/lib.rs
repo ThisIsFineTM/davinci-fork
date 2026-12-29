@@ -47,31 +47,26 @@ pub fn run(source: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> io::Resul
     let source = with_final_newline(source);
     let toks = lex(&source);
     let mut parser = Parser::new(&toks);
-    let mut interp = Interp::streaming(err);
+    let mut interp = Interp::streaming(out, err);
     loop {
         match parser.statement() {
             Ok(stmt) => {
                 let result = interp.stmt(&stmt);
-                for line in std::mem::take(&mut interp.stdout) {
-                    writeln!(out, "{line}")?;
-                }
                 interp.check_io()?;
                 match result {
-                    Ok(Some(value)) => match print::format_value(&value) {
-                        Some(bytes) => out.write_all(&bytes)?,
-                        None => {
-                            interp.refused = true;
-                            interp.message("not ported: printing structs");
-                            interp.check_io()?;
-                        }
-                    },
+                    Ok(Some(value)) => {
+                        interp.print_value(&value);
+                        interp.check_io()?;
+                    }
                     Ok(None) => {}
                     Err(Quit(status)) => return Ok(finish(&interp, status)),
                 }
             }
             Err(ParseError::End) => return Ok(finish(&interp, 0)),
             Err(ParseError::Syntax { at }) => {
-                writeln!(out, "{}", syntax_message(&toks, parser.column_start(), at))?;
+                let message = syntax_message(&toks, parser.column_start(), at);
+                interp.print(format!("{message}\n").as_bytes());
+                interp.check_io()?;
                 parser.recover(false);
             }
             Err(ParseError::NotPorted(what)) => {

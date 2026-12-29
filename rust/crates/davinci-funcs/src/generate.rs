@@ -11,7 +11,7 @@
 
 use davinci_core::{Array, ArrayData, Format, Org, Shape, TextArray, Var, element_index};
 
-use crate::math::{Number, float_to_int};
+use crate::math::{Number, float_to_int, float_to_long};
 
 #[cfg(not(kani))]
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -523,6 +523,15 @@ pub fn first_int(var: &Var) -> i32 {
     match first_element(var) {
         Some(Number::Integer(i)) => i as i32,
         Some(Number::Real(r)) => float_to_int(r),
+        None => 0,
+    }
+}
+
+/// C `extract_long(v, 0)`: an integer, or a real through `(long)`.
+pub fn first_long(var: &Var) -> i64 {
+    match first_element(var) {
+        Some(Number::Integer(i)) => i,
+        Some(Number::Real(r)) => float_to_long(r),
         None => 0,
     }
 }

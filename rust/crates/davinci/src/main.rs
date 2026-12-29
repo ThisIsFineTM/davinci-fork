@@ -4,7 +4,7 @@
 //! file) has nothing to skip yet, so it is accepted and ignored. Other options are reported as not
 //! ported.
 
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, IsTerminal, Read, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -80,9 +80,13 @@ fn main() -> ExitCode {
 
 /// Runs a script, writing its values and messages to the standard streams. Returns its status.
 fn run_script(source: &[u8]) -> io::Result<i32> {
-    let stdout = io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
+    let mut stdout = io::stdout().lock();
     let mut err = io::stderr().lock();
+    // A terminal gets each line as it ends, as C's stdio gives it. Anything else is buffered.
+    if stdout.is_terminal() {
+        return davinci_lang::run(source, &mut stdout, &mut err);
+    }
+    let mut out = BufWriter::new(stdout);
     let status = davinci_lang::run(source, &mut out, &mut err);
     out.flush().and(status)
 }

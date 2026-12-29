@@ -1,6 +1,6 @@
 //! String formatting and manipulation.
 //!
-//! To port from: `c/printf.c`, `c/misc.c`, and `c/string.c` (`ff_atoi`, `ff_atof`), which read a
+//! To port from: `c/misc.c`, and `c/string.c` (`ff_atoi`, `ff_atof`), which read a
 //! number with `strtod`. [`strtod`] is that library call. Also `c/ff.c` (`ff_cat`, `do_cat`,
 //! `cat_string_text`, `cat_mixed_text`) and `c/ff_text.c` (`ff_delim`, `ff_delim_textarray`) for the
 //! joins and the fields of strings and texts.
@@ -469,27 +469,30 @@ pub enum ReadLinesError {
     Open(Vec<u8>),
 }
 
-/// C `ff_read_lines` after its arguments: `filename` is located as `dv_locate_file` does (`$NAME`
-/// and `~`), then read a line at a time with `max_line` (C's `maxlinecount`, 0 for the default).
-/// Names with a URL scheme download in C, and are not ported. Messages go to `messages`, in order.
-pub fn read_lines(
-    filename: &[u8],
-    max_line: i64,
-    env: &Environment,
-    messages: &mut Vec<String>,
-) -> Result<TextArray, ReadLinesError> {
+/// C `dv_locate_file` (`c/dvio.c`): a file name with its `$NAME` and `~` expanded. Names with a URL
+/// scheme download in C, and are not ported.
+pub fn locate_file(filename: &[u8], env: &Environment) -> Result<Vec<u8>, ExpandError> {
     let filename = c_str(filename);
     let lower = filename.to_ascii_lowercase();
     if [&b"file:"[..], b"http:", b"https:", b"ftp:", b"sftp:"]
         .iter()
         .any(|scheme| lower.starts_with(scheme))
     {
-        return Err(ReadLinesError::Expand(ExpandError::NotPorted(
-            "a remote file name",
-        )));
+        return Err(ExpandError::NotPorted("a remote file name"));
     }
-    let path =
-        ascii::expand_filename(filename, |name| env.get(name)).map_err(ReadLinesError::Expand)?;
+    ascii::expand_filename(filename, |name| env.get(name))
+}
+
+/// C `ff_read_lines` after its arguments: `filename` is located by [`locate_file`], then read a line
+/// at a time with `max_line` (C's `maxlinecount`, 0 for the default). Messages go to `messages`, in
+/// order.
+pub fn read_lines(
+    filename: &[u8],
+    max_line: i64,
+    env: &Environment,
+    messages: &mut Vec<String>,
+) -> Result<TextArray, ReadLinesError> {
+    let path = locate_file(filename, env).map_err(ReadLinesError::Expand)?;
     let max_line = if max_line == 0 { 1_000_000 } else { max_line };
     ascii::read_lines(Path::new(OsStr::from_bytes(&path)), max_line, messages)
         .map_err(|_| ReadLinesError::Open(path))

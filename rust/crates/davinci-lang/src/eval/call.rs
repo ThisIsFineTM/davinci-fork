@@ -4,8 +4,8 @@
 //! The math functions on one scalar: the `ff_dfunc` rows of `c/ff.h` (`exp`, `log`, `sqrt`, the
 //! trig functions and their degree forms, `ceil`, `round`), `isnan` and `isinf` (`ff_dfunci`),
 //! `atan2` (`ff_bop`) and `pow` (`ff_pow`). The reductions `length`, `sum` and `avg`, the sort
-//! `sort`, and `HasValue` (`c/ff_avg.c`, `c/ff_sort.c`, `c/ff.c`, `c/symbol.c`). Every other
-//! function is refused.
+//! `sort`, and `HasValue` (`c/ff_avg.c`, `c/ff_sort.c`, `c/ff.c`, `c/symbol.c`). `printf`, `sprintf`
+//! and `fprintf` are in `eval/printf.rs`. Every other function is refused.
 //!
 //! Arguments are matched by `parse_args` (`c/newfunc.c`), which also takes `name=value` keywords.
 
@@ -208,7 +208,9 @@ impl Interp<'_> {
         for message in &define.header_messages {
             self.message(message.clone());
         }
-        self.stdout.extend(define.body_messages.iter().cloned());
+        for message in &define.body_messages {
+            self.print(format!("{message}\n").as_bytes());
+        }
         let replaced = self.ufuncs.destroy(&define.name);
         let verb = if replaced { "Replacing" } else { "Loaded" };
         self.message(format!("{verb} function {}", define.name));
@@ -243,6 +245,10 @@ impl Interp<'_> {
             "cat" => self.cat_call(args),
             "delim" => self.delim_call(args),
             "read_lines" => self.read_lines_call(args),
+            "printf" => self.printf_call(args),
+            "sprintf" => self.sprintf_call(args),
+            "fprintf" => self.fprintf_call(name, args),
+            "echo" => self.echo_call(args),
             _ => match (math::unary(name), math::predicate(name)) {
                 (Some(f), _) => self.dfunc_call(name, f, args),
                 (None, Some(p)) => self.predicate_call(name, p, args),
@@ -432,6 +438,18 @@ impl Interp<'_> {
                 Ok(self.fail(format!("error: Cannot open file: {name}\n")))
             }
         }
+    }
+
+    /// C `ff_echo` (`c/ff.c`): prints a value as a statement does, and gives nothing.
+    fn echo_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args("echo", args, &[Param::Any("obj")])? else {
+            return Ok(Value::Failed);
+        };
+        match parsed.as_slice() {
+            [Arg::Var(var)] => self.print_value(var),
+            _ => self.message("echo(): null argument passed"),
+        }
+        Ok(Value::Failed)
     }
 
     fn exit_call(&mut self, args: &[CallArg]) -> Eval {
