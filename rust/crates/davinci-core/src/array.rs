@@ -2229,7 +2229,7 @@ mod kani_subset_proofs {
         Array {
             org,
             shape,
-            data: ArrayData::Byte(Vec::from(INDEX_BYTES)),
+            data: ArrayData::Byte(Vec::from(INDEX_BYTES)).into(),
         }
     }
 
