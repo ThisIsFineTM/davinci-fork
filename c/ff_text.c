@@ -276,6 +276,13 @@ Var *ff_delim(vfuncptr func, Var * arg)
     return (NULL);
   }
 
+  /* delim is optional in the alist, but both the TEXT and the string paths
+     pass it to strlen()/strtok(), which crash on NULL. */
+  if (delim == NULL) {
+    parse_error("%s(), no delimiter specified", func->name);
+    return (NULL);
+  }
+
   if (V_TYPE(ob) == ID_TEXT)
     return (ff_delim_textarray(ob, item, delim));
 
