@@ -70,7 +70,7 @@ dd_find(Scope *s, char *name)
 Var *
 dd_get_argv(Scope *s, int n)
 {
-	if (n < s->args->count) {
+	if (n >= 0 && n < s->args->count) {
 		return(s->args->value[n]);
 	}
 	return(NULL);
