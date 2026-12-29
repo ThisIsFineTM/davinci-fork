@@ -327,7 +327,8 @@ set_string(Var *to,Range *r, Var *from)
     string=V_STRING(to);
     memcpy(string,V_STRING(dest),lo);
     count+=lo;
-    memcpy((string+count),V_STRING(from),src_length);
+    /* from can be to itself (x[2:2]=x), whose buffer was just replaced. */
+    memcpy((string+count),V_STRING(src),src_length);
     count+=src_length;
     memcpy((string+count),(V_STRING(dest)+hi+1),dest_length-hi-1);
     count+=dest_length-hi-1;

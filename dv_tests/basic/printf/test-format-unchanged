@@ -1,0 +1,17 @@
+# sprintf() rewrote its format argument in place: %% truncated the variable, so
+# the format could not be reused for more arguments, and backslash escapes were
+# replaced in the variable itself.
+f="v%d%%"
+a=sprintf(f,1)
+if (a != "v1%") exit(1);
+if (f != "v%d%%") exit(1);
+
+a=sprintf("%d%% x|",5,6)
+if (a != "5% x|6% x|") exit(1);
+
+f="a\\tb"
+n=length(f)
+a=sprintf(f)
+if (length(f) != n) exit(1);
+
+exit(0);

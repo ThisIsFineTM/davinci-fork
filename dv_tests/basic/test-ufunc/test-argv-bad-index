@@ -1,0 +1,20 @@
+# $argv[-1], $argv["a"], $argv[unset] and a subscript on $1 segfaulted. Each now
+# reports an error and the script goes on.
+define first() { return($argv[1]) }
+define last() { return($argv[$argc]) }
+define bytewise() { i=byte(2); return($argv[i]) }
+define neg() { return($argv[-1]) }
+define str() { return($argv["a"]) }
+define unset() { return($argv[nosuch]) }
+define sub() { return($1[2]) }
+
+a=neg(1,2)
+a=str(1,2)
+a=unset(1,2)
+a=sub(1,2)
+
+if (first(7,8) != 7) exit(1);
+if (last(7,8) != 8) exit(1);
+if (bytewise(7,8) != 8) exit(1);
+
+exit(0);

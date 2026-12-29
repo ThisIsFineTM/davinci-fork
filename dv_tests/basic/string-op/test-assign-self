@@ -1,0 +1,17 @@
+# Assigning a string or text into its own index read the source after it was
+# freed or overwritten (set_string(), set_text()): x[2:2]=x gave "aa" and
+# t[1]=t blanked every row.
+x="abc"
+x[2:2]=x
+if (x != "aabcc") exit(1);
+
+x="abcdef"
+x[1:1]=x
+if (x != "abcdefbcdef") exit(1);
+
+t=cat("abc","def",axis=y)
+t[1]=t
+if (t[,1] != "abcbc") exit(1);
+if (t[,2] != "defef") exit(1);
+
+exit(0);

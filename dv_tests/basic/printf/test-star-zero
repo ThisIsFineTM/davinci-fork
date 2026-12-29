@@ -1,0 +1,12 @@
+# A * width or precision of 0 was not passed to the C formatter, which then
+# read an argument that was never there.
+a=sprintf("%*.*f|",8,0,2.5)
+if (a != "       2|") exit(1);
+
+a=sprintf("%-*d|",0,3)
+if (a != "3|") exit(1);
+
+a=sprintf("%.*f|",0,2.5)
+if (a != "2|") exit(1);
+
+exit(0);
