@@ -1013,6 +1013,13 @@ ff_replicate(vfuncptr func, Var * arg)
   }
 
   if (V_TYPE(v) == ID_TEXT || V_TYPE(v) == ID_STRING) {
+    /* A negative x makes len*x+1 wrap to a huge calloc(), which returns NULL
+       and is then written through. y <= 0 gives a zero-length row array
+       that replicate_text() still writes into. */
+    if (x < 0 || y <= 0) {
+      parse_error("Bad dimension value");
+      return(NULL);
+    }
     return(replicate_text(v,x,y));
   }
 
