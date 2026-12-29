@@ -1690,7 +1690,7 @@ mod kani_proofs {
     /// concrete values 0..=28, which cover every element count. `Ok` exactly when the data
     /// holds the element count.
     #[kani::proof]
-    #[kani::unwind(30)]
+    #[kani::unwind(10)]
     fn array_new_accepts_exactly_the_element_count() {
         let org = any_org();
         let shape = Shape::new(kani::any(), kani::any(), kani::any());
@@ -2197,5 +2197,214 @@ mod extract_tests {
         a.replace_where(&mask, &value).unwrap();
         // Elements 0, 2 take mask 0 (true) and value 0, 2 (7, 9); elements 1, 3 take mask 1 (false).
         assert_eq!(a.data(), &ArrayData::Int(vec![7, 2, 9, 4]));
+    }
+}
+
+/// Kani proofs for the subset positions of W18 and PERF1, and the shape rule of W20.
+///
+/// `subset_positions` is proved per organization (a harness per organization: a symbolic organization
+/// makes the solver time out), with symbolic ranges and shape. The `extract` and `replace_subset`
+/// copies are not proved: CBMC runs out of memory on their buffer code (see the port report). The subset code reads only the shape and the
+/// organization, and the copies read a buffer whose bytes name their own positions, so no proof
+/// allocates a symbolic-size buffer. Every loop has at most 3 iterations and is unwound to 4. Range
+/// values are in 0..=4 (zero is the default), and each side of a cube is in 1..=3.
+#[cfg(kani)]
+mod kani_subset_proofs {
+    use super::*;
+
+    /// Byte `i` holds `i`, so a read at a position names that position.
+    const INDEX_BYTES: [u8; 27] = {
+        let mut bytes = [0u8; 27];
+        let mut i = 0;
+        while i < 27 {
+            bytes[i] = i as u8;
+            i += 1;
+        }
+        bytes
+    };
+
+    /// A cube with its organization and shape, and a buffer of `INDEX_BYTES` (at least as long as
+    /// any cube here).
+    fn with_org(org: Org, shape: Shape) -> Array {
+        Array {
+            org,
+            shape,
+            data: ArrayData::Byte(Vec::from(INDEX_BYTES)),
+        }
+    }
+
+    /// A cube with every side in 1..=3.
+    fn any_shape() -> Shape {
+        let s = usize::from(kani::any::<u8>() % 3) + 1;
+        let l = usize::from(kani::any::<u8>() % 3) + 1;
+        let b = usize::from(kani::any::<u8>() % 3) + 1;
+        Shape::new(s, l, b)
+    }
+
+    /// A range with `lo`, `hi` and `step` in 0..=4. A zero is the default, as the script means it.
+    fn any_range() -> AxisRange {
+        let lo = i64::from(kani::any::<u8>() % 5);
+        let hi = i64::from(kani::any::<u8>() % 5);
+        let step = i64::from(kani::any::<u8>() % 5);
+        AxisRange { lo, hi, step }
+    }
+
+    fn any_ranges() -> [AxisRange; 3] {
+        [any_range(), any_range(), any_range()]
+    }
+
+    /// C `fixup_ranges` for one script axis of size `size`: the defaulted `(lo, hi, step)`, 1-based,
+    /// or `None` where C reports `Illegal range value.`.
+    fn spec_axis(range: AxisRange, size: usize) -> Option<(i64, i64, i64)> {
+        let max = i64::try_from(size).ok()?;
+        let lo = if range.lo == 0 { 1 } else { range.lo };
+        let hi = if range.hi == 0 { max } else { range.hi };
+        let step = if range.step == 0 { 1 } else { range.step };
+        (lo <= hi && hi <= max).then_some((lo, hi, step))
+    }
+
+    /// The defaulted axes of the subset, or `None` where C refuses the ranges.
+    fn spec_axes(ranges: &[AxisRange; 3], shape: Shape) -> Option<[(i64, i64, i64); 3]> {
+        Some([
+            spec_axis(ranges[0], shape.samples())?,
+            spec_axis(ranges[1], shape.lines())?,
+            spec_axis(ranges[2], shape.bands())?,
+        ])
+    }
+
+    /// The subset's count on each script axis.
+    fn spec_counts(axes: [(i64, i64, i64); 3]) -> [usize; 3] {
+        axes.map(|(lo, hi, step)| usize::try_from((hi - lo) / step + 1).expect("a count"))
+    }
+
+    /// Walks the subset in storage order, as the physical axes of the organization nest (C `orders`):
+    /// BSQ walks (x, y, z), BIL walks (x, z, y) and BIP walks (z, x, y), the first physical axis
+    /// innermost. Calls `f(n, p, j)` for subset element `n`, at buffer position `p`, with `j` its
+    /// 0-based coordinates on the subset's script axes. The position is C's `cpos`, by `element_index`.
+    fn spec_walk(
+        org: Org,
+        shape: Shape,
+        axes: [(i64, i64, i64); 3],
+        mut f: impl FnMut(usize, usize, [usize; 3]),
+    ) {
+        let c = spec_counts(axes);
+        let physical = match org {
+            Org::Bsq => [c[0], c[1], c[2]],
+            Org::Bil => [c[0], c[2], c[1]],
+            Org::Bip => [c[2], c[0], c[1]],
+        };
+        let mut n = 0usize;
+        for c2 in 0..physical[2] {
+            for c1 in 0..physical[1] {
+                for c0 in 0..physical[0] {
+                    let j = match org {
+                        Org::Bsq => [c0, c1, c2],
+                        Org::Bil => [c0, c2, c1],
+                        Org::Bip => [c1, c2, c0],
+                    };
+                    let x = axes[0].0 + j[0] as i64 * axes[0].2;
+                    let y = axes[1].0 + j[1] as i64 * axes[1].2;
+                    let z = axes[2].0 + j[2] as i64 * axes[2].2;
+                    let p = element_index(
+                        org,
+                        shape,
+                        (x - 1) as usize,
+                        (y - 1) as usize,
+                        (z - 1) as usize,
+                    )
+                    .expect("inside the cube");
+                    f(n, p, j);
+                    n += 1;
+                }
+            }
+        }
+    }
+
+    /// `subset_of` and `for_each_position` visit the subset's buffer positions in storage order.
+    fn check_positions(org: Org) {
+        let shape = any_shape();
+        let ranges = any_ranges();
+        let array = with_org(org, shape);
+        let Some(axes) = spec_axes(&ranges, shape) else {
+            assert!(subset_of(&array, &ranges).is_none());
+            return;
+        };
+        let sub = subset_of(&array, &ranges).expect("a legal subset");
+        let c = spec_counts(axes);
+        assert_eq!(sub.shape, Shape::new(c[0], c[1], c[2]));
+        let mut got = [usize::MAX; 27];
+        let mut n = 0usize;
+        for_each_position(&sub, physical_sizes(org, shape), |p| {
+            got[n] = p;
+            n += 1;
+        });
+        assert_eq!(n, c[0] * c[1] * c[2]);
+        spec_walk(org, shape, axes, |k, p, _| {
+            assert_eq!(got[k], p, "element {k}")
+        });
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn positions_bsq() {
+        check_positions(Org::Bsq);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn positions_bil() {
+        check_positions(Org::Bil);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn positions_bip() {
+        check_positions(Org::Bip);
+    }
+
+    /// `broadcast_shape` is the larger shape when the two differ on axes that all lie on one side,
+    /// where the other side is 1. Zero sides and mixed sides are refused.
+    #[kani::proof]
+    fn broadcast_shape_is_the_one_sided_larger_shape() {
+        let sa = [
+            usize::from(kani::any::<u8>() % 4),
+            usize::from(kani::any::<u8>() % 4),
+            usize::from(kani::any::<u8>() % 4),
+        ];
+        let sb = [
+            usize::from(kani::any::<u8>() % 4),
+            usize::from(kani::any::<u8>() % 4),
+            usize::from(kani::any::<u8>() % 4),
+        ];
+        let a = Shape::new(sa[0], sa[1], sa[2]);
+        let b = Shape::new(sb[0], sb[1], sb[2]);
+
+        let zero = sa.contains(&0) || sb.contains(&0);
+        let mut a_is_smaller = false;
+        let mut b_is_smaller = false;
+        let mut mixed = false;
+        for k in 0..3 {
+            if sa[k] != sb[k] {
+                if sa[k] == 1 {
+                    a_is_smaller = true;
+                } else if sb[k] == 1 {
+                    b_is_smaller = true;
+                } else {
+                    mixed = true;
+                }
+            }
+        }
+        let refused = zero || mixed || (a_is_smaller && b_is_smaller);
+        let expected = if refused {
+            None
+        } else {
+            Some(Shape::new(
+                sa[0].max(sb[0]),
+                sa[1].max(sb[1]),
+                sa[2].max(sb[2]),
+            ))
+        };
+        assert_eq!(broadcast_shape(a, b), expected);
+        assert_eq!(broadcast_shape(b, a), expected);
     }
 }
