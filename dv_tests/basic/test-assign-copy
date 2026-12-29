@@ -1,0 +1,13 @@
+# An assignment copies its array: a write to one name does not show through another name holding it.
+x=create(3,1,1,format=int,start=1,step=1);
+y=x;
+x[1]=9;
+z=w=x;
+w[2]=8;
+x[3]=0;
+pass1 = y[1]==1 && y[2]==2 && y[3]==3;
+pass2 = x[1]==9 && x[2]==2 && x[3]==0;
+pass3 = w[1]==9 && w[2]==8 && w[3]==3;
+pass4 = z[1]==9 && z[2]==2 && z[3]==3;
+if (pass1 && pass2 && pass3 && pass4) exit(0);
+exit(1);
