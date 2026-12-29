@@ -831,8 +831,9 @@ Var *set_text(Var * to, Range * r, Var * from)
   dest = V_DUP(to);
   src = V_DUP(from);
 
+  /* from can be to itself (t[1]=t), whose rows are replaced below. */
   if (V_TYPE(from) == ID_STRING) {
-    string = V_STRING(from);
+    string = V_STRING(src);
     string_length = strlen(string);
   } else {
     // I don't know what this error means
@@ -850,7 +851,7 @@ Var *set_text(Var * to, Range * r, Var * from)
 
   for (i = lo[1]; i <= hi[1]; i += step[1]) {
     if (V_TYPE(from) == ID_TEXT) {
-      string = V_TEXT(from).text[counter];
+      string = V_TEXT(src).text[counter];
       string_length = strlen(string);
       counter++;
     }
