@@ -33,6 +33,14 @@ C bugs found during the port, and deliberate differences from C behavior.
 | `$argv[-1]`, `$argv["a"]`, `$argv[unset]` and `$1[2]` segfaulted. Now an error is reported; the index is read as a number of any type. Test `basic/test-ufunc/test-argv-bad-index`. | branch `fix-c-misc` (`main`, https://github.com/ThisIsFineTM/davinci-fork/pull/100), `c/` in the `davinci-rs` cherry-pick. |
 | `cat()` of a text and a string along x allocated one byte too few per row (`free(): invalid size`). Test `basic/string-op/test-cat-mixed-text`. | branch `fix-c-misc` (`main`, https://github.com/ThisIsFineTM/davinci-fork/pull/100), `c/` in the `davinci-rs` cherry-pick. |
 
+## Found, not fixed in C
+
+- Self-assignment into an index of a string or text, `x[1] = x` or `t[1] = t`: `set_string` (`c/string.c`) and `set_text` (`c/ff_text.c`) read the source after freeing or overwriting it. `x="abc"`, `x[2:2]=x` leaves `aa`; Rust leaves `aabcc`.
+- `set_text` with a source that is not a string or text, or with fewer rows than the range, reads memory it does not own. Rust refuses (`not ported`).
+- `t=clone("", y=3)`, `t[1]=clone("", y=1)` segfaults; `t[1]=5` reads garbage.
+- A string read with a negative step (`s="abcdef"`, `s[1:3:-1]`) walks off the front of the string (`string_subset`, `c/string.c`) and aborts. Rust refuses.
+- `where_text` (`c/ff_text.c`) takes a source that is a text or a number as a string: `t[where(m)]=t` segfaults, `t[where(m)]=5` dies on a division by zero. Rust refuses both.
+
 Rust matches C on the tests of #80, #82, #83, #84, #85, #86 (port-parity8). #81 and #87 still refuse (exit 125): both read a struct element (`s.b`, `d.e`), and the parser refuses `.` (`not ported: .`, `davinci-lang/src/parser/postfix.rs`). Rust stops `define` recursion at 2800 calls (`MAX_CALL_DEPTH`). C stops by stack bytes: on the build measured for #80 it fails between 2600 and 2625 calls, so the depth band between them differs.
 
 The `fix-c-misc` tests all refuse on Rust (exit 125): `sprintf`, `$`, indexing into text, or assigning a number into text is not ported. Port follow-up: `x[2:2]=x` already leaves `aabcc`; a port of `t[r]=` follows the fixed `set_text`.
