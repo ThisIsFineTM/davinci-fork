@@ -327,7 +327,7 @@ impl Interp<'_> {
         let source = match &value {
             Value::Set(Var::Str(bytes)) => Source::Str(bytes),
             Value::Set(Var::Text(text)) => Source::Text(text.rows()),
-            Value::Set(Var::Array(array)) => Source::Array(i64::from(array.format().code())),
+            Value::Set(_) => Source::NotText,
             _ => Source::Other,
         };
         let written = match self.lookup_path(name, path) {

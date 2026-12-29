@@ -3,8 +3,7 @@
 //! `Range`: `lo` and `hi` count from 1, and 0 means absent. A text takes its columns from the first
 //! range and its rows from the second.
 //!
-//! Where C reads memory it does not own (a source that is not text, one with too few rows, a string
-//! read with a negative step) the operation is refused as not ported.
+//! Where C reads memory it does not own (a string read with a negative step) the operation is refused as not ported.
 
 use davinci_core::{AxisRange, TextArray, Var};
 
@@ -12,8 +11,9 @@ use davinci_core::{AxisRange, TextArray, Var};
 pub(super) enum Source<'a> {
     Str(&'a [u8]),
     Text(&'a [Vec<u8>]),
-    /// A numeric cube. C's `set_text` reads its format code as a row count (the union of `c/parser.h`).
-    Array(i64),
+    /// A value that is neither, which C refuses.
+    NotText,
+    /// Not a value: the source was not read.
     Other,
 }
 
@@ -25,6 +25,8 @@ pub(super) enum Refusal {
 }
 
 const ILLEGAL: Refusal = Refusal::Message("Illegal Range value\n");
+const NOT_TEXT: Refusal =
+    Refusal::Message("Hey, what are you trying to do to this little string?!");
 
 fn span(spans: &[AxisRange], axis: usize) -> (i64, i64, i64) {
     spans
@@ -135,9 +137,7 @@ pub(super) fn set_string(
         return Err(Refusal::Message("Invalid range"));
     }
     let Source::Str(from) = from else {
-        return Err(Refusal::Message(
-            "Hey, what are you trying to do to this little string?!",
-        ));
+        return Err(NOT_TEXT);
     };
     let (head, tail) = (clamp(lo, to.len()), clamp(hi + 1, to.len()));
     Ok([&to[..head], from, &to[tail..]].concat())
@@ -147,7 +147,7 @@ pub(super) fn set_string(
 /// step` binds before the subtraction).
 fn check_rows(source: usize, top: i64, bottom: i64, step: i64) -> Result<(), Refusal> {
     let expected = bottom.saturating_sub(top / step).saturating_add(1);
-    if source > 1 && i64::try_from(source) != Ok(expected) {
+    if source != 1 && i64::try_from(source) != Ok(expected) {
         return Err(Refusal::Message(
             "Can't subset text arrays of different Row sizes",
         ));
@@ -156,7 +156,7 @@ fn check_rows(source: usize, top: i64, bottom: i64, step: i64) -> Result<(), Ref
 }
 
 /// `to[columns, rows] = from`: in each chosen row the columns are replaced by the source, or by
-/// the source's next row. A row that ends before the first column is left alone.
+/// the source's next row (a one-row source serves every row). A row that ends before the first column is left alone.
 pub(super) fn set_text(
     to: &[Vec<u8>],
     spans: &[AxisRange],
@@ -167,15 +167,7 @@ pub(super) fn set_text(
     match from {
         Source::Str(_) => {}
         Source::Text(source) => check_rows(source.len(), top, bottom, step)?,
-        Source::Array(code) => {
-            check_rows(
-                usize::try_from(*code).map_err(|_| Refusal::Unported)?,
-                top,
-                bottom,
-                step,
-            )?;
-            return Err(Refusal::Unported);
-        }
+        Source::NotText => return Err(NOT_TEXT),
         Source::Other => return Err(Refusal::Unported),
     }
     if bottom >= rows {
@@ -191,8 +183,10 @@ pub(super) fn set_text(
     for (count, row) in chosen.enumerate() {
         let from = match from {
             Source::Str(from) => from,
+            // A one-row text is used for every row, as a string is.
+            Source::Text([only]) => only.as_slice(),
             Source::Text(source) => source.get(count).ok_or(Refusal::Unported)?.as_slice(),
-            Source::Array(_) | Source::Other => return Err(Refusal::Unported),
+            Source::NotText | Source::Other => return Err(Refusal::Unported),
         };
         let head = clamp(first, row.len());
         if first >= i64::try_from(row.len()).map_err(|_| Refusal::Unported)? && first != 0 {
