@@ -12,6 +12,8 @@ use davinci_core::{AxisRange, TextArray, Var};
 pub(super) enum Source<'a> {
     Str(&'a [u8]),
     Text(&'a [Vec<u8>]),
+    /// A numeric cube. C's `set_text` reads its format code as a row count (the union of `c/parser.h`).
+    Array(i64),
     Other,
 }
 
@@ -141,6 +143,18 @@ pub(super) fn set_string(
     Ok([&to[..head], from, &to[tail..]].concat())
 }
 
+/// C `set_text`'s check of a text source: it must have one row, or as many as the rows chosen (`lo /
+/// step` binds before the subtraction).
+fn check_rows(source: usize, top: i64, bottom: i64, step: i64) -> Result<(), Refusal> {
+    let expected = bottom.saturating_sub(top / step).saturating_add(1);
+    if source > 1 && i64::try_from(source) != Ok(expected) {
+        return Err(Refusal::Message(
+            "Can't subset text arrays of different Row sizes",
+        ));
+    }
+    Ok(())
+}
+
 /// `to[columns, rows] = from`: in each chosen row the columns are replaced by the source, or by
 /// the source's next row. A row that ends before the first column is left alone.
 pub(super) fn set_text(
@@ -152,14 +166,15 @@ pub(super) fn set_text(
     let [(first, last, _), (top, bottom, step)] = text_bounds(spans, rows)?;
     match from {
         Source::Str(_) => {}
-        Source::Text(source) => {
-            // C's check: `lo / step` binds before the subtraction.
-            let expected = bottom.saturating_sub(top / step).saturating_add(1);
-            if source.len() > 1 && i64::try_from(source.len()) != Ok(expected) {
-                return Err(Refusal::Message(
-                    "Can't subset text arrays of different Row sizes",
-                ));
-            }
+        Source::Text(source) => check_rows(source.len(), top, bottom, step)?,
+        Source::Array(code) => {
+            check_rows(
+                usize::try_from(*code).map_err(|_| Refusal::Unported)?,
+                top,
+                bottom,
+                step,
+            )?;
+            return Err(Refusal::Unported);
         }
         Source::Other => return Err(Refusal::Unported),
     }
@@ -177,7 +192,7 @@ pub(super) fn set_text(
         let from = match from {
             Source::Str(from) => from,
             Source::Text(source) => source.get(count).ok_or(Refusal::Unported)?.as_slice(),
-            Source::Other => return Err(Refusal::Unported),
+            Source::Array(_) | Source::Other => return Err(Refusal::Unported),
         };
         let head = clamp(first, row.len());
         if first >= i64::try_from(row.len()).map_err(|_| Refusal::Unported)? && first != 0 {

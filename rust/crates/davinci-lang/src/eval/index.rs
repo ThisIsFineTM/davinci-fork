@@ -206,11 +206,8 @@ impl Interp<'_> {
         let Some((name, path)) = target else {
             return Ok(Value::Failed);
         };
-        // Reading text, strings and structures by index is not ported, and `index` has said so.
-        if matches!(
-            self.lookup_path(name, &path),
-            Some(Var::Str(_) | Var::Text(_) | Var::Struct(_))
-        ) {
+        // Reading structures by index is not ported, and `index` has said so.
+        if matches!(self.lookup_path(name, &path), Some(Var::Struct(_))) {
             return Ok(Value::Failed);
         }
         let result = self.math(op, current, value);
@@ -330,6 +327,7 @@ impl Interp<'_> {
         let source = match &value {
             Value::Set(Var::Str(bytes)) => Source::Str(bytes),
             Value::Set(Var::Text(text)) => Source::Text(text.rows()),
+            Value::Set(Var::Array(array)) => Source::Array(i64::from(array.format().code())),
             _ => Source::Other,
         };
         let written = match self.lookup_path(name, path) {
