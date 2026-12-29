@@ -1173,6 +1173,7 @@ Var *ff_create_text(vfuncptr func, Var * arg)
   if (count < 0) {
     parse_error("Invalid argument to %s.  %s must be greater than 0.",
                 func->name, alist[0].name);
+    return(NULL);
   }
 
   // if (count == 0) count = 1;
