@@ -7,8 +7,6 @@
 //! their count under `$0`. No variable can have such a name. So `$1` reads, and `g(k=$1)` binds, the
 //! caller's own value, as any other name does (see `eval/place.rs`).
 //!
-//! C crashes on a negative number and on a subscript of `$argv` that is not a number. Here each is an
-//! error.
 
 use davinci_core::{ArrayData, Format, Structure, Var};
 
@@ -96,9 +94,9 @@ impl Interp<'_> {
             }
         }
         Ok(match self.resolve(value) {
-            Value::Set(Var::Array(array)) => self.numbered_argument(first_word(array.data())),
-            Value::Set(_) => self.fail("error: The subscript of $argv is not a number"),
-            Value::Name(name) => self.fail(format!("error: Variable not found: {name}")),
+            Value::Set(Var::Array(array)) => self.numbered_argument(first_int(array.data())),
+            // C `pp_argv` gives one message for a value that is not a number and for no value.
+            Value::Set(_) | Value::Name(_) => self.fail("$argv needs a number as its index"),
             Value::Failed => Value::Failed,
         })
     }
@@ -147,22 +145,16 @@ impl Interp<'_> {
     }
 }
 
-/// The number a subscript of `$argv` gives. C reads the first four bytes of the data, whatever its
-/// format is, so a real number does not give its integer part. Bytes past the end are zero here.
-fn first_word(data: &ArrayData) -> i32 {
-    let mut word = [0; 4];
+/// C `extract_int` of the first element: a real number gives its integer part.
+fn first_int(data: &ArrayData) -> i32 {
     match data {
-        ArrayData::Byte(d) => word.iter_mut().zip(d).for_each(|(to, from)| *to = *from),
-        ArrayData::Short(d) => word
-            .iter_mut()
-            .zip(d.iter().flat_map(|value| value.to_ne_bytes()))
-            .for_each(|(to, from)| *to = from),
-        ArrayData::Int(d) => return d.first().copied().unwrap_or(0),
-        ArrayData::Float(d) => return d.first().map_or(0, |value| value.to_bits() as i32),
-        ArrayData::Long(d) => return d.first().map_or(0, |value| *value as i32),
-        ArrayData::Double(d) => return d.first().map_or(0, |value| value.to_bits() as i32),
+        ArrayData::Byte(d) => d.first().map_or(0, |&v| i32::from(v)),
+        ArrayData::Short(d) => d.first().map_or(0, |&v| i32::from(v)),
+        ArrayData::Int(d) => d.first().copied().unwrap_or(0),
+        ArrayData::Long(d) => d.first().map_or(0, |&v| v as i32),
+        ArrayData::Float(d) => d.first().map_or(0, |&v| v as i32),
+        ArrayData::Double(d) => d.first().map_or(0, |&v| v as i32),
     }
-    i32::from_ne_bytes(word)
 }
 
 #[cfg(test)]
@@ -180,22 +172,19 @@ mod tests {
     }
 
     #[test]
-    fn a_subscript_of_argv_reads_the_first_four_bytes() {
-        assert_eq!(first_word(&ArrayData::Byte(vec![1])), 1);
-        assert_eq!(first_word(&ArrayData::Byte(vec![1, 1])), 257);
-        assert_eq!(first_word(&ArrayData::Short(vec![2])), 2);
-        assert_eq!(first_word(&ArrayData::Float(vec![1.5])), 1_069_547_520);
-        assert_eq!(first_word(&ArrayData::Double(vec![1.5])), 0);
-        assert_eq!(first_word(&ArrayData::Long(vec![1 << 32 | 3])), 3);
-        assert_eq!(first_word(&ArrayData::Int(vec![])), 0);
+    fn a_subscript_is_the_integer_part_of_the_first_element() {
+        assert_eq!(first_int(&ArrayData::Byte(vec![1, 1])), 1);
+        assert_eq!(first_int(&ArrayData::Float(vec![1.5])), 1);
+        assert_eq!(first_int(&ArrayData::Double(vec![1.5])), 1);
+        assert_eq!(first_int(&ArrayData::Int(vec![])), 0);
     }
 
     #[test]
     fn subscripts_that_crash_c_are_errors() {
         for (subscript, message) in [
             ("-1", "Argument does not exist: $-1\n\n"),
-            ("nosuch", "error: Variable not found: nosuch\n"),
-            ("\"a\"", "error: The subscript of $argv is not a number\n"),
+            ("nosuch", "$argv needs a number as its index\n"),
+            ("\"a\"", "$argv needs a number as its index\n"),
         ] {
             let (out, err) = script(&format!("$argv[{subscript}]\n7\n"));
             assert_eq!((out.as_str(), err.as_str()), ("7\t\n", message));
