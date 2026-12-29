@@ -413,6 +413,9 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [x] Unit / Live / Perf: the common boxes. Live: `test-concat` no differences (davinci-diff). Perf: not measured
   (a parser and eval branch; no hot path).
 - PR: branch `port-w8-concat` (opening, see the PR).
+- [x] Left over, done (branch `port-next1`, PR pending): `//` and `cat()` on numeric cubes of any shape, and `//` on texts
+  (C `do_cat`). Pin `basic/array/test-cat-numbers` (RED rc 125, GREEN no differences). Now passing: the four
+  `sort/test-sort-{asc,dsc,by-asc,by-dsc}` and `basic/misc-func/test-length`. `basic/array/test-dim` still needs `translate`.
 
 #### W9 — compound assignment `+= -= *= /= ++ --`
 
@@ -552,6 +555,10 @@ PR: [#17](https://github.com/ThisIsFineTM/davinci-fork/pull/17) (`davinci-rs`).
 - [x] Also (W8 leftover, `eval/concat.rs`): two one-element numbers of one format join to a 2x1x1 array, as C `do_cat` does. Needed to make arrays in a script at all; larger operands stay refused. This touches a file outside the W20 list: owner to confirm.
 - [ ] Acceptance: `basic/array/math-op/test-add`, `test-sub`, `test-mul`, `test-div`, `test-mod`, `test-pow` (after W10 and B7). Still refused at `function create` (B7); `test-sum` uses B6. Printing arrays (W21) is still refused, so the pin uses `for (k=0;k<1;k++)` to keep statement values from echoing.
 - [ ] Unit / Live / Perf: the common boxes. Perf: the 64-bit `test64-*` scripts are in R10's gate; time them separately.
+- [x] Texts and strings in `ops.rs` (branch `port-next1`, PR pending): comparisons with a text (C `pp_math_strings`) and
+  `+` of a string or text with a number, string or text (C `pp_add_strings`). Pins `basic/text/test-text-compare` and
+  `basic/string-op/test-add-values`. Now passing: `basic/array/text/test-{eq,ne,lt,gt,le,ge}` and
+  `basic/string-op/test-add`, `test-add-long-assign`, `test-add-long-binary`.
 
 #### W21 — printing arrays
 

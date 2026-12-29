@@ -1,0 +1,63 @@
+# Adding a number, a string or a text to a string or a text (C pp_add_strings, c/string.c).
+t=cat("ab","cd",y)
+u=cat("e","",y)
+t+u
+u+t
+t+"x"
+"x"+t
+t+1
+1+t
+t+1.5
+1.5+t
+"a"+1
+1+"a"
+"a"+1.5
+1.5+"a"
+"a"+byte(200)
+"a"+short(-300)
+"a"+long(12345678901234)
+long(12345678901234)+"a"
+"a"+double(1.23456789012345)
+"a"+float(0.1)
+"a"+0.1
+0.1+"a"
+"a"+1e30
+"a"+1e-10
+"a"+1e6
+"a"+1e7
+"a"+12345678.0
+"a"+100000.0
+"a"+(1.0/3)
+"a"+(-1.0/3)
+"a"+create(3,1,1,start=7)
+create(3,1,1,start=7)+"a"
+"a"+create(3,1,1,start=7,format=float)
+t+create(3,1,1,start=7)
+"a"+{a=1}
+{a=1}+"a"
+t+{a=1}
+{a=1}+t
+t+cat("a","b","c",y)
+"a"+nosuch
+nosuch+"a"
+"a"+atof("inf")
+"a"+atof("nan")
+"a"+atof("-inf")
+"a"+atof("-nan")
+"a"+0.0
+s="n"; s+=1; s
+s="n"; s+=2.5; s
+s="n"; s+=t; s
+k=3; k+="x"; k
+t+=1; t
+s={a="q"}; s.a+=4; s.a
+"a"+1+2
+1+2+"a"
+"a"+(1==1)
+s="n"; s++; s
+s="n"; s--; s
+if ("a"+1.5 != "a1.5") exit(1)
+if (1.5+"a" != "1.5a") exit(1)
+if ("a"+1e30 != "a1e+30") exit(1)
+if (sum(("x"+cat("a","b",y)+3) == cat("xa3","xb3",y)) != 2) exit(1)
+exit(0)

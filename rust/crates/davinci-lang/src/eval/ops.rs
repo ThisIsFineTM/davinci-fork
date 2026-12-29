@@ -1,15 +1,19 @@
 //! Binary and unary operators: integer, float and double scalars and arrays, and strings.
 //!
-//! To port from: `c/pp_math.c` (`pp_math`, `pp_math_strings`, `DO_MATH_LOOP`, `DO_RELOP_LOOP`,
-//! `math_operable`), `c/p.c` (`ID_UMINUS`).
+//! To port from: `c/pp_math.c` (`pp_math`, `DO_MATH_LOOP`, `DO_RELOP_LOOP`, `math_operable`), `c/pp.c`
+//! (`pp_math_strings`, `compare_strings`), `c/string.c` (`pp_add_strings`), `c/p.c` (`ID_UMINUS`).
+
+use std::borrow::Cow;
 
 use davinci_core::{
-    Array, ArrayData, Format, Shape, Var, broadcast_shape, element_coordinates, element_index,
+    Array, ArrayData, Format, Org, Shape, TextArray, Var, broadcast_shape, element_coordinates,
+    element_index,
 };
 
 use super::real::round_to;
 use super::{Eval, Interp, Value, int_scalar, int_var, numeric_scalar};
 use crate::ast::{BinOp, Expr};
+use crate::print::shortest_g7;
 
 impl Interp<'_> {
     /// Unary minus, C `ID_UMINUS`: `pp_math(NULL, ID_SUB, p1)`. The left operand is the byte zero,
@@ -66,7 +70,8 @@ impl Interp<'_> {
     }
 
     fn apply(&mut self, op: BinOp, a: &Var, b: &Var) -> Value {
-        if matches!(a, Var::Str(_)) || matches!(b, Var::Str(_)) {
+        let textual = |v: &Var| matches!(v, Var::Str(_) | Var::Text(_));
+        if textual(a) || textual(b) {
             return self.apply_strings(op, a, b);
         }
         let (Var::Array(x), Var::Array(y)) = (a, b) else {
@@ -210,39 +215,114 @@ impl Interp<'_> {
         Value::Set(int_var(Format::Byte, i64::from(holds)))
     }
 
-    /// `pp_math_strings`: concatenation and comparison of two strings. Any other operator on two
-    /// strings gives the int 0, as C's `compare_strings` does. Mixed string and non-string operands
-    /// print `unable to compare strings and non-strings` for every operator but `+`.
+    /// `pp_math_strings`: `+` and the comparisons where an operand is a string or a text. Two strings
+    /// compare to an int, 0 or 1. A text compares row by row to a 1xNx1 int array, with another text
+    /// of as many rows or with a string. With the string on the left C still compares the row with
+    /// the string, in that order, and negates the result, so true is -1.
     fn apply_strings(&mut self, op: BinOp, a: &Var, b: &Var) -> Value {
         if matches!(op, BinOp::And | BinOp::Or) {
             return self.fail("Cannot perform boolean logic on type STRING or TEXT");
         }
-        match (a, b) {
-            (Var::Str(x), Var::Str(y)) => {
-                let order = x.cmp(y);
-                let compare = |t: bool| Value::Set(int_var(Format::Int, i64::from(t)));
-                match op {
-                    BinOp::Add => Value::Set(Var::Str([x.as_slice(), y.as_slice()].concat())),
-                    BinOp::Eq => compare(order.is_eq()),
-                    BinOp::Ne => compare(order.is_ne()),
-                    BinOp::Lt => compare(order.is_lt()),
-                    BinOp::Gt => compare(order.is_gt()),
-                    BinOp::Le => compare(order.is_le()),
-                    BinOp::Ge => compare(order.is_ge()),
-                    // C `compare_strings` returns 0 for any other operator. The boolean operators
-                    // were refused above.
-                    BinOp::Sub
-                    | BinOp::Mul
-                    | BinOp::Div
-                    | BinOp::Mod
-                    | BinOp::Pow
-                    | BinOp::And
-                    | BinOp::Or => Value::Set(int_var(Format::Int, 0)),
-                }
-            }
-            _ if op == BinOp::Add => self.not_ported("concatenating a string and a number"),
-            _ => self.fail("unable to compare strings and non-strings"),
+        if op == BinOp::Add {
+            return self.add_strings(a, b);
         }
+        let holds = |x: &[u8], y: &[u8]| i32::from(string_truth(op, x, y));
+        let rows: Vec<i32> = match (a, b) {
+            (Var::Str(x), Var::Str(y)) => {
+                return Value::Set(int_var(Format::Int, i64::from(holds(x, y))));
+            }
+            (Var::Text(x), Var::Text(y)) => {
+                if x.len() != y.len() {
+                    return self.fail("Text arrays must be the same size");
+                }
+                let pairs = x.rows().iter().zip(y.rows());
+                pairs.map(|(x, y)| holds(x, y)).collect()
+            }
+            (Var::Text(x), Var::Str(y)) => x.rows().iter().map(|x| holds(x, y)).collect(),
+            (Var::Str(x), Var::Text(y)) => y.rows().iter().map(|y| -holds(y, x)).collect(),
+            _ => return self.fail("unable to compare strings and non-strings"),
+        };
+        let shape = Shape::new(1, rows.len(), 1);
+        match Array::new(Org::Bsq, shape, ArrayData::Int(rows)) {
+            Ok(array) => Value::Set(Var::Array(array)),
+            Err(_) => self.not_ported("texts of this size"),
+        }
+    }
+
+    /// `pp_add_strings`: the operands joined in order. A number joins as its first element is printed
+    /// (`addend`). A text takes the other operand on every row, or row by row from a text of as many
+    /// rows.
+    fn add_strings(&mut self, a: &Var, b: &Var) -> Value {
+        if let (Var::Text(x), Var::Text(y)) = (a, b) {
+            if x.len() != y.len() {
+                return self.fail("Unable to add TEXTs with different number of rows.\n");
+            }
+            let pairs = x.rows().iter().zip(y.rows());
+            let rows = pairs.map(|(x, y)| [x.as_slice(), y].concat()).collect();
+            return Value::Set(Var::Text(TextArray::new(rows)));
+        }
+        if matches!(a, Var::Struct(_)) || matches!(b, Var::Struct(_)) {
+            return self.fail("unable to add strings and structs");
+        }
+        match (a, b) {
+            (Var::Text(text), other) | (other, Var::Text(text)) => {
+                let Some(other) = addend(other) else {
+                    return self.not_ported("adding an empty array to a text");
+                };
+                let text_first = matches!(a, Var::Text(_));
+                let join = |row: &Vec<u8>| {
+                    if text_first {
+                        [row.as_slice(), &other].concat()
+                    } else {
+                        [&other, row.as_slice()].concat()
+                    }
+                };
+                let rows = text.rows().iter().map(join).collect();
+                Value::Set(Var::Text(TextArray::new(rows)))
+            }
+            _ => match (addend(a), addend(b)) {
+                (Some(x), Some(y)) => Value::Set(Var::Str([x, y].concat())),
+                _ => self.not_ported("adding an empty array to a string"),
+            },
+        }
+    }
+}
+
+/// What `do_add_strings` appends for a string or a number: the string, or the first element as `%d`,
+/// `%ld` or, for a float or a double, `%.7g` (C's `SCALE` default). `None` for an array of no
+/// elements, and for a text or a structure, which are never passed here.
+fn addend(v: &Var) -> Option<Cow<'_, [u8]>> {
+    let array = match v {
+        Var::Str(bytes) => return Some(Cow::Borrowed(bytes)),
+        Var::Array(array) => array,
+        Var::Text(_) | Var::Struct(_) => return None,
+    };
+    let text = if is_integer(array.format()) {
+        array.data().int_at(0)?.to_string()
+    } else {
+        shortest_g7(array.data().value_at(0)?)
+    };
+    Some(Cow::Owned(text.into_bytes()))
+}
+
+/// C `compare_strings`: `strcmp`, then the relation. Any operator that is not a comparison gives 0.
+fn string_truth(op: BinOp, x: &[u8], y: &[u8]) -> bool {
+    let order = x.cmp(y);
+    match op {
+        BinOp::Eq => order.is_eq(),
+        BinOp::Ne => order.is_ne(),
+        BinOp::Lt => order.is_lt(),
+        BinOp::Gt => order.is_gt(),
+        BinOp::Le => order.is_le(),
+        BinOp::Ge => order.is_ge(),
+        BinOp::Add
+        | BinOp::Sub
+        | BinOp::Mul
+        | BinOp::Div
+        | BinOp::Mod
+        | BinOp::Pow
+        | BinOp::And
+        | BinOp::Or => false,
     }
 }
 

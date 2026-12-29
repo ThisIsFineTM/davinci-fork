@@ -5,7 +5,7 @@
 //! `cat_string_text`, `cat_mixed_text`) and `c/ff_text.c` (`ff_delim`, `ff_delim_textarray`) for the
 //! joins and the fields of strings and texts.
 
-use davinci_core::{Array, ArrayData, TextArray, Var};
+use davinci_core::{Array, ArrayData, Org, Shape, TextArray, Var};
 use davinci_io::ascii;
 pub use davinci_io::ascii::ExpandError;
 
@@ -246,37 +246,85 @@ pub fn cat_axis(name: &[u8]) -> Option<usize> {
     }
 }
 
-/// Why `cat` of two objects fails. `Message` is C's `parse_error` text, printed with a newline.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CatError {
-    Message(&'static str),
-    /// Two numeric cubes (C `do_cat` on `ID_VAL`). Not ported.
-    NotPorted,
-}
-
 /// C `do_cat` for two objects along `axis` (0 x, 1 y, 2 z): the checks C makes, then the join of two
-/// strings or texts. Numeric cubes are not ported.
-pub fn cat_pair(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, CatError> {
+/// numeric cubes, or of two strings or texts. The error is C's `parse_error` text.
+pub fn cat_pair(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, &'static str> {
     let improper = |v: &Var| !matches!(v, Var::Array(_) | Var::Str(_) | Var::Text(_));
     if improper(ob1) || improper(ob2) {
-        return Err(CatError::Message("cat(), improper object specified"));
+        return Err("cat(), improper object specified");
     }
     let numeric = |v: &Var| matches!(v, Var::Array(_));
     if numeric(ob1) != numeric(ob2) {
-        return Err(CatError::Message(
-            "cat(), Can't mix numbers with non-numbers!",
-        ));
+        return Err("cat(), Can't mix numbers with non-numbers!");
     }
-    if numeric(ob1) {
-        return Err(CatError::NotPorted);
+    match (ob1, ob2) {
+        (Var::Array(a), Var::Array(b)) => cat_arrays(a, b, axis).map(Var::Array),
+        _ => cat_string_text(ob1, ob2, axis),
     }
-    cat_string_text(ob1, ob2, axis)
+}
+
+/// C `do_cat` on two numeric cubes: one format, one organization, and equal sizes on the other two
+/// axes, checked in that order. The elements go in storage order, so along the stored axis that
+/// `axis` is, a run of `a` alternates with a run of `b`.
+fn cat_arrays(a: &Array, b: &Array, axis: usize) -> Result<Array, &'static str> {
+    if a.format() != b.format() {
+        return Err("cat(), Data formats must match.");
+    }
+    if a.org() != b.org() {
+        return Err("cat(), Data organization must match.");
+    }
+    let sizes = |array: &Array| {
+        let shape = array.shape();
+        [shape.samples(), shape.lines(), shape.bands()]
+    };
+    let (mut size, other) = (sizes(a), sizes(b));
+    if (0..3).any(|i| i != axis && size[i] != other[i]) {
+        return Err("Axis must match");
+    }
+    // The axes from the fastest to the slowest in storage (C `orders`).
+    let stored = match a.org() {
+        Org::Bsq => [0, 1, 2],
+        Org::Bil => [0, 2, 1],
+        Org::Bip => [2, 0, 1],
+    };
+    let at = stored.iter().position(|&i| i == axis).unwrap_or(0);
+    let faster: usize = stored[..at].iter().map(|&i| size[i]).product();
+    let slower: usize = stored[at + 1..].iter().map(|&i| size[i]).product();
+    let runs = [faster * size[axis], faster * other[axis]];
+    let data = match (a.data(), b.data()) {
+        (ArrayData::Byte(x), ArrayData::Byte(y)) => ArrayData::Byte(alternate(x, y, runs, slower)),
+        (ArrayData::Short(x), ArrayData::Short(y)) => {
+            ArrayData::Short(alternate(x, y, runs, slower))
+        }
+        (ArrayData::Int(x), ArrayData::Int(y)) => ArrayData::Int(alternate(x, y, runs, slower)),
+        (ArrayData::Long(x), ArrayData::Long(y)) => ArrayData::Long(alternate(x, y, runs, slower)),
+        (ArrayData::Float(x), ArrayData::Float(y)) => {
+            ArrayData::Float(alternate(x, y, runs, slower))
+        }
+        (ArrayData::Double(x), ArrayData::Double(y)) => {
+            ArrayData::Double(alternate(x, y, runs, slower))
+        }
+        // The formats are equal, checked above.
+        _ => return Err("cat(), Data formats must match."),
+    };
+    size[axis] += other[axis];
+    Array::new(a.org(), Shape::new(size[0], size[1], size[2]), data).map_err(|_| "Axis must match")
+}
+
+/// `count` times: the next `runs[0]` elements of `a`, then the next `runs[1]` of `b`.
+fn alternate<T: Copy>(a: &[T], b: &[T], runs: [usize; 2], count: usize) -> Vec<T> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    for i in 0..count {
+        out.extend_from_slice(&a[i * runs[0]..(i + 1) * runs[0]]);
+        out.extend_from_slice(&b[i * runs[1]..(i + 1) * runs[1]]);
+    }
+    out
 }
 
 /// C `cat_string_text`: strings and texts joined along `axis`. Rows and strings are C strings.
-fn cat_string_text(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, CatError> {
+fn cat_string_text(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, &'static str> {
     if axis == 2 {
-        return Err(CatError::Message("Invalid axis specified"));
+        return Err("Invalid axis specified");
     }
     match (ob1, ob2) {
         (Var::Str(a), Var::Str(b)) if axis == 1 => Ok(Var::Text(TextArray::new(vec![
@@ -295,7 +343,7 @@ fn cat_string_text(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, CatError> {
         }
         (Var::Text(a), Var::Text(b)) => {
             if a.len() != b.len() {
-                return Err(CatError::Message("Objects must have equal number of rows"));
+                return Err("Objects must have equal number of rows");
             }
             let rows = a
                 .rows()
@@ -308,7 +356,7 @@ fn cat_string_text(ob1: &Var, ob2: &Var, axis: usize) -> Result<Var, CatError> {
         (Var::Text(text), Var::Str(string)) => Ok(Var::Text(mixed(text, string, true, axis))),
         (Var::Str(string), Var::Text(text)) => Ok(Var::Text(mixed(text, string, false, axis))),
         // `cat_pair` passes only strings and texts here.
-        _ => Err(CatError::Message("cat(), improper object specified")),
+        _ => Err("cat(), improper object specified"),
     }
 }
 
@@ -481,13 +529,10 @@ mod join_and_split_tests {
         let b = Var::Text(text(&["b", "c"]));
         assert_eq!(
             cat_pair(&a, &b, 0),
-            Err(CatError::Message("Objects must have equal number of rows"))
+            Err("Objects must have equal number of rows")
         );
         assert_eq!(cat_pair(&a, &b, 1), Ok(Var::Text(text(&["a", "b", "c"]))));
-        assert_eq!(
-            cat_pair(&a, &b, 2),
-            Err(CatError::Message("Invalid axis specified"))
-        );
+        assert_eq!(cat_pair(&a, &b, 2), Err("Invalid axis specified"));
     }
 
     #[test]
@@ -503,11 +548,43 @@ mod join_and_split_tests {
         );
         assert_eq!(
             cat_pair(&s, &n, 0),
-            Err(CatError::Message(
-                "cat(), Can't mix numbers with non-numbers!"
-            ))
+            Err("cat(), Can't mix numbers with non-numbers!")
         );
-        assert_eq!(cat_pair(&n, &n, 0), Err(CatError::NotPorted));
+    }
+
+    /// Expected order observed on the C binary (`basic/array/test-cat-numbers`).
+    #[test]
+    fn cubes_join_along_the_stored_axis() {
+        let cube = |org, first: i32| {
+            let data = (first..first + 4).collect();
+            let shape = Shape::new(2, 1, 2);
+            Var::Array(Array::new(org, shape, ArrayData::Int(data)).unwrap())
+        };
+        let joined = |org, axis| match cat_pair(&cube(org, 0), &cube(org, 10), axis) {
+            Ok(Var::Array(array)) => (array.shape(), array.data().clone()),
+            other => panic!("not an array: {other:?}"),
+        };
+        assert_eq!(
+            joined(Org::Bsq, 0),
+            (
+                Shape::new(4, 1, 2),
+                ArrayData::Int(vec![0, 1, 10, 11, 2, 3, 12, 13])
+            )
+        );
+        assert_eq!(
+            joined(Org::Bip, 2),
+            (
+                Shape::new(2, 1, 4),
+                ArrayData::Int(vec![0, 1, 10, 11, 2, 3, 12, 13])
+            )
+        );
+        assert_eq!(
+            joined(Org::Bil, 1),
+            (
+                Shape::new(2, 2, 2),
+                ArrayData::Int(vec![0, 1, 2, 3, 10, 11, 12, 13])
+            )
+        );
     }
 
     #[test]
