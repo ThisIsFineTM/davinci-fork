@@ -25,7 +25,7 @@ C bugs found during the port, and deliberate differences from C behavior.
 | `delim("a,b",count=1)` with no `delim=` segfaulted. Now `delim(), no delimiter specified`. Test `basic/string-op/test-delim-no-delimiter`. | [#86](https://github.com/ThisIsFineTM/davinci-fork/pull/86) (`main`), `c/` in the `davinci-rs` cherry-pick. |
 | A struct literal such as `{b=create(0,0,0), c=1}` segfaulted on the failed element. Test `basic/misc-func/test-struct-null-element`. | [#87](https://github.com/ThisIsFineTM/davinci-fork/pull/87) (`main`), `c/` in the `davinci-rs` cherry-pick. |
 
-Rust does not yet match C on the tests of #80 to #87: it refuses them (exit 125), and stops `define` recursion at 1000 deep where C now goes to about 2800.
+Rust matches C on the tests of #80, #82, #83, #84, #85, #86 (port-parity8). #81 and #87 still refuse (exit 125): both read a struct element (`s.b`, `d.e`), and the parser refuses `.` (`not ported: .`, `davinci-lang/src/parser/postfix.rs`). Rust stops `define` recursion at 2800 calls (`MAX_CALL_DEPTH`). C stops by stack bytes: on the build measured for #80 it fails between 2600 and 2625 calls, so the depth band between them differs.
 
 ## Float files written before the fix
 
@@ -349,5 +349,5 @@ These may be intended. Each is listed for the owner to rule on; none is a bug en
 ## B3 (port-b3): C bug found, since fixed in [#86](https://github.com/ThisIsFineTM/davinci-fork/pull/86)
 
 - `delim("a,b",count=1)` (no `delim=`) segfaults in C (`c/ff_text.c` `ff_delim`: `strtok` on a NULL delimiter, rc 139).
-  Rust refuses it (`not ported: delim without a delimiter (C crashes)`). The C fix reports `delim(), no delimiter specified`.
+  Rust printed `not ported: delim without a delimiter (C crashes)` until port-parity8, and now prints the C message `delim(), no delimiter specified`.
   Reproducer: `A=delim("a,b",count=1);` run with `davinci -q -f FILE`.

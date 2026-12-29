@@ -9,7 +9,7 @@
 //!
 //! Arguments are matched by `parse_args` (`c/newfunc.c`), which also takes `name=value` keywords.
 
-use davinci_core::{Format, Org, Var};
+use davinci_core::{Array, ArrayData, Format, Org, Shape, Var};
 use davinci_funcs::generate::{self, CreateSpec, Refusal};
 use davinci_funcs::math::{self, Cast, Number};
 use davinci_funcs::stats::{self, Reduction, SortError};
@@ -24,11 +24,12 @@ use crate::ast::{CallArg, Expr};
 use crate::scope::Scope;
 use crate::ufunc::{Define, is_builtin};
 
-/// Deepest nesting of user function calls. C segfaults at about 3000 nested calls (a C bug, reported
-/// and not fixed here). Past this depth the call is refused, so the Rust run stops with a message.
+/// Deepest nesting of user function calls. C stops a call when the stack it has used passes the
+/// soft stack limit (`dispatch_ufunc`, `stack_nearly_exhausted`). On the build measured for #80 that
+/// is between 2600 and 2625 calls (8 MB stack). Rust counts calls, so this is a fixed cap near C's.
 /// Each level takes more than 4 KB of stack in a debug build, so the thread that runs the script
 /// needs a large stack: the `davinci` binary gives it 256 MB.
-pub const MAX_CALL_DEPTH: usize = 1000;
+pub const MAX_CALL_DEPTH: usize = 2800;
 
 /// The state of the calling function, kept while a user function runs (C `scope_push`, `scope_pop`).
 struct Frame {
@@ -149,11 +150,8 @@ impl Interp<'_> {
             )));
         }
         if self.call_depth >= MAX_CALL_DEPTH {
-            self.refused = true;
-            return Ok(self.fail(format!(
-                "error: user functions nested more than {MAX_CALL_DEPTH} deep: {}()",
-                define.name
-            )));
+            // C: `parse_error("%s(): recursion too deep", f->name)`. The call gives NULL and the run goes on.
+            return Ok(self.fail(format!("{}(): recursion too deep", define.name)));
         }
         let outer = Frame {
             scope: mem::replace(&mut self.scope, scope),
@@ -237,6 +235,7 @@ impl Interp<'_> {
             "sum" => self.reduce_call(name, Reduction::Sum, args),
             "avg" => self.reduce_call(name, Reduction::Avg, args),
             "sort" => self.sort_call(args),
+            "dim" => self.dim_call(args),
             "cat" => self.cat_call(args),
             "delim" => self.delim_call(args),
             "read_lines" => self.read_lines_call(args),
@@ -365,8 +364,8 @@ impl Interp<'_> {
         }
         let delim = match delim {
             Arg::Str(bytes) => bytes,
-            // C passes a NULL delimiter to strlen or strtok, and crashes. Not ported.
-            _ => return Ok(self.not_ported("delim without a delimiter (C crashes)")),
+            // C `ff_delim`: `parse_error("%s(), no delimiter specified")`, before the delimiter is used.
+            _ => return Ok(self.fail("delim(), no delimiter specified")),
         };
         let token = match object {
             Var::Text(text) => {
@@ -683,6 +682,30 @@ impl Interp<'_> {
         )
     }
 
+    /// C `ff_dim` (`c/ff.c`): the samples, lines and bands of a numeric cube, as a 3x1x1 int.
+    fn dim_call(&mut self, args: &[CallArg]) -> Eval {
+        let Some(parsed) = self.parse_args("dim", args, &[Param::Val("object")])? else {
+            return Ok(Value::Failed);
+        };
+        match parsed.as_slice() {
+            [Arg::Var(Var::Array(array))] => {
+                let shape = array.shape();
+                let dims = vec![
+                    shape.samples() as i32,
+                    shape.lines() as i32,
+                    shape.bands() as i32,
+                ];
+                let out = Array::new(Org::Bsq, Shape::new(3, 1, 1), ArrayData::Int(dims));
+                match out {
+                    Ok(out) => Ok(Value::Set(Var::Array(out))),
+                    Err(_) => Ok(self.not_ported("dim of this shape")),
+                }
+            }
+            [Arg::Var(_)] => Ok(self.not_ported("dim of a structure")),
+            _ => Ok(self.fail("Not enough arguments to function: dim()")),
+        }
+    }
+
     /// C `ff_length`: `v_length` of the object, as an int. Zero or more arguments are parse errors.
     fn length_call(&mut self, args: &[CallArg]) -> Eval {
         let Some(parsed) = self.parse_args("length", args, &[Param::Any("obj")])? else {
@@ -727,7 +750,8 @@ impl Interp<'_> {
             // C: `obj == NULL`.
             return Ok(self.fail(format!("{name}: No object specified\n")));
         };
-        if !matches!(both, Arg::Missing) {
+        // C `ff_avg2`: `sum` ignores `both=` and gives the plain sum. `avg` with `both=` gives a struct.
+        if !matches!(both, Arg::Missing) && kind != Reduction::Sum {
             return Ok(self.not_ported(&format!("{name} with both=")));
         }
         let axes = match axis {
@@ -1167,15 +1191,29 @@ mod call_tests {
     }
 
     #[test]
-    fn recursion_past_the_limit_is_refused_with_a_message() {
-        // The script runs on a thread with a large stack, as the `davinci` binary runs it.
+    fn recursion_past_the_limit_is_an_error_and_the_run_goes_on() {
+        // The script runs on a thread with a large stack, as the `davinci` binary runs it. C's
+        // "recursion too deep" is printed and the call gives nothing; the script carries on (fix #80).
         let worker = std::thread::Builder::new()
             .stack_size(64 << 20)
-            .spawn(|| script("define r(n){ return(r(n=n+1)) }\nr(n=0)\n"))
+            .spawn(|| script("define r(n){ return(r(n=n+1)) }\nr(n=0)\nx=1\nx\n"))
             .expect("thread");
         let (status, out, err) = worker.join().expect("no overflow");
-        assert_eq!(status, crate::NOT_PORTED_STATUS);
-        assert_eq!(out, "");
-        assert!(err.ends_with("error: user functions nested more than 1000 deep: r()\n"));
+        assert_eq!(status, 0);
+        assert_eq!(out, "1\t\n1\t\n");
+        assert!(err.ends_with("r(): recursion too deep\n"), "{err:?}");
+    }
+
+    #[test]
+    fn recursion_below_the_limit_returns_its_value() {
+        let worker = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(|| {
+                script("define f(n){ if (n==0) return(0); return(1+f(n=n-1)); }\nf(n=2000)\n")
+            })
+            .expect("thread");
+        let (status, out, _) = worker.join().expect("no overflow");
+        assert_eq!(status, 0);
+        assert_eq!(out, "2000\t\n");
     }
 }

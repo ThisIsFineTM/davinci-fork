@@ -297,6 +297,11 @@ pub fn create(spec: CreateSpec) -> Result<Var, Refusal> {
 /// A string or a text is `replicate_text`, which takes the counts as they are.
 pub fn clone(object: &Var, x: i32, y: i32, z: i32) -> Result<Var, Refusal> {
     match object {
+        // C `ff_replicate` checks a text or a string before it dispatches: a negative x, or a y of
+        // zero or less, is "Bad dimension value" (fix #82).
+        Var::Str(_) | Var::Text(_) if x < 0 || y <= 0 => {
+            Err(Refusal::Error("Bad dimension value".to_owned()))
+        }
         Var::Str(text) => replicate_text(std::slice::from_ref(text), true, x, y),
         Var::Text(text) => replicate_text(text.rows(), false, x, y),
         Var::Array(array) => replicate_array(array, x, y, z),
@@ -307,19 +312,10 @@ pub fn clone(object: &Var, x: i32, y: i32, z: i32) -> Result<Var, Refusal> {
 /// C `replicate_text`. A string with `y` of 1 gives a string. Otherwise the result is a text of
 /// `rows * y` lines, each line repeated `x` times.
 fn replicate_text(lines: &[Vec<u8>], is_string: bool, x: i32, y: i32) -> Result<Var, Refusal> {
+    // The caller has checked x >= 0 and y >= 1 (C `ff_replicate`).
     if is_string && y == 1 {
         let text: &[u8] = lines.first().map_or(&[], Vec::as_slice);
-        // C sizes the buffer `len * x + 1`. A negative size fails to allocate, and the string is NULL,
-        // which C prints as "(null)".
-        if text.len() as i64 * i64::from(x) + 1 < 0 {
-            return Ok(Var::Str(b"(null)".to_vec()));
-        }
         return Ok(Var::Str(text.repeat(usize::try_from(x).unwrap_or(0))));
-    }
-    if x < 0 || y < 0 {
-        return Err(Refusal::NotPorted(
-            "clone of text with a negative count".to_owned(),
-        ));
     }
     let (x, y) = (x as usize, y as usize);
     let mut out = Vec::with_capacity(lines.len() * y);
@@ -738,11 +734,16 @@ mod tests {
     #[test]
     fn clone_refuses_a_zero_count_and_takes_text_as_it_is() {
         let scalar = Var::Str(b"abc".to_vec());
-        assert_eq!(clone(&scalar, 0, 1, 1), Ok(Var::Str(Vec::new())));
+        // C `ff_replicate`: a string or text with y of zero or less is "Bad dimension value".
         assert_eq!(
             clone(&scalar, 2, 0, 1),
-            Ok(Var::Text(TextArray::new(Vec::new())))
+            Err(Refusal::Error("Bad dimension value".to_owned()))
         );
+        assert_eq!(
+            clone(&scalar, -1, 1, 1),
+            Err(Refusal::Error("Bad dimension value".to_owned()))
+        );
+        assert_eq!(clone(&scalar, 2, 1, 1), Ok(Var::Str(b"abcabc".to_vec())));
         let one = create(CreateSpec {
             x: 1,
             y: 1,

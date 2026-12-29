@@ -74,7 +74,53 @@ impl Interp<'_> {
         if x.shape() == Shape::new(1, 1, 1) && y.shape() == Shape::new(1, 1, 1) {
             return self.relation(op, a, b);
         }
-        self.not_ported("relations on arrays")
+        self.array_relation(op, x, y)
+    }
+
+    /// `DO_RELOP_LOOP` on two numeric cubes (C `pp_math`, `is_relop`). The result has the broadcast
+    /// shape, the organization of the larger operand (`b` on a tie), and the format `byte`. Each
+    /// element compares in the promoted format, as C's `extract_int`, `extract_long`, `extract_float`
+    /// and `extract_double` do.
+    fn array_relation(&mut self, op: BinOp, a: &Array, b: &Array) -> Value {
+        let Some(shape) = broadcast_shape(a.shape(), b.shape()) else {
+            return self.fail(
+                "math operation illegal, sizes differ on more than 1 axis or an axis is zero",
+            );
+        };
+        let format = Format::promote(a.format(), b.format());
+        let org = if a.data().len() > b.data().len() {
+            a.org()
+        } else {
+            b.org()
+        };
+        let Ok(count) = shape.element_count() else {
+            return self.not_ported("arrays this large");
+        };
+        let integers = is_integer(format);
+        let mut holds = Vec::with_capacity(count);
+        for i in 0..count {
+            let (x, y, z) = element_coordinates(org, shape, i);
+            let (Some(ia), Some(ib)) = (operand_index(a, x, y, z), operand_index(b, x, y, z))
+            else {
+                return self.not_ported("arrays of this shape");
+            };
+            let truth_value = if integers {
+                let (Some(va), Some(vb)) = (a.data().int_at(ia), b.data().int_at(ib)) else {
+                    return self.not_ported("arrays of this shape");
+                };
+                truth(op, va, vb)
+            } else {
+                let (Some(va), Some(vb)) = (a.data().value_at(ia), b.data().value_at(ib)) else {
+                    return self.not_ported("arrays of this shape");
+                };
+                truth(op, round_to(format, va), round_to(format, vb))
+            };
+            holds.push(i64::from(truth_value));
+        }
+        let Ok(array) = Array::new(org, shape, int_data(Format::Byte, holds)) else {
+            return self.not_ported("arrays of this size");
+        };
+        Value::Set(Var::Array(array))
     }
 
     /// `pp_math` on two numeric cubes, element by element (C `DO_MATH_LOOP`). The result has the
@@ -1020,7 +1066,7 @@ mod array_tests {
     }
 
     #[test]
-    fn relations_on_arrays_are_not_ported() {
+    fn relations_on_arrays_give_a_byte_cube() {
         let mut i = Interp::new();
         i.scope.put(
             "a",
@@ -1030,9 +1076,12 @@ mod array_tests {
                 ArrayData::Int(vec![1, 2]),
             )),
         );
-        assert_eq!(run(&mut i, "a<2"), Value::Failed);
-        assert!(i.refused);
-        assert_eq!(i.messages, ["not ported: relations on arrays"]);
+        let Value::Set(Var::Array(out)) = run(&mut i, "a<2") else {
+            panic!("a byte cube");
+        };
+        assert_eq!(out.format(), Format::Byte);
+        assert_eq!(out.data(), &ArrayData::Byte(vec![1, 0]));
+        assert!(!i.refused);
     }
 }
 
