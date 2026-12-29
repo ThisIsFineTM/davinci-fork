@@ -828,6 +828,11 @@ Var *set_text(Var * to, Range * r, Var * from)
 
   height = (hi[1] - lo[1]) / step[1] + 1;
 
+  if (V_TYPE(from) != ID_STRING && V_TYPE(from) != ID_TEXT) {
+    parse_error("Hey, what are you trying to do to this little string?!");
+    return (NULL);
+  }
+
   dest = V_DUP(to);
   src = V_DUP(from);
 
@@ -838,7 +843,7 @@ Var *set_text(Var * to, Range * r, Var * from)
   } else {
     // I don't know what this error means
     if (((hi[1] - lo[1] / step[1] + 1) != V_TEXT(from).Row)
-        && (V_TEXT(from).Row > 1)) {
+        && (V_TEXT(from).Row != 1)) {
       parse_error("Can't subset text arrays of different Row sizes");
       return (NULL);
     }
@@ -853,7 +858,8 @@ Var *set_text(Var * to, Range * r, Var * from)
     if (V_TYPE(from) == ID_TEXT) {
       string = V_TEXT(src).text[counter];
       string_length = strlen(string);
-      counter++;
+      /* A one-row text is used for every row, as a string is. */
+      if (V_TEXT(src).Row > 1) counter++;
     }
 
     cur_line_leng = strlen(V_TEXT(to).text[i]);
