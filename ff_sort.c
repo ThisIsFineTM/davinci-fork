@@ -50,6 +50,14 @@ int cmp_double(const void *a, const void *b)
 }
 
 
+int cmp_long(const void *a, const void *b)
+{
+  if (*(long *) a > *(long *) b) return (1);
+  if (*(long *) a < *(long *) b) return (-1);
+  return (0);
+}
+
+
 
 
 // Move data [from] object, [to] data, using size to expand the offset as needed
@@ -319,6 +327,7 @@ Var *ff_sort(vfuncptr func, Var * arg)
     case INT:		cmp = cmp_int;		break;
     case FLOAT:		cmp = cmp_float;	break;
     case DOUBLE:	cmp = cmp_double;	break;
+    case LONG:		cmp = cmp_long;		break;
     }
 
     if (V_ORG(sortVar) != BSQ) {
