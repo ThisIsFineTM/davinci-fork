@@ -5,10 +5,10 @@
 //! (`extract_float`), `c/rpos.c` (the reduction's position map). `HasValue` (`c/symbol.c`) is in
 //! `davinci-lang`, where the evaluator knows which values are unset.
 //!
-//! Not ported, and refused by the caller: `stddev` and the `both=` struct of `ff_avg2` (C crashes on
-//! `sum(x, both=1)`), `sort` of `long` values (C's comparison is never set, so the sort crashes), and
-//! `sort` of a cube with all three axes longer than one (C's `reorgByIndex` writes nothing and
-//! returns zeros). The sort of a cube by its own values is refused in the same way.
+//! Not ported, and refused by the caller: `stddev` and the `both=` struct of `avg` (`ff_avg2` builds
+//! the struct for `avg` and `stddev`; `sum` ignores `both=`, as C does). `sort` keeps the order of
+//! `long` keys with C's `cmp_long`, and places a cube with all three axes longer than one by flat
+//! position, as C's `reorgByIndex` does after the fix for `sort(create(2,3,4))`.
 
 use davinci_core::{
     Array, ArrayData, CoreError, Org, Shape, TextArray, Var, element_coordinates, element_index,
@@ -320,10 +320,9 @@ fn numeric_order(keys: &Array, descend: f32) -> Result<Vec<usize>, SortError> {
             let mut k: Vec<f64> = positions.iter().map(|&p| v[p]).collect();
             quicksort(&mut k, &mut order, cmp_ord);
         }
-        ArrayData::Long(_) => {
-            return Err(SortError::NotPorted(
-                "sort of long values: C has no comparison for long and the sort crashes",
-            ));
+        ArrayData::Long(v) => {
+            let mut k: Vec<i64> = positions.iter().map(|&p| v[p]).collect();
+            quicksort(&mut k, &mut order, cmp_ord);
         }
     }
     flip_if_descending(&mut order, descend);
@@ -471,9 +470,11 @@ fn reorg_by_index(
             }
         }
     } else {
-        return Err(SortError::NotPorted(
-            "sort of a cube longer than one on all three axes: C's reorgByIndex returns zeros",
-        ));
+        // No axis is contiguous, so the index has the object's shape and `sort_list` holds flat
+        // positions. C copies one element at a time (`reorgByIndex`, after the fix for #85).
+        for (cntr, &s) in sort_list.iter().enumerate() {
+            put(cntr, s);
+        }
     }
     Ok(gather(data, &from_of))
 }
@@ -498,7 +499,6 @@ fn gather(data: &ArrayData, from: &[Option<usize>]) -> ArrayData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use davinci_core::Format;
 
     fn text(rows: &[&str]) -> Var {
         Var::Text(TextArray::new(
@@ -539,17 +539,30 @@ mod tests {
     }
 
     #[test]
-    fn long_keys_and_three_dimensional_cubes_are_refused() {
-        let long = Array::new(Org::Bsq, Shape::new(2, 1, 1), ArrayData::Long(vec![2, 1])).unwrap();
-        assert!(matches!(
-            sort(&Var::Array(long), None, 0.0),
-            Err(SortError::NotPorted(_))
-        ));
-        let cube = Array::zeroed(Org::Bsq, Shape::new(2, 2, 2), Format::Int).unwrap();
-        assert!(matches!(
-            sort(&Var::Array(cube), None, 0.0),
-            Err(SortError::NotPorted(_))
-        ));
+    fn long_keys_sort_ascending() {
+        let long = Array::new(
+            Org::Bsq,
+            Shape::new(3, 1, 1),
+            ArrayData::Long(vec![2, 1, 3]),
+        )
+        .unwrap();
+        let sorted = sort(&Var::Array(long), None, 0.0).unwrap();
+        let Var::Array(sorted) = sorted else {
+            panic!("an array");
+        };
+        assert_eq!(sorted.data(), &ArrayData::Long(vec![1, 2, 3]));
+    }
+
+    // C: sorting 23..0 by its own values gives 0..23 in the same shape (flat positions).
+    #[test]
+    fn three_dimensional_cube_sorts_by_flat_position() {
+        let values: Vec<i32> = (0..24).rev().collect();
+        let cube = Array::new(Org::Bsq, Shape::new(2, 3, 4), ArrayData::Int(values)).unwrap();
+        let sorted = sort(&Var::Array(cube), None, 0.0).unwrap();
+        let Var::Array(sorted) = sorted else {
+            panic!("an array");
+        };
+        assert_eq!(sorted.data(), &ArrayData::Int((0..24).collect()));
     }
 
     #[test]
