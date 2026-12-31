@@ -2,12 +2,14 @@
 //!
 //! Ported from: `c/ff_text.c` (`ff_strstr`, `kmp`, `ff_grep`, `minus`). `ff_grep` compiles its
 //! pattern with glibc's `regcomp` in the C locale as `REG_EXTENDED`; [`translate_ere`] reads that
-//! syntax (glibc `posix/regcomp.c`) and writes the `regex` crate's.
+//! syntax (glibc `posix/regcomp.c`) and writes the `regex` crate's. A pattern with a
+//! back-reference, which `regex` has none of, runs on `fancy-regex`.
 
 use std::fmt::Write as _;
 
 use davinci_core::TextArray;
-use regex::bytes::{Regex, RegexBuilder};
+use fancy_regex::BytesMode;
+use regex::bytes::Regex;
 
 /// C `kmp` + 1: where `needle` first starts in `haystack`, counted from 1, or 0 when it does not.
 /// An empty needle is never found.
@@ -31,37 +33,71 @@ pub enum PatternError {
 
 /// A compiled `grep` pattern.
 pub struct Pattern {
-    regex: Regex,
+    engine: Engine,
     icase: bool,
+}
+
+enum Engine {
+    Automaton(Regex),
+    /// For back-references only: it backtracks.
+    Backtracking(fancy_regex::Regex),
 }
 
 impl Pattern {
     pub fn new(pattern: &[u8], icase: bool) -> Result<Self, PatternError> {
         let translated = translate_ere(pattern, icase)?;
-        let regex = RegexBuilder::new(&translated)
-            .unicode(false)
-            .dot_matches_new_line(true)
-            .build()
-            .map_err(|_| PatternError::NotPorted)?;
-        Ok(Self { regex, icase })
+        let engine = if translated.backrefs {
+            fancy_regex::RegexBuilder::new(&translated.regex)
+                .bytes_mode(BytesMode::Ascii)
+                .unicode_mode(false)
+                .dot_matches_new_line(true)
+                .build()
+                .map(Engine::Backtracking)
+                .map_err(|_| PatternError::NotPorted)?
+        } else {
+            regex::bytes::RegexBuilder::new(&translated.regex)
+                .unicode(false)
+                .dot_matches_new_line(true)
+                .build()
+                .map(Engine::Automaton)
+                .map_err(|_| PatternError::NotPorted)?
+        };
+        Ok(Self { engine, icase })
     }
 
-    pub fn is_match(&self, row: &[u8]) -> bool {
-        if self.icase {
-            // glibc `REG_ICASE` matches the lower-cased row against the lower-cased pattern.
-            self.regex.is_match(&row.to_ascii_lowercase())
+    /// An error is a back-reference search that passed the backtracking limit.
+    pub fn is_match(&self, row: &[u8]) -> Result<bool, PatternError> {
+        // glibc `REG_ICASE` matches the lower-cased row against the lower-cased pattern.
+        let lower;
+        let row = if self.icase {
+            lower = row.to_ascii_lowercase();
+            &lower
         } else {
-            self.regex.is_match(row)
+            row
+        };
+        match &self.engine {
+            Engine::Automaton(regex) => Ok(regex.is_match(row)),
+            Engine::Backtracking(regex) => regex.is_match(row).map_err(|_| PatternError::NotPorted),
         }
     }
 }
 
 /// The rows that match and the rows that do not, in order.
-pub fn partition(text: &TextArray, pattern: &Pattern) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
-    text.rows()
-        .iter()
-        .cloned()
-        .partition(|row| pattern.is_match(row))
+#[allow(clippy::type_complexity)]
+pub fn partition(
+    text: &TextArray,
+    pattern: &Pattern,
+) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), PatternError> {
+    let mut matched = Vec::new();
+    let mut others = Vec::new();
+    for row in text.rows() {
+        if pattern.is_match(row)? {
+            matched.push(row.clone());
+        } else {
+            others.push(row.clone());
+        }
+    }
+    Ok((matched, others))
 }
 
 /// The most groups inside one another that are read.
@@ -69,9 +105,16 @@ const MAX_NESTING: usize = 100;
 /// glibc `RE_DUP_MAX`.
 const DUP_MAX: u32 = 0x7fff;
 
-/// A glibc extended regular expression as a `regex` crate pattern that matches the same rows.
+/// A glibc extended regular expression in the syntax of the `regex` and `fancy-regex` crates.
+pub struct Translated {
+    pub regex: String,
+    /// It has a back-reference, so only `fancy-regex` takes it.
+    pub backrefs: bool,
+}
+
+/// A glibc extended regular expression as a pattern that matches the same rows.
 /// With `icase` the result is for lower-cased rows.
-pub fn translate_ere(pattern: &[u8], icase: bool) -> Result<String, PatternError> {
+pub fn translate_ere(pattern: &[u8], icase: bool) -> Result<Translated, PatternError> {
     let mut parser = Parser {
         src: pattern,
         at: 0,
@@ -79,12 +122,17 @@ pub fn translate_ere(pattern: &[u8], icase: bool) -> Result<String, PatternError
         groups: 0,
         closed: 0,
         backref: false,
+        repeated_group: false,
     };
-    let out = parser.alternation(0)?;
-    if parser.backref {
+    let regex = parser.alternation(0)?;
+    // What a repeated group captured differs between glibc and `fancy-regex`.
+    if parser.backref && parser.repeated_group {
         return Err(PatternError::NotPorted);
     }
-    Ok(out)
+    Ok(Translated {
+        regex,
+        backrefs: parser.backref,
+    })
 }
 
 struct Parser<'a> {
@@ -96,6 +144,8 @@ struct Parser<'a> {
     /// Bit `n` is set when group `n` is closed, so `\n` may refer to it.
     closed: u32,
     backref: bool,
+    /// A repetition applies to a group or to something that holds one.
+    repeated_group: bool,
 }
 
 fn literal(out: &mut String, b: u8) {
@@ -147,6 +197,7 @@ impl Parser<'_> {
     /// glibc `parse_expression`: one atom and the repetitions after it.
     fn expression(&mut self, depth: usize, out: &mut String) -> Result<(), PatternError> {
         let mut atom = String::new();
+        let groups_before = self.groups;
         match self.next().ok_or(PatternError::Invalid)? {
             // An anchor takes no repetition: one after it starts the next expression, and is
             // refused there.
@@ -174,7 +225,7 @@ impl Parser<'_> {
                 if group <= 9 {
                     self.closed |= 1 << group;
                 }
-                atom = format!("(?:{inner})");
+                atom = format!("({inner})");
             }
             b'\\' => {
                 // The escaped byte is read as written, also under `REG_ICASE`.
@@ -203,6 +254,8 @@ impl Parser<'_> {
                             return Err(PatternError::Invalid);
                         }
                         self.backref = true;
+                        // Grouped, so that a digit after it is not read as part of the number.
+                        let _ = write!(atom, "(?:\\{})", char::from(c));
                     }
                     _ => literal(&mut atom, c),
                 }
@@ -211,6 +264,7 @@ impl Parser<'_> {
         }
         while let Some(op @ (b'*' | b'+' | b'?' | b'{')) = self.peek() {
             self.at += 1;
+            self.repeated_group |= self.groups > groups_before;
             let op = match op {
                 b'{' => self.interval()?,
                 _ => char::from(op).to_string(),
@@ -400,6 +454,7 @@ mod tests {
         Pattern::new(pattern.as_bytes(), false)
             .unwrap_or_else(|e| panic!("{pattern}: {e:?}"))
             .is_match(row.as_bytes())
+            .unwrap_or_else(|e| panic!("{pattern}: {e:?}"))
     }
 
     #[test]
@@ -413,6 +468,18 @@ mod tests {
         assert!(matches("[]x]y", "]y"));
         assert!(matches("[a&&b]", "&"));
         assert!(matches("[^[:alnum:]]", "."));
+        assert!(matches("(a)\\1", "aa"));
+        assert!(matches("(a)\\11", "aa1"));
+        assert!(!matches("(.)\\1", "ab"));
+        for pattern in ["(a)+\\1", "((a)b)*\\2", "(){2}a\\1"] {
+            assert!(
+                matches!(
+                    translate_ere(pattern.as_bytes(), false),
+                    Err(PatternError::NotPorted)
+                ),
+                "{pattern}"
+            );
+        }
     }
 
     #[test]
@@ -433,15 +500,13 @@ mod tests {
             "a{x}",
             "\\",
         ] {
-            assert_eq!(
-                translate_ere(pattern.as_bytes(), false),
-                Err(PatternError::Invalid),
+            assert!(
+                matches!(
+                    translate_ere(pattern.as_bytes(), false),
+                    Err(PatternError::Invalid)
+                ),
                 "{pattern}"
             );
         }
-        assert_eq!(
-            translate_ere(b"(a)\\1", false),
-            Err(PatternError::NotPorted)
-        );
     }
 }

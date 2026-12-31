@@ -74,7 +74,7 @@ window of its own, so interactive display needs a window backend.
 | readline | `rustyline` 19.0.0; key bindings differ from GNU readline |
 | URL fetch | `curl` 0.4.51 (same options as C) or `ureq` 3.6.1 |
 | Module loading | `libloading` 0.9.1; needs an `unsafe` exemption |
-| Regex in `ff_text.c` | `regex`, fed by a reader of glibc's extended syntax (`davinci-funcs/src/search.rs`); back-references are not ported |
+| Regex in `ff_text.c` | `regex`, fed by a reader of glibc's extended syntax (`davinci-funcs/src/search.rs`); patterns with back-references run on `fancy-regex`, except with a repeated group (not ported) |
 
 ## Open questions for the owner
 

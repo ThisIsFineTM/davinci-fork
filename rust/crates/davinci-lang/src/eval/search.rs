@@ -62,8 +62,10 @@ impl Interp<'_> {
             return Ok(self.fail("No Match"));
         }
         // C folds case only for an `icase` of exactly 1.
-        let pattern = match Pattern::new(&pattern, matches!(icase, Arg::Int(1))) {
-            Ok(pattern) => pattern,
+        let found = Pattern::new(&pattern, matches!(icase, Arg::Int(1)))
+            .and_then(|pattern| search::partition(&text, &pattern));
+        let (matched, others) = match found {
+            Ok(found) => found,
             // C crashes here.
             Err(PatternError::Invalid) => {
                 return Ok(self.fail("grep: invalid regular expression"));
@@ -72,7 +74,6 @@ impl Interp<'_> {
                 return Ok(self.not_ported("grep with this regular expression"));
             }
         };
-        let (matched, others) = search::partition(&text, &pattern);
         if matched.is_empty() {
             return Ok(self.fail("No Match"));
         }

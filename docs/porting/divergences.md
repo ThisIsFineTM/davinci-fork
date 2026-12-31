@@ -39,6 +39,7 @@ C bugs found during the port, and deliberate differences from C behavior.
 - A string read with a negative step (`s="abcdef"`, `s[1:3:-1]`) walks off the front of the string (`string_subset`, `c/string.c`) and aborts. Rust refuses.
 - `where_text` (`c/ff_text.c`) takes a source that is a text or a number as a string: `t[where(m)]=t` segfaults, `t[where(m)]=5` dies on a division by zero. Rust refuses both.
 - `grep` (`c/ff_text.c`) does not check `regcomp`: a pattern it refuses (`"("`, `"[a"`, `"*a"`, `"a{"`, `"^*"`, `"[z-a]"`, `"a{40000}"`) segfaults when the text has a row. Rust prints `grep: invalid regular expression` and goes on.
+- `grep` with a back-reference and a repeated group: glibc can miss rows that match (`(){2}\\w\\1` finds nothing). Rust refuses these patterns as not ported, since `fancy-regex` captures differently there.
 
 Rust matches C on the tests of #80, #81, #82, #83, #84, #85, #86 and #87. Rust stops `define` recursion at 2800 calls (`MAX_CALL_DEPTH`). C stops by stack bytes: on the build measured for #80 it fails between 2600 and 2625 calls, so the depth band between them differs.
 

@@ -592,11 +592,19 @@ impl Interp<'_> {
         slots: &mut [Option<Arg>],
     ) -> Result<bool, Quit> {
         for call_arg in args {
-            let value = match self.eval_now(&call_arg.value)? {
-                // C: `if (v == NULL) continue;`. A keyword is resolved first, below.
-                Value::Failed if call_arg.name.is_none() => continue,
-                value => value,
+            // A bare name stays unread until its parameter is known.
+            let word = match &call_arg.value {
+                Expr::Name(word) => Some(word.as_bytes()),
+                _ => None,
             };
+            let value = match word {
+                Some(_) => self.eval(&call_arg.value)?,
+                None => self.eval_now(&call_arg.value)?,
+            };
+            // C: `if (v == NULL) continue;`. A keyword is resolved first, below.
+            if matches!(value, Value::Failed) && call_arg.name.is_none() {
+                continue;
+            }
             let j = match &call_arg.name {
                 Some(key) => match self.keyword_param(name, key, params) {
                     Some(j) => j,
@@ -610,14 +618,22 @@ impl Interp<'_> {
                     }
                 },
             };
-            let parsed = match (value, params[j]) {
+            // C `ID_ENUM`: a bare name that is an option is that option, whatever a variable of the
+            // name holds.
+            if let Param::Enum(_, options) = params[j]
+                && let Some(option) = word.and_then(|word| choose(options, word))
+            {
+                slots[j] = Some(Arg::Choice(option));
+                continue;
+            }
+            let parsed = match (self.resolve(value), params[j]) {
                 // A keyword whose value is NULL: C `"Illegal argument to function %s()\n"`.
                 (Value::Failed, _) => {
                     self.fail(format!("Illegal argument to function {name}()\n"));
                     return Ok(false);
                 }
-                // C `ID_ENUM`: a bare name, or a string, matched against the options. A name that is not
-                // an option is refused, and so is any other value.
+                // C `ID_ENUM`: otherwise a string, or an unset name, is matched against the options,
+                // and anything else is refused.
                 (value, Param::Enum(key, options)) => {
                     let text = match &value {
                         Value::Name(text) => Some(text.as_bytes()),
