@@ -1,0 +1,32 @@
+# translate() (ff_translate, c/array.c): two axes swapped, with flip= reversing the from axis.
+a = create(2,3,4, format=int, org=bsq)
+
+define check(n1, n2, n3) {
+    if (dim($1)[1,] != n1 || dim($1)[2,] != n2 || dim($1)[3,] != n3) exit(1);
+}
+
+b = translate(a, x, y)
+check(b, n1=3, n2=2, n3=4)
+if (b[3,2,4] != a[2,3,4] || b[2,1,1] != a[1,2,1]) exit(1);
+b = translate(a, y, z)
+check(b, n1=2, n2=4, n3=3)
+if (b[2,4,3] != a[2,3,4] || b[1,2,1] != a[1,1,2]) exit(1);
+b = translate(a, "X", "Z", flip=1)
+check(b, n1=4, n2=3, n3=2)
+if (b[1,1,1] != a[2,1,1] || b[2,3,2] != a[1,3,2]) exit(1);
+b = translate(a, z, z, flip=1)
+check(b, n1=2, n2=3, n3=4)
+if (b[2,3,1] != a[2,3,4]) exit(1);
+
+c = translate(create(2,3,4, format=double, org=bil), x, z, 1)
+if (c[1,1,1] != 1 || c[4,3,2] != 22) exit(1);
+c = translate(create(2,3,4, format=byte, org=bip), x, z, 1)
+
+# A refused call gives no value, and the script goes on.
+d = translate(a)
+e = translate(a, x)
+f = translate(a, w, y)
+g = translate("abc", x, y)
+if (HasValue(d) || HasValue(e) || HasValue(f) || HasValue(g)) exit(1);
+
+exit(0);
