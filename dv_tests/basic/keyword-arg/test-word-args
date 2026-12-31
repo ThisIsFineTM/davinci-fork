@@ -1,0 +1,65 @@
+# A word argument (ID_ENUM in parse_args, c/newfunc.c): a bare name that is an option is that
+# option, whatever a variable of the name holds. Any other argument is read as a value.
+a = create(3,2,1)
+
+# translate(): from= and to=
+x = "y"
+b = translate(a, x, y)
+if (HasValue(b) == 0) exit(1);
+if (dim(b)[1,] != 2 || dim(b)[2,] != 3) exit(1);
+b = translate(a, from=(x), to=z)
+if (HasValue(b) == 0) exit(1);
+if (dim(b)[1,] != 1 || dim(b)[3,] != 3) exit(1);
+x = clone(1.0, 3, 2, 2)
+b = translate(x, x, y)
+if (HasValue(b) == 0) exit(1);
+if (dim(b)[1,] != 2 || dim(b)[2,] != 3 || dim(b)[3,] != 2) exit(1);
+q = "y"
+b = translate(a, x, q)
+if (HasValue(b) == 0) exit(1);
+if (dim(b)[1,] != 2 || dim(b)[2,] != 3) exit(1);
+
+define param(x) {
+    return(translate($1, x, y))
+}
+b = param(a, x="z")
+if (HasValue(b) == 0) exit(1);
+if (dim(b)[1,] != 2 || dim(b)[2,] != 3) exit(1);
+
+# $2 is not a name, so it is read: x is unset here and the call is refused.
+define positional() {
+    return(translate($1, $2, $3))
+}
+w = create(3,2,1)
+c = positional(w, nothing, y)
+if (HasValue(c)) exit(1);
+
+# create(): org= and format=
+bil = "bip"
+o = create(3,2,2, org=bil)
+if (HasValue(o) == 0) exit(1);
+if (o[2,1,1] != 1) exit(1);
+float = "byte"
+f = create(3,2,1, format=float, start=1.5)
+if (HasValue(f) == 0) exit(1);
+if (f[1,1,1] != 1.5) exit(1);
+kind = "float"
+f = create(3,2,1, format=kind, start=1.5)
+if (HasValue(f) == 0) exit(1);
+if (f[1,1,1] != 1.5) exit(1);
+
+# sum() and avg(): axis=
+x = clone(1, 3, 2, 2)
+s = sum(x, x)
+if (HasValue(s) == 0) exit(1);
+if (dim(s)[1,] != 1 || dim(s)[2,] != 2 || dim(s)[3,] != 2) exit(1);
+s = avg(x, axis=x)
+if (HasValue(s) == 0) exit(1);
+if (dim(s)[1,] != 1 || dim(s)[2,] != 2) exit(1);
+
+# random(): type=
+uniform = "nope"
+r = random(3,1,1,7, type=uniform)
+if (HasValue(r) == 0) exit(1);
+
+exit(0)
