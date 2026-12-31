@@ -8,6 +8,8 @@ license-file.workspace = true
 [dependencies]
 davinci-core.workspace = true
 davinci-io.workspace = true
+memchr = "2"
+regex = "1"
 
 [lints]
 workspace = true

@@ -19,6 +19,7 @@ mod ops;
 mod place;
 mod printf;
 mod real;
+mod search;
 mod stmt;
 mod text_index;
 

@@ -134,6 +134,8 @@ version = "0.1.0"
 dependencies = [
  "davinci-core",
  "davinci-io",
+ "memchr",
+ "regex",
 ]
 
 [[package]]
@@ -149,6 +151,7 @@ version = "0.1.0"
 dependencies = [
  "davinci-core",
  "davinci-funcs",
+ "memchr",
 ]
 
 [[package]]

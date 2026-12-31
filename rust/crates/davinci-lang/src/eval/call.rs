@@ -43,7 +43,7 @@ struct Frame {
 /// A parameter of a builtin, as C's alist names it. The name is what a keyword matches and what
 /// an error message prints.
 #[derive(Clone, Copy)]
-enum Param {
+pub(super) enum Param {
     /// `ID_STRING`.
     Str(&'static str),
     /// `INT`. Only `syscall`'s `maxlinecount` takes one.
@@ -90,7 +90,7 @@ impl Param {
 
 /// An argument after `parse_args`. `Missing` is a parameter with no value: C passes NULL for it,
 /// which is also what an argument that failed to evaluate becomes.
-enum Arg {
+pub(super) enum Arg {
     Missing,
     Str(Vec<u8>),
     Int(i64),
@@ -296,6 +296,9 @@ impl Interp<'_> {
             "dim" => self.dim_call(args),
             "cat" => self.cat_call(args),
             "delim" => self.delim_call(args),
+            "strstr" => self.strstr_call(args),
+            "grep" => self.grep_call(args),
+            "translate" => self.translate_call(args),
             "read_lines" => self.read_lines_call(args),
             "printf" => self.printf_call(args),
             "sprintf" => self.sprintf_call(args),
@@ -561,7 +564,7 @@ impl Interp<'_> {
     /// parameter it names, even one already set. A NULL positional argument takes no parameter, so
     /// the next argument fills its place. The first problem is printed and the call stops, so
     /// `None` means the function returns NULL.
-    fn parse_args(
+    pub(super) fn parse_args(
         &mut self,
         name: &str,
         args: &[CallArg],
