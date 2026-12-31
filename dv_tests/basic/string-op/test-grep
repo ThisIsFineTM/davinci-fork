@@ -1,0 +1,52 @@
+# grep() (ff_grep, c/ff_text.c): the rows of a text that match a POSIX extended regular expression.
+t = cat("a.b", "a\\b", "d1", "aa", "x]y", "w w_9", "a)b", "ABC", "", axis=y)
+
+define rows(pattern, n, first) {
+    m = grep($1, pattern)
+    if (HasValue(m) == 0) exit(1);
+    if (length(m) != n) exit(1);
+    if (m[,1] != first) exit(1);
+}
+
+rows(t, pattern="a", n=4, first="a.b")
+rows(t, pattern="[\\]", n=1, first="a\\b")
+rows(t, pattern="\\d", n=1, first="d1")
+rows(t, pattern="\\.", n=1, first="a.b")
+rows(t, pattern="a{2}", n=1, first="aa")
+rows(t, pattern="a{,2}b", n=3, first="a.b")
+rows(t, pattern="[]x]y", n=1, first="x]y")
+rows(t, pattern="[[:alpha:]][[:digit:]]", n=1, first="d1")
+rows(t, pattern="a)", n=1, first="a)b")
+rows(t, pattern="(a)b|d1", n=1, first="d1")
+rows(t, pattern="a|", n=9, first="a.b")
+rows(t, pattern="^a+?$", n=2, first="aa")
+rows(t, pattern="^$", n=1, first="")
+rows(t, pattern="\\<w_", n=1, first="w w_9")
+rows(t, pattern="\\w_\\W*", n=1, first="w w_9")
+rows(t, pattern="[^[:alnum:]]", n=5, first="a.b")
+
+# Back-references.
+rows(t, pattern="(a)\\1", n=1, first="aa")
+rows(t, pattern="^(.)\\1$", n=1, first="aa")
+
+# icase folds only when it is exactly 1.
+if (length(grep(t, "a", icase=1)) != 5) exit(1);
+if (length(grep(t, "a", icase=2)) != 4) exit(1);
+if (length(grep(t, "[A-C]{3}", icase=1)) != 1) exit(1);
+
+# invert= keeps the other rows.
+v = grep(t, "a", invert=1)
+if (HasValue(v) == 0) exit(1);
+if (length(v) != 5) exit(1);
+if (v[,1] != "d1") exit(1);
+e = grep(t, "", invert=1)
+if (HasValue(e) == 0) exit(1);
+if (length(e) != 0) exit(1);
+
+# No match gives no value, also with invert=, and the script goes on.
+x = grep(t, "zz")
+y = grep(t, "zz", invert=1)
+z = grep("abc", "a")
+if (HasValue(x) || HasValue(y) || HasValue(z)) exit(1);
+
+exit(0)

@@ -43,7 +43,7 @@ struct Frame {
 /// A parameter of a builtin, as C's alist names it. The name is what a keyword matches and what
 /// an error message prints.
 #[derive(Clone, Copy)]
-enum Param {
+pub(super) enum Param {
     /// `ID_STRING`.
     Str(&'static str),
     /// `INT`. Only `syscall`'s `maxlinecount` takes one.
@@ -90,7 +90,7 @@ impl Param {
 
 /// An argument after `parse_args`. `Missing` is a parameter with no value: C passes NULL for it,
 /// which is also what an argument that failed to evaluate becomes.
-enum Arg {
+pub(super) enum Arg {
     Missing,
     Str(Vec<u8>),
     Int(i64),
@@ -296,6 +296,9 @@ impl Interp<'_> {
             "dim" => self.dim_call(args),
             "cat" => self.cat_call(args),
             "delim" => self.delim_call(args),
+            "strstr" => self.strstr_call(args),
+            "grep" => self.grep_call(args),
+            "translate" => self.translate_call(args),
             "read_lines" => self.read_lines_call(args),
             "printf" => self.printf_call(args),
             "sprintf" => self.sprintf_call(args),
@@ -561,7 +564,7 @@ impl Interp<'_> {
     /// parameter it names, even one already set. A NULL positional argument takes no parameter, so
     /// the next argument fills its place. The first problem is printed and the call stops, so
     /// `None` means the function returns NULL.
-    fn parse_args(
+    pub(super) fn parse_args(
         &mut self,
         name: &str,
         args: &[CallArg],
@@ -589,11 +592,19 @@ impl Interp<'_> {
         slots: &mut [Option<Arg>],
     ) -> Result<bool, Quit> {
         for call_arg in args {
-            let value = match self.eval_now(&call_arg.value)? {
-                // C: `if (v == NULL) continue;`. A keyword is resolved first, below.
-                Value::Failed if call_arg.name.is_none() => continue,
-                value => value,
+            // A bare name stays unread until its parameter is known.
+            let word = match &call_arg.value {
+                Expr::Name(word) => Some(word.as_bytes()),
+                _ => None,
             };
+            let value = match word {
+                Some(_) => self.eval(&call_arg.value)?,
+                None => self.eval_now(&call_arg.value)?,
+            };
+            // C: `if (v == NULL) continue;`. A keyword is resolved first, below.
+            if matches!(value, Value::Failed) && call_arg.name.is_none() {
+                continue;
+            }
             let j = match &call_arg.name {
                 Some(key) => match self.keyword_param(name, key, params) {
                     Some(j) => j,
@@ -607,14 +618,22 @@ impl Interp<'_> {
                     }
                 },
             };
-            let parsed = match (value, params[j]) {
+            // C `ID_ENUM`: a bare name that is an option is that option, whatever a variable of the
+            // name holds.
+            if let Param::Enum(_, options) = params[j]
+                && let Some(option) = word.and_then(|word| choose(options, word))
+            {
+                slots[j] = Some(Arg::Choice(option));
+                continue;
+            }
+            let parsed = match (self.resolve(value), params[j]) {
                 // A keyword whose value is NULL: C `"Illegal argument to function %s()\n"`.
                 (Value::Failed, _) => {
                     self.fail(format!("Illegal argument to function {name}()\n"));
                     return Ok(false);
                 }
-                // C `ID_ENUM`: a bare name, or a string, matched against the options. A name that is not
-                // an option is refused, and so is any other value.
+                // C `ID_ENUM`: otherwise a string, or an unset name, is matched against the options,
+                // and anything else is refused.
                 (value, Param::Enum(key, options)) => {
                     let text = match &value {
                         Value::Name(text) => Some(text.as_bytes()),
